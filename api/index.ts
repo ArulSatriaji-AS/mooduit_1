@@ -175,6 +175,12 @@ async function initDB() {
     try {
       await db.execute("ALTER TABLE users ADD COLUMN dob TEXT");
     } catch (err) {}
+    try {
+      await db.execute("ALTER TABLE users ADD COLUMN webhook_token TEXT");
+    } catch (err) {}
+    try {
+      await db.execute("ALTER TABLE users ADD COLUMN last_birthday_year INTEGER");
+    } catch (err) {}
 
     // Try migrating existing db.json to Turso/SQLite if tables are empty
     try {
@@ -1060,16 +1066,27 @@ app.post("/api/register", async (req, res) => {
     }
 
     const id = String(Date.now());
-    const userDob = dob ? String(dob).trim() : "";
+    const userDob = String(dob || req.body?.birth_date || "").trim();
+    const webhookToken = `mdw_${crypto.randomBytes(24).toString("hex")}`;
     await db.execute({
-      sql: "INSERT INTO users (id, name, email, password, dob, authProvider) VALUES (?, ?, ?, ?, ?, 'local')",
-      args: [id, name, cleanEmail, password, userDob]
+      sql: "INSERT INTO users (id, name, email, password, dob, webhook_token, authProvider) VALUES (?, ?, ?, ?, ?, ?, 'local')",
+      args: [id, name, cleanEmail, password, userDob, webhookToken]
     });
 
     const sessionToken = `session_${id}_${Date.now()}`;
     res.setHeader('Set-Cookie', `sessionToken=${sessionToken}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400`);
 
-    res.status(201).json({ id, name, email: cleanEmail, dob: userDob, authProvider: 'local', sessionToken });
+    res.status(201).json({
+      id,
+      name,
+      email: cleanEmail,
+      dob: userDob,
+      birth_date: userDob,
+      webhook_token: webhookToken,
+      last_birthday_year: null,
+      authProvider: 'local',
+      sessionToken
+    });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
@@ -1107,7 +1124,27 @@ app.post("/api/login", async (req, res) => {
     const sessionToken = `session_${user.id}_${Date.now()}`;
     res.setHeader('Set-Cookie', `sessionToken=${sessionToken}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400`);
 
-    res.json({ id: user.id, name: user.name, email: user.email, picture: user.picture, dob: user.dob || "", authProvider: user.authProvider || 'local', sessionToken });
+    let webhookToken = String(user.webhook_token || "").trim();
+    if (!webhookToken) {
+      webhookToken = `mdw_${crypto.randomBytes(24).toString("hex")}`;
+      await db.execute({
+        sql: "UPDATE users SET webhook_token = ? WHERE LOWER(email) = LOWER(?)",
+        args: [webhookToken, cleanEmail]
+      });
+    }
+
+    res.json({
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      picture: user.picture,
+      dob: user.dob || "",
+      birth_date: user.dob || "",
+      webhook_token: webhookToken,
+      last_birthday_year: user.last_birthday_year ? Number(user.last_birthday_year) : null,
+      authProvider: user.authProvider || 'local',
+      sessionToken
+    });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
@@ -1378,12 +1415,24 @@ app.get(["/api/users/profile", "/api/user-profile", "/api/me", "/api/auth/me"], 
     }
 
     const user = result.rows[0];
+    let webhookToken = String(user.webhook_token || "").trim();
+    if (!webhookToken) {
+      webhookToken = `mdw_${crypto.randomBytes(24).toString("hex")}`;
+      await db.execute({
+        sql: "UPDATE users SET webhook_token = ? WHERE LOWER(email) = ?",
+        args: [webhookToken, cleanEmail]
+      });
+    }
+
     res.json({
       id: user.id,
       name: user.name,
       email: user.email,
       picture: user.picture,
       dob: user.dob || "",
+      birth_date: user.dob || "",
+      webhook_token: webhookToken,
+      last_birthday_year: user.last_birthday_year ? Number(user.last_birthday_year) : null,
       authProvider: user.authProvider,
       current_streak: streakInfo.current_streak,
       streakCount: streakInfo.streakCount,
@@ -1402,7 +1451,8 @@ app.get(["/api/users/profile", "/api/user-profile", "/api/me", "/api/auth/me"], 
 app.post(["/api/update-profile", "/api/users/profile"], async (req, res) => {
   try {
     const db = getDb();
-    const { email, name, picture, avatarUrl, profile_picture, dob } = req.body;
+    const { email, name, picture, avatarUrl, profile_picture, dob, birth_date } = req.body;
+    const effectiveDob = dob !== undefined ? dob : birth_date;
     const profilePic = picture || avatarUrl || profile_picture || "";
 
     if (!email) {
@@ -1420,12 +1470,13 @@ app.post(["/api/update-profile", "/api/users/profile"], async (req, res) => {
       const id = String(Date.now());
       const userName = (name !== undefined && name !== null && String(name).trim() !== "") ? String(name).trim() : (cleanEmail.split('@')[0] || "Sobat Cuan");
       const userPic = profilePic || "";
-      const userDob = dob || "";
+      const userDob = effectiveDob || "";
+      const webhookToken = `mdw_${crypto.randomBytes(24).toString("hex")}`;
       await db.execute({
-        sql: "INSERT INTO users (id, name, email, picture, dob, authProvider) VALUES (?, ?, ?, ?, ?, 'local')",
-        args: [id, userName, cleanEmail, userPic, userDob]
+        sql: "INSERT INTO users (id, name, email, picture, dob, webhook_token, authProvider) VALUES (?, ?, ?, ?, ?, ?, 'local')",
+        args: [id, userName, cleanEmail, userPic, userDob, webhookToken]
       });
-      const savedUser = { id, name: userName, email: cleanEmail, picture: userPic, dob: userDob, authProvider: 'local' };
+      const savedUser = { id, name: userName, email: cleanEmail, picture: userPic, dob: userDob, birth_date: userDob, webhook_token: webhookToken, authProvider: 'local' };
       const birthdayEmail = await sendBirthdayEmailOnce(savedUser, req);
       return res.json({
         success: true,
@@ -1437,7 +1488,7 @@ app.post(["/api/update-profile", "/api/users/profile"], async (req, res) => {
     const existing = result.rows[0];
     const updatedName = (name !== undefined && name !== null && String(name).trim() !== "") ? String(name).trim() : existing.name;
     const updatedPic = (profilePic !== undefined && profilePic !== null && String(profilePic).trim() !== "") ? String(profilePic).trim() : existing.picture;
-    const updatedDob = (dob !== undefined && dob !== null) ? String(dob).trim() : (existing.dob || "");
+    const updatedDob = (effectiveDob !== undefined && effectiveDob !== null) ? String(effectiveDob).trim() : (existing.dob || "");
 
     await db.execute({
       sql: "UPDATE users SET name = ?, picture = ?, dob = ? WHERE LOWER(email) = LOWER(?)",
@@ -1450,6 +1501,9 @@ app.post(["/api/update-profile", "/api/users/profile"], async (req, res) => {
       email: existing.email,
       picture: updatedPic,
       dob: updatedDob,
+      birth_date: updatedDob,
+      webhook_token: existing.webhook_token || "",
+      last_birthday_year: existing.last_birthday_year ? Number(existing.last_birthday_year) : null,
       authProvider: existing.authProvider
     };
     const birthdayEmail = await sendBirthdayEmailOnce(savedUser, req);
@@ -2929,6 +2983,476 @@ const birthdayCronHandler = async (req: any, res: any) => {
 app.get("/api/send-birthday-email", birthdayEmailHandler);
 app.post("/api/send-birthday-email", birthdayEmailHandler);
 app.get("/api/cron/birthday-email", birthdayCronHandler);
+
+// ====================================================================
+// FITUR 1: WEBHOOK AUTO-TRACKING NOTIFIKASI HP (AI PARSER)
+// ====================================================================
+const WEBHOOK_MOODUIT_CATEGORIES = [
+  "Kebutuhan Pokok",
+  "Transportasi",
+  "Hiburan",
+  "Makan & Minum",
+  "Kesehatan",
+  "Pendidikan",
+  "Tagihan",
+  "Belanja",
+  "Lainnya",
+] as const;
+
+function createWebhookToken(): string {
+  return `mdw_${crypto.randomBytes(24).toString("hex")}`;
+}
+
+async function ensureWebhookTokenForUser(db: any, email: string) {
+  const cleanEmail = String(email).trim().toLowerCase();
+  const userRes = await db.execute({
+    sql: "SELECT id, email, webhook_token FROM users WHERE LOWER(email) = ?",
+    args: [cleanEmail],
+  });
+
+  if (userRes.rows.length === 0) {
+    const newId = String(Date.now());
+    const newToken = createWebhookToken();
+    const fallbackName = cleanEmail.split("@")[0] || "Sobat Cuan";
+    await db.execute({
+      sql: "INSERT INTO users (id, name, email, webhook_token, authProvider) VALUES (?, ?, ?, ?, 'local')",
+      args: [newId, fallbackName, cleanEmail, newToken],
+    });
+    return newToken;
+  }
+
+  const existingToken = String(userRes.rows[0].webhook_token || "").trim();
+  if (existingToken) {
+    return existingToken;
+  }
+
+  const generated = createWebhookToken();
+  await db.execute({
+    sql: "UPDATE users SET webhook_token = ? WHERE LOWER(email) = ?",
+    args: [generated, cleanEmail],
+  });
+  return generated;
+}
+
+app.get("/api/webhook/token", async (req: any, res: any) => {
+  try {
+    const db = getDb();
+    const email = req.query.email || req.query.user_email || req.headers["user-email"];
+    if (!email || typeof email !== "string") {
+      return res.status(400).json({ error: "Email pengguna wajib disertakan" });
+    }
+    const webhook_token = await ensureWebhookTokenForUser(db, email);
+    return res.json({ webhook_token });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Gagal mengambil webhook token" });
+  }
+});
+
+app.post("/api/webhook/token/reset", async (req: any, res: any) => {
+  try {
+    const db = getDb();
+    const email = req.body?.email || req.body?.user_email || req.headers["user-email"];
+    if (!email || typeof email !== "string") {
+      return res.status(400).json({ error: "Email pengguna wajib disertakan" });
+    }
+    const cleanEmail = email.trim().toLowerCase();
+    const newToken = createWebhookToken();
+    const existing = await db.execute({
+      sql: "SELECT id FROM users WHERE LOWER(email) = ?",
+      args: [cleanEmail],
+    });
+    if (existing.rows.length === 0) {
+      await db.execute({
+        sql: "INSERT INTO users (id, name, email, webhook_token, authProvider) VALUES (?, ?, ?, ?, 'local')",
+        args: [String(Date.now()), cleanEmail.split("@")[0] || "Sobat Cuan", cleanEmail, newToken],
+      });
+    } else {
+      await db.execute({
+        sql: "UPDATE users SET webhook_token = ? WHERE LOWER(email) = ?",
+        args: [newToken, cleanEmail],
+      });
+    }
+    return res.json({ success: true, webhook_token: newToken });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Gagal mereset webhook token" });
+  }
+});
+
+app.post("/api/webhook/notification", async (req: any, res: any) => {
+  try {
+    const db = getDb();
+    const body = req.body || {};
+    const token = typeof body.token === "string" ? body.token.trim() : "";
+    const appName = typeof body.app_name === "string" ? body.app_name.trim().slice(0, 80) : "Notifikasi HP";
+    const notificationText = typeof body.notification_text === "string" ? body.notification_text.trim() : "";
+    const clientLocalDate = typeof body.clientLocalDate === "string" ? body.clientLocalDate.trim() : "";
+
+    if (!token) {
+      return res.status(401).json({ error: "Token webhook wajib disertakan." });
+    }
+    if (!notificationText || notificationText.length > 2000) {
+      return res.status(400).json({ error: "Teks notifikasi wajib diisi (maksimal 2000 karakter)." });
+    }
+
+    const userRes = await db.execute({
+      sql: "SELECT id, name, email, webhook_token FROM users WHERE webhook_token = ?",
+      args: [token],
+    });
+    if (userRes.rows.length === 0) {
+      return res.status(401).json({ error: "Token webhook tidak valid atau telah direset." });
+    }
+    const targetUser = userRes.rows[0];
+    const userEmail = String(targetUser.email || "").trim();
+
+    const apiKey = getGeminiApiKey();
+    if (!apiKey) {
+      return res.status(503).json({
+        error: "GEMINI_API_KEY belum dikonfigurasi di server. Tambahkan GEMINI_API_KEY di environment agar AI Parser dapat bekerja.",
+      });
+    }
+
+    const ai = getAiClient(apiKey);
+    const extractionPrompt = `Analisis notifikasi aplikasi HP berikut menjadi data transaksi keuangan terstruktur.
+
+Sumber Aplikasi (app_name): ${appName || "Tidak diketahui"}
+Isi Notifikasi (notification_text): ${notificationText}
+
+Aturan ekstraksi:
+1. jenis: wajib "pengeluaran" atau "pemasukan".
+   - Kata kunci pengeluaran: "berhasil transfer ke", "pembayaran", "debit", "bayar", "transaksi", "pembelian", "keluar", "terpotong".
+   - Kata kunci pemasukan: "transfer masuk", "top up", "menerima", "dana masuk", "gaji", "cashback", "refund".
+2. nominal: angka integer bersih tanpa titik, koma, atau simbol mata uang (contoh: Rp 35.000 -> 35000).
+3. kategori: pilih SATU yang paling sesuai dari daftar resmi MOODUIT berikut:
+   "Kebutuhan Pokok", "Transportasi", "Hiburan", "Makan & Minum", "Kesehatan", "Pendidikan", "Tagihan", "Belanja", "Lainnya".
+4. catatan: ringkasan singkat nama merchant/pengirim + sumber aplikasi dalam kurung, contoh: "Ayam Geprek Bensu (GoPay)" atau "Kopi Kenangan (GoPay)".`;
+
+    const aiResponse = await ai.models.generateContent({
+      model: "gemini-4-hydrogen",
+      contents: extractionPrompt,
+      config: {
+        temperature: 0.1,
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            jenis: {
+              type: Type.STRING,
+              enum: ["pengeluaran", "pemasukan"],
+              description: "Jenis transaksi: pengeluaran atau pemasukan",
+            },
+            nominal: {
+              type: Type.INTEGER,
+              description: "Nominal transaksi dalam bilangan bulat positif tanpa simbol Rp atau pemisah ribuan",
+            },
+            kategori: {
+              type: Type.STRING,
+              enum: [...WEBHOOK_MOODUIT_CATEGORIES],
+              description: "Kategori resmi MOODUIT yang paling sesuai",
+            },
+            catatan: {
+              type: Type.STRING,
+              description: "Ringkasan merchant atau pengirim disertai sumber aplikasi, misal: Kopi Kenangan (GoPay)",
+            },
+          },
+          required: ["jenis", "nominal", "kategori", "catatan"],
+        },
+      },
+    });
+
+    if (!aiResponse?.text) {
+      return res.status(502).json({ error: "AI gagal mengembalikan hasil ekstraksi notifikasi." });
+    }
+
+    let parsed: any = null;
+    try {
+      parsed = JSON.parse(aiResponse.text);
+    } catch {
+      const jsonMatch = String(aiResponse.text).match(/\{[\s\S]*\}/);
+      if (jsonMatch) {
+        parsed = JSON.parse(jsonMatch[0]);
+      }
+    }
+
+    if (!parsed) {
+      return res.status(502).json({ error: "Format respons AI tidak valid." });
+    }
+
+    const jenis = parsed.jenis === "pemasukan" ? "pemasukan" : "pengeluaran";
+    const nominal = Math.max(0, Math.round(Number(String(parsed.nominal).replace(/[^\d]/g, "")) || 0));
+    const kategori = WEBHOOK_MOODUIT_CATEGORIES.includes(parsed.kategori)
+      ? parsed.kategori
+      : "Lainnya";
+    const catatan = String(parsed.catatan || `${appName || "Webhook"}`).trim().slice(0, 160);
+
+    if (nominal <= 0) {
+      return res.status(422).json({
+        error: "Nominal transaksi tidak ditemukan di teks notifikasi. Pastikan notifikasi memuat jumlah uang.",
+      });
+    }
+
+    const localDate = /^\d{4}-\d{2}-\d{2}$/.test(clientLocalDate)
+      ? clientLocalDate
+      : getDatePartsInTimeZone(new Date(), process.env.BIRTHDAY_TIMEZONE || "Asia/Makassar");
+    const createdAt =
+      typeof localDate === "string"
+        ? localDate
+        : `${localDate.year}-${localDate.month}-${localDate.day}`;
+
+    const newTx = {
+      id: `${Date.now()}_${crypto.randomBytes(4).toString("hex")}`,
+      user_email: userEmail,
+      amount: nominal,
+      type: jenis === "pemasukan" ? "income" : "expense",
+      category: kategori,
+      description: catatan,
+      created_at: createdAt,
+    };
+
+    await db.execute({
+      sql: "INSERT INTO transactions (id, user_email, amount, type, category, description, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      args: [newTx.id, newTx.user_email, newTx.amount, newTx.type, newTx.category, newTx.description, newTx.created_at],
+    });
+
+    const streakInfo = await syncUserStreakInDB(db, userEmail, true, createdAt);
+
+    return res.status(201).json({
+      success: true,
+      parsed: {
+        jenis,
+        nominal,
+        kategori,
+        catatan,
+      },
+      transaction: {
+        ...newTx,
+        currentStreak: streakInfo.streakCount,
+        streakIncreasedToday: streakInfo.streakIncreasedToday,
+      },
+      currentStreak: streakInfo.streakCount,
+      streakIncreasedToday: streakInfo.streakIncreasedToday,
+    });
+  } catch (err: any) {
+    console.error("Webhook notification parser error:", err);
+    return res.status(500).json({ error: err?.message || "Gagal memproses notifikasi webhook" });
+  }
+});
+
+// ====================================================================
+// FITUR 2: AI BIRTHDAY WISH + RESEND/SMTP EMAIL + ANTI-SPAM YEAR LOCK
+// ====================================================================
+app.post("/api/birthday/message", async (req: any, res: any) => {
+  try {
+    const userName = String(req.body?.userName || "Sobat Cuan").trim().slice(0, 80);
+    const language = req.body?.language === "en" ? "en" : "id";
+    const apiKey = getGeminiApiKey();
+
+    if (!apiKey) {
+      return res.status(503).json({
+        error: "GEMINI_API_KEY belum dikonfigurasi di server.",
+      });
+    }
+
+    const ai = getAiClient(apiKey);
+    const prompt = language === "en"
+      ? `Write a warm, uplifting, and modern Gen-Z friendly birthday financial wish for "${userName}" from MOODUIT AI Advisor. Maximum 2 short sentences (under 40 words total). Mention good health, abundant blessings, and achieving their financial dreams. Do not wrap in quotes.`
+      : `Tuliskan ucapan selamat ulang tahun dan doa keuangan personal yang hangat, tulus, dan modern (cocok untuk Gen Z) untuk "${userName}" dari MOODUIT AI Advisor. Maksimal 2 kalimat singkat (di bawah 40 kata total). Doakan kesehatan, rezeki berkah, dan tercapainya target finansialnya. Jangan gunakan tanda kutip.`;
+
+    const response = await ai.models.generateContent({
+      model: "gemini-4-hydrogen",
+      contents: prompt,
+      config: {
+        temperature: 0.85,
+      },
+    });
+
+    const message = String(response?.text || "").trim().replace(/^["'“«]+|["'”»]+$/g, "");
+    if (!message) {
+      return res.status(502).json({ error: "AI gagal membuat ucapan ulang tahun." });
+    }
+    return res.json({ message });
+  } catch (err: any) {
+    console.error("Birthday AI message error:", err);
+    return res.status(500).json({ error: err?.message || "Gagal membuat ucapan ulang tahun AI" });
+  }
+});
+
+app.post("/api/birthday/mark-shown", async (req: any, res: any) => {
+  try {
+    const db = getDb();
+    const email = String(req.body?.email || req.headers["user-email"] || "").trim().toLowerCase();
+    const year = Number(req.body?.year) || new Date().getFullYear();
+    if (!email) {
+      return res.status(400).json({ error: "Email is required" });
+    }
+    await db.execute({
+      sql: "UPDATE users SET last_birthday_year = ? WHERE LOWER(email) = ?",
+      args: [year, email],
+    });
+    return res.json({ success: true, last_birthday_year: year });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to mark birthday year" });
+  }
+});
+
+app.post("/api/birthday/send-email", async (req: any, res: any) => {
+  try {
+    const db = getDb();
+    const cleanEmail = String(req.body?.email || req.headers["user-email"] || "").trim().toLowerCase();
+    const rawName = String(req.body?.userName || cleanEmail.split("@")[0] || "Sobat Cuan").trim();
+    const customAiMessage = String(
+      req.body?.customAiMessage ||
+      "Semoga selalu diberi kesehatan, kebahagiaan, rezeki yang berkah, dan kemudahan mewujudkan semua target finansialmu!"
+    ).trim();
+    const posterDataUrl = typeof req.body?.posterDataUrl === "string" ? req.body.posterDataUrl : "";
+    const isTest = Boolean(req.body?.isTest);
+
+    if (!cleanEmail) {
+      return res.status(400).json({ error: "Email pengguna wajib disertakan." });
+    }
+
+    const timeZone = process.env.BIRTHDAY_TIMEZONE || "Asia/Makassar";
+    const { year } = getDatePartsInTimeZone(new Date(), timeZone);
+    const currentYear = Number(year);
+
+    const userRes = await db.execute({
+      sql: "SELECT id, name, email, dob, last_birthday_year FROM users WHERE LOWER(email) = ?",
+      args: [cleanEmail],
+    });
+
+    if (!isTest && userRes.rows.length > 0 && Number(userRes.rows[0].last_birthday_year) === currentYear) {
+      return res.json({
+        success: true,
+        sent: false,
+        alreadySent: true,
+        last_birthday_year: currentYear,
+        message: "Ucapan ulang tahun tahun ini sudah pernah dikirim.",
+      });
+    }
+
+    const safeName = escapeEmailHtml(rawName);
+    const safeWish = escapeEmailHtml(customAiMessage);
+    const deepLinkUrl = getBirthdayAppUrl(req);
+    const safeDeepLinkUrl = escapeEmailHtml(deepLinkUrl);
+    const base64Match = posterDataUrl.match(/^data:image\/png;base64,(.+)$/);
+    const posterBase64 = base64Match ? base64Match[1] : "";
+
+    const htmlBody = `
+      <div style="background:#f4f7fb;padding:28px 14px;font-family:'Segoe UI',Arial,sans-serif;color:#112F58;">
+        <div style="max-width:600px;margin:0 auto;background:#ffffff;border-radius:24px;overflow:hidden;border:1px solid #e2e8f0;box-shadow:0 14px 40px rgba(17,47,88,.14);">
+          <div style="background:linear-gradient(135deg,#0A192F 0%,#112F58 100%);padding:32px 24px;text-align:center;color:#ffffff;border-bottom:4px solid #B9AB8C;">
+            <div style="font-size:14px;font-weight:800;letter-spacing:2px;color:#B9AB8C;">MOODUIT • SMART FINANCIAL ADVISOR</div>
+            <h1 style="margin:12px 0 0;font-size:28px;line-height:1.3;color:#ffffff;">Selamat Ulang Tahun, ${safeName}! 🎂</h1>
+          </div>
+          <div style="padding:28px 26px;">
+            <div style="background:#f8fafc;border-left:4px solid #B9AB8C;border-radius:12px;padding:18px;margin:0 0 22px;">
+              <p style="margin:0;font-size:15px;line-height:1.75;color:#112F58;font-weight:600;">"${safeWish}"</p>
+            </div>
+            <p style="margin:0 0 20px;font-size:14px;line-height:1.7;color:#475569;">Poster ulang tahun spesialmu terlampir pada email ini dan juga siap diunduh langsung di dashboard MOODUIT.</p>
+            <div style="text-align:center;margin:24px 0;">
+              <a href="${safeDeepLinkUrl}" style="display:inline-block;background:#112F58;color:#ffffff;text-decoration:none;padding:14px 26px;border-radius:12px;font-size:15px;font-weight:800;border:2px solid #B9AB8C;">🎁 Buka Poster Ulang Tahun</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const resendApiKey = process.env.RESEND_API_KEY || process.env.VITE_RESEND_API_KEY || "";
+    const smtpEmail = process.env.VITE_SMTP_EMAIL || process.env.SMTP_EMAIL || process.env.GMAIL_USER;
+    const smtpPassword = process.env.VITE_SMTP_PASSWORD || process.env.SMTP_PASSWORD || process.env.GMAIL_PASS || process.env.GMAIL_APP_PASSWORD;
+
+    let sent = false;
+    let provider = "none";
+    let errorMessage = "";
+
+    if (resendApiKey) {
+      try {
+        const resendPayload: any = {
+          from: process.env.RESEND_FROM_EMAIL || "MOODUIT <onboarding@resend.dev>",
+          to: [cleanEmail],
+          subject: `🎂 Selamat Ulang Tahun, ${rawName.replace(/[\r\n]+/g, " ")}! Kado Spesial dari MOODUIT`,
+          html: htmlBody,
+        };
+        if (posterBase64) {
+          resendPayload.attachments = [
+            {
+              filename: `mooduit-birthday-${rawName.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "user"}.png`,
+              content: posterBase64,
+            },
+          ];
+        }
+        const resendRes = await fetch("https://api.resend.com/emails", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${resendApiKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(resendPayload),
+        });
+        if (resendRes.ok) {
+          sent = true;
+          provider = "resend";
+        } else {
+          errorMessage = await resendRes.text();
+        }
+      } catch (err: any) {
+        errorMessage = err?.message || "Resend error";
+      }
+    }
+
+    if (!sent && smtpEmail && smtpPassword) {
+      try {
+        const transporter = nodemailer.createTransport({
+          service: "gmail",
+          auth: { user: smtpEmail, pass: smtpPassword },
+        });
+        const mailOptions: any = {
+          from: `"MOODUIT" <${smtpEmail}>`,
+          to: cleanEmail,
+          subject: `🎂 Selamat Ulang Tahun, ${rawName.replace(/[\r\n]+/g, " ")}! Ada Kejutan dari MOODUIT 🎁`,
+          html: htmlBody,
+        };
+        if (posterBase64) {
+          mailOptions.attachments = [
+            {
+              filename: `mooduit-birthday-${rawName.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "user"}.png`,
+              content: Buffer.from(posterBase64, "base64"),
+              contentType: "image/png",
+            },
+          ];
+        }
+        await transporter.sendMail(mailOptions);
+        sent = true;
+        provider = "smtp";
+      } catch (err: any) {
+        errorMessage = err?.message || "SMTP error";
+      }
+    }
+
+    if (!isTest) {
+      await db.execute({
+        sql: "UPDATE users SET last_birthday_year = ? WHERE LOWER(email) = ?",
+        args: [currentYear, cleanEmail],
+      });
+    }
+
+    return res.json({
+      success: true,
+      sent,
+      provider,
+      demo: !sent && provider === "none" && !errorMessage,
+      error: errorMessage || undefined,
+      last_birthday_year: !isTest ? currentYear : undefined,
+      message: sent
+        ? `Email ucapan & poster berhasil dikirim via ${provider.toUpperCase()}!`
+        : errorMessage
+          ? `Pengiriman email gagal: ${errorMessage}`
+          : "Konfigurasi Resend/EmailJS/SMTP belum diisi di environment (.env).",
+    });
+  } catch (err: any) {
+    console.error("Birthday send-email endpoint error:", err);
+    return res.status(500).json({ error: err?.message || "Gagal memproses email ulang tahun" });
+  }
+});
 
 // Asynchronous background database initialization so it never blocks startup or serverless container boot
 initDB().catch(err => {

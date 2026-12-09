@@ -484,7 +484,14 @@ export default function App() {
       case 'wishlist':
         return <Wishlist />;
       case 'settings':
-        return <Settings onLogout={handleLogout} />;
+        return (
+          <Settings
+            onLogout={handleLogout}
+            onTransactionAdded={(newTx: any) =>
+              setTransactions((prev) => [newTx, ...prev])
+            }
+          />
+        );
       case 'smart-budget':
         return <SmartBudget onNavigate={handleNavigate} />; 
       case 'analisa':

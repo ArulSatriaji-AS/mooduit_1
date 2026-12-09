@@ -27,6 +27,14 @@ import {
 import { useThemeLanguage } from "../context/ThemeLanguageContext";
 import { fetchUserStreak, restoreStreak, fetchAiStreakMotivation } from "../utils/api";
 import { BirthdayModal, isUserBirthdayToday } from "./BirthdayModal";
+import { generateBirthdayPoster } from "../utils/birthdayPoster";
+import {
+  fetchAiBirthdayWish,
+  getLocalBirthdayYear,
+  markBirthdayYearInDb,
+  sendBirthdayEmail,
+  setLocalBirthdayYear,
+} from "../utils/birthdayEmail";
 import "./Dashboard.css";
 
 interface DashboardProps {
@@ -143,6 +151,11 @@ export default function Dashboard({
   const [userName, setUserName] = React.useState("Sobat Cuan");
   const [userDob, setUserDob] = React.useState<string>(() => localStorage.getItem("userDob") || "");
   const [showBirthdayModal, setShowBirthdayModal] = React.useState<boolean>(false);
+  const [birthdayCustomMessage, setBirthdayCustomMessage] = React.useState<string>("");
+  const [birthdayPosterUrl, setBirthdayPosterUrl] = React.useState<string>("");
+  const [dbBirthdayYear, setDbBirthdayYear] = React.useState<number | null>(null);
+  const [isBirthdayProfileChecked, setIsBirthdayProfileChecked] = React.useState<boolean>(false);
+  const birthdayAutoTriggeredRef = React.useRef<string>("");
   const [budgetsData, setBudgetsData] = React.useState<any[]>([]);
 
   // Check URL Deep Link for ?surprise=true or ?birthday=true on mount
@@ -194,8 +207,16 @@ export default function Dashboard({
             localStorage.setItem("userDob", String(profile.dob));
             setUserDob(String(profile.dob));
           }
+          if (profile?.last_birthday_year) {
+            const yr = Number(profile.last_birthday_year);
+            setDbBirthdayYear(yr);
+            setLocalBirthdayYear(userEmail, yr);
+          }
         })
-        .catch((error) => console.warn("Failed to refresh birthday profile:", error));
+        .catch((error) => console.warn("Failed to refresh birthday profile:", error))
+        .finally(() => setIsBirthdayProfileChecked(true));
+    } else {
+      setIsBirthdayProfileChecked(true);
     }
 
     return () => {
@@ -204,6 +225,59 @@ export default function Dashboard({
       window.removeEventListener("focus", applyStoredDob);
     };
   }, []);
+
+  // Auto-celebrate on user's birthday once per year (anti-spam lock via localStorage + DB last_birthday_year)
+  React.useEffect(() => {
+    if (!isBirthdayProfileChecked || !userDob || !isUserBirthdayToday(userDob)) return;
+
+    const userEmail = (localStorage.getItem("userEmail") || "").trim().toLowerCase();
+    if (!userEmail) return;
+
+    const currentYear = new Date().getFullYear();
+    const localSentYear = getLocalBirthdayYear(userEmail);
+    const guardKey = `${userEmail}_${currentYear}`;
+
+    if (
+      localSentYear === currentYear ||
+      dbBirthdayYear === currentYear ||
+      birthdayAutoTriggeredRef.current === guardKey
+    ) {
+      return;
+    }
+
+    birthdayAutoTriggeredRef.current = guardKey;
+    setLocalBirthdayYear(userEmail, currentYear);
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const displayName = localStorage.getItem("userName") || userName || "Sobat Cuan";
+        const aiWish = await fetchAiBirthdayWish(displayName, language);
+        const posterDataUrl = await generateBirthdayPoster(displayName, aiWish);
+        if (cancelled) return;
+
+        setBirthdayCustomMessage(aiWish);
+        setBirthdayPosterUrl(posterDataUrl);
+        setShowBirthdayModal(true);
+        setDbBirthdayYear(currentYear);
+
+        await sendBirthdayEmail({
+          userEmail,
+          userName: displayName,
+          customAiMessage: aiWish,
+          posterDataUrl,
+          isTest: false,
+        });
+        await markBirthdayYearInDb(userEmail, currentYear);
+      } catch (err) {
+        console.warn("Automatic birthday poster/email trigger encountered an error:", err);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isBirthdayProfileChecked, userDob, dbBirthdayYear, userName, language]);
 
   // Daily Streak and Celebration Pop-up States
   const [streakCount, setStreakCount] = React.useState<number>(0);
@@ -2663,6 +2737,8 @@ export default function Dashboard({
         userDob={userDob}
         userAvatar={localStorage.getItem("userAvatar") || undefined}
         userKey={localStorage.getItem("userEmail") || userName}
+        customAiMessage={birthdayCustomMessage || undefined}
+        posterDataUrl={birthdayPosterUrl || undefined}
       />
     </div>
   );

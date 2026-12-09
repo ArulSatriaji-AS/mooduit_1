@@ -18,17 +18,34 @@ import {
   EyeOff,
   Lock,
   BookOpen,
-  X
+  X,
+  Copy,
+  RefreshCw,
+  Send,
+  Smartphone,
+  Gift,
+  Loader2,
+  CheckCircle2,
+  Link2
 } from 'lucide-react';
 import { useThemeLanguage } from '../context/ThemeLanguageContext';
-import { isUserBirthdayToday } from './BirthdayModal';
+import { BirthdayModal, isUserBirthdayToday } from './BirthdayModal';
+import {
+  fetchOrCreateWebhookToken,
+  handleNotificationWebhook,
+  resetWebhookToken,
+  WebhookParsedTransaction,
+} from '../utils/webhookNotification';
+import { generateBirthdayPoster } from '../utils/birthdayPoster';
+import { fetchAiBirthdayWish, sendBirthdayEmail } from '../utils/birthdayEmail';
 import './Settings.css';
 
 interface SettingsProps {
   onLogout?: () => void;
+  onTransactionAdded?: (transaction: any) => void;
 }
 
-export default function Settings({ onLogout }: SettingsProps) {
+export default function Settings({ onLogout, onTransactionAdded }: SettingsProps) {
   const { theme, toggleTheme, language, setLanguage, t } = useThemeLanguage();
   const [notifEnabled, setNotifEnabled] = useState(true);
   const [isLangOpen, setIsLangOpen] = useState(false);
@@ -80,11 +97,162 @@ export default function Settings({ onLogout }: SettingsProps) {
               setUserName(data.name);
               localStorage.setItem('userName', data.name);
             }
+            if (data.webhook_token) {
+              setWebhookToken(String(data.webhook_token));
+            }
           }
         })
         .catch(err => console.warn("Failed to fetch user profile:", err));
     }
   }, [userEmail]);
+
+  // WEBHOOK NOTIFICATION AUTOMATION STATES
+  const [webhookToken, setWebhookToken] = useState<string>('');
+  const [isLoadingToken, setIsLoadingToken] = useState<boolean>(false);
+  const [isResettingToken, setIsResettingToken] = useState<boolean>(false);
+  const [showWebhookToken, setShowWebhookToken] = useState<boolean>(false);
+  const [simAppName, setSimAppName] = useState<string>('GoPay');
+  const [simNotificationText, setSimNotificationText] = useState<string>(
+    'Pembayaran GoPay Rp 35.000 di Ayam Geprek Bensu berhasil'
+  );
+  const [isSimulatingWebhook, setIsSimulatingWebhook] = useState<boolean>(false);
+  const [lastParsedWebhook, setLastParsedWebhook] = useState<WebhookParsedTransaction | null>(null);
+
+  // BIRTHDAY POSTER & EMAIL TEST STATES
+  const [isTestingBirthday, setIsTestingBirthday] = useState<boolean>(false);
+  const [isBirthdayPreviewOpen, setIsBirthdayPreviewOpen] = useState<boolean>(false);
+  const [previewBirthdayWish, setPreviewBirthdayWish] = useState<string>('');
+  const [previewPosterUrl, setPreviewPosterUrl] = useState<string>('');
+
+  const webhookUrl =
+    typeof window !== 'undefined'
+      ? `${window.location.origin}/api/webhook/notification`
+      : '/api/webhook/notification';
+
+  React.useEffect(() => {
+    if (!userEmail) return;
+    setIsLoadingToken(true);
+    fetchOrCreateWebhookToken(userEmail)
+      .then((tok) => {
+        if (tok) setWebhookToken(tok);
+      })
+      .catch((err) => console.warn('Failed to initialize webhook token:', err))
+      .finally(() => setIsLoadingToken(false));
+  }, [userEmail]);
+
+  const handleCopyText = async (value: string, label: string) => {
+    if (!value) {
+      toast.error(t('Data belum siap untuk disalin.', 'Data is not ready to copy.'));
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(value);
+      toast.success(t(`${label} berhasil disalin!`, `${label} copied!`));
+    } catch {
+      toast.error(t(`Gagal menyalin ${label}.`, `Failed to copy ${label}.`));
+    }
+  };
+
+  const handleResetWebhookToken = async () => {
+    if (!userEmail || isResettingToken) return;
+    setIsResettingToken(true);
+    try {
+      const nextToken = await resetWebhookToken(userEmail);
+      setWebhookToken(nextToken);
+      toast.success(
+        t(
+          'Token webhook berhasil direset! Perbarui token di MacroDroid/Shortcuts kamu.',
+          'Webhook token reset! Update the token in your MacroDroid/Shortcuts automation.'
+        )
+      );
+    } catch (err: any) {
+      toast.error(err?.message || t('Gagal mereset token.', 'Failed to reset token.'));
+    } finally {
+      setIsResettingToken(false);
+    }
+  };
+
+  const handleSimulateWebhook = async () => {
+    if (isSimulatingWebhook) return;
+    if (!webhookToken) {
+      toast.error(t('Token webhook belum siap. Muat ulang atau reset token.', 'Webhook token not ready yet.'));
+      return;
+    }
+    if (!simNotificationText.trim()) {
+      toast.error(t('Masukkan teks notifikasi simulasi terlebih dahulu.', 'Please enter a simulated notification text.'));
+      return;
+    }
+
+    setIsSimulatingWebhook(true);
+    setLastParsedWebhook(null);
+    try {
+      const result = await handleNotificationWebhook({
+        token: webhookToken,
+        app_name: simAppName.trim() || 'GoPay',
+        notification_text: simNotificationText.trim(),
+      });
+      setLastParsedWebhook(result.parsed);
+      onTransactionAdded?.(result.transaction);
+      if (typeof window !== 'undefined' && typeof (window as any).triggerTransactionSuccess === 'function') {
+        (window as any).triggerTransactionSuccess(result.currentStreak, result.streakIncreasedToday, {
+          type: result.parsed.jenis === 'pemasukan' ? 'income' : 'expense',
+          amount: result.parsed.nominal,
+          category: result.parsed.kategori,
+        });
+      }
+      toast.success(
+        t(
+          `Transaksi otomatis dicatat: ${result.parsed.catatan} (Rp ${result.parsed.nominal.toLocaleString('id-ID')})`,
+          `Auto-logged: ${result.parsed.catatan} (Rp ${result.parsed.nominal.toLocaleString('id-ID')})`
+        )
+      );
+    } catch (err: any) {
+      toast.error(err?.message || t('Gagal memproses simulasi notifikasi.', 'Failed to simulate notification.'));
+    } finally {
+      setIsSimulatingWebhook(false);
+    }
+  };
+
+  const handleTestBirthdayCelebration = async () => {
+    if (isTestingBirthday) return;
+    setIsTestingBirthday(true);
+    const toastId = toast.loading(
+      t('Menyiapkan ucapan AI, poster 1080×1350 & mengirim email...', 'Generating AI wish, 1080×1350 poster & sending email...')
+    );
+    try {
+      const displayName = userName.trim() || 'Sobat Cuan';
+      const aiWish = await fetchAiBirthdayWish(displayName, language);
+      const posterDataUrl = await generateBirthdayPoster(displayName, aiWish);
+      setPreviewBirthdayWish(aiWish);
+      setPreviewPosterUrl(posterDataUrl);
+      setIsBirthdayPreviewOpen(true);
+
+      const emailResult = await sendBirthdayEmail({
+        userEmail,
+        userName: displayName,
+        customAiMessage: aiWish,
+        posterDataUrl,
+        isTest: true,
+      });
+
+      toast.dismiss(toastId);
+      if (emailResult.sent) {
+        toast.success(emailResult.message);
+      } else {
+        toast.success(
+          t(
+            'Poster 1080×1350 berhasil dibuat! (Email provider belum dikonfigurasi di .env)',
+            '1080×1350 poster generated! (Email provider not yet configured in .env)'
+          )
+        );
+      }
+    } catch (err: any) {
+      toast.dismiss(toastId);
+      toast.error(err?.message || t('Gagal menguji poster & email ulang tahun.', 'Failed to test birthday poster & email.'));
+    } finally {
+      setIsTestingBirthday(false);
+    }
+  };
 
   // CHANGE PASSWORD FIELDS
   const [oldPassword, setOldPassword] = useState('');
@@ -455,6 +623,219 @@ export default function Settings({ onLogout }: SettingsProps) {
                   </div>
                 </div>
 
+                {/* FITUR 1: OTOMATISASI CATAT TRANSAKSI (WEBHOOK HP) */}
+                <h2 className="font-bold text-slate-500 dark:text-slate-400 text-xs sm:text-sm uppercase tracking-wider mb-1 px-2">
+                  {t("Otomatisasi Notifikasi HP", "Mobile Notification Automation")}
+                </h2>
+                <div className="w-full card-mooduit p-4 sm:p-5 mb-4 border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 rounded-2xl flex flex-col gap-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-start gap-3 min-w-0">
+                      <div className="w-10 h-10 rounded-xl bg-[#112F58] text-[#B9AB8C] flex items-center justify-center shrink-0">
+                        <Link2 size={20} />
+                      </div>
+                      <div className="min-w-0">
+                        <h3 className="text-base sm:text-lg font-extrabold text-[#112F58] dark:text-white m-0">
+                          🔗 {t("Otomatisasi Catat Transaksi (Webhook HP)", "Auto-Log Transactions (Mobile Webhook)")}
+                        </h3>
+                        <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1 mb-0">
+                          {t(
+                            "Hubungkan notifikasi GoPay, OVO, DANA, atau m-Banking dari HP agar otomatis dicatat oleh AI MOODUIT.",
+                            "Connect GoPay, OVO, DANA, or mobile banking notifications so MOODUIT AI logs them automatically."
+                          )}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Webhook URL */}
+                  <div className="flex flex-col gap-1.5">
+                    <label className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      {t("URL Webhook MOODUIT", "MOODUIT Webhook URL")}
+                    </label>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        type="text"
+                        readOnly
+                        value={webhookUrl}
+                        className="flex-1 px-3 py-2.5 text-xs sm:text-sm font-mono bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-[#112F58] dark:text-slate-200"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleCopyText(webhookUrl, t("URL Webhook", "Webhook URL"))}
+                        className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#112F58] text-white font-bold text-xs sm:text-sm whitespace-nowrap shrink-0 border-0 cursor-pointer hover:bg-[#1a4175] transition-colors"
+                      >
+                        <Copy size={15} />
+                        <span>{t("Salin URL Webhook", "Copy Webhook URL")}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Webhook Secret Token */}
+                  <div className="flex flex-col gap-1.5">
+                    <label className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      {t("Token Rahasia Webhook", "Secret Webhook Token")}
+                    </label>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <div className="relative flex-1 flex items-center">
+                        <input
+                          type={showWebhookToken ? "text" : "password"}
+                          readOnly
+                          value={isLoadingToken ? "Memuat token..." : webhookToken || ""}
+                          className="w-full pl-3 pr-10 py-2.5 text-xs sm:text-sm font-mono bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-[#112F58] dark:text-slate-200"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowWebhookToken((prev) => !prev)}
+                          className="absolute right-2.5 text-slate-400 hover:text-[#112F58] dark:hover:text-white bg-transparent border-0 cursor-pointer p-1"
+                          aria-label={t("Tampilkan/Sembunyikan Token", "Toggle Token Visibility")}
+                        >
+                          {showWebhookToken ? <EyeOff size={16} /> : <Eye size={16} />}
+                        </button>
+                      </div>
+                      <div className="flex gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleCopyText(webhookToken, t("Token", "Token"))}
+                          disabled={!webhookToken}
+                          className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#B9AB8C] text-[#112F58] font-extrabold text-xs sm:text-sm whitespace-nowrap shrink-0 border-0 cursor-pointer hover:opacity-90 disabled:opacity-50"
+                        >
+                          <Copy size={15} />
+                          <span>{t("Salin Token", "Copy Token")}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleResetWebhookToken}
+                          disabled={isResettingToken}
+                          className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-[#112F58] dark:text-white font-bold text-xs sm:text-sm whitespace-nowrap shrink-0 border border-slate-200 dark:border-slate-600 cursor-pointer hover:bg-slate-200 dark:hover:bg-slate-600 disabled:opacity-50"
+                        >
+                          <RefreshCw size={15} className={isResettingToken ? "animate-spin" : ""} />
+                          <span>{t("Reset Token", "Reset Token")}</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Panduan 3 Langkah MacroDroid / iOS Shortcuts */}
+                  <div className="rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700 p-3.5 text-left">
+                    <div className="flex items-center gap-2 text-xs sm:text-sm font-extrabold text-[#112F58] dark:text-[#D8C9A7] mb-2">
+                      <Smartphone size={16} />
+                      <span>{t("Panduan Cepat 3 Langkah (MacroDroid / iOS Shortcuts)", "Quick 3-Step Guide (MacroDroid / iOS Shortcuts)")}</span>
+                    </div>
+                    <ol className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 space-y-1.5 pl-4 m-0 leading-relaxed">
+                      <li>
+                        <strong>1. {t("Trigger Notifikasi", "Notification Trigger")}:</strong>{" "}
+                        {t(
+                          "Di MacroDroid (Android) pilih Trigger 'Notification Received' untuk GoPay, OVO, DANA, atau m-Banking. Di iOS Shortcuts gunakan Automation 'Transaction / Message'.",
+                          "In MacroDroid (Android) set Trigger 'Notification Received' for GoPay, OVO, DANA, or banking apps. On iOS Shortcuts use Automation."
+                        )}
+                      </li>
+                      <li>
+                        <strong>2. {t("Action HTTP POST", "HTTP POST Action")}:</strong>{" "}
+                        {t(
+                          "Pilih Action 'HTTP Request', metode POST, Content-Type: application/json, lalu tempel URL Webhook di atas.",
+                          "Choose 'HTTP Request' action, method POST, Content-Type: application/json, and paste the Webhook URL above."
+                        )}
+                      </li>
+                      <li>
+                        <strong>3. {t("Isi Body JSON", "JSON Body Payload")}:</strong>{" "}
+                        {t("Kirim JSON berikut pada body request:", "Send the following JSON body:")}
+                        <pre className="mt-1.5 p-2.5 rounded-lg bg-[#0A192F] text-[#D8C9A7] text-[11px] font-mono overflow-x-auto m-0">
+{`{
+  "token": "${webhookToken ? webhookToken.slice(0, 12) + "..." : "TOKEN_KAMU"}",
+  "app_name": "{not_app_name}",
+  "notification_text": "{not_text}"
+}`}
+                        </pre>
+                      </li>
+                    </ol>
+                  </div>
+
+                  {/* Tes Simulasi Notifikasi */}
+                  <div className="rounded-xl border border-[#B9AB8C]/60 bg-[#B9AB8C]/10 dark:bg-slate-900/50 p-3.5 flex flex-col gap-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs sm:text-sm font-extrabold text-[#112F58] dark:text-[#D8C9A7]">
+                        ⚡ {t("Tes Simulasi Notifikasi", "Test Notification Simulation")}
+                      </span>
+                      <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                        Gemini AI Parser
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <div className="sm:col-span-1">
+                        <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                          {t("Nama Aplikasi", "App Name")}
+                        </label>
+                        <input
+                          type="text"
+                          value={simAppName}
+                          onChange={(e) => setSimAppName(e.target.value)}
+                          placeholder="GoPay"
+                          className="w-full px-3 py-2 text-xs sm:text-sm bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-[#112F58] dark:text-white"
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                          {t("Teks Notifikasi HP", "Phone Notification Text")}
+                        </label>
+                        <input
+                          type="text"
+                          value={simNotificationText}
+                          onChange={(e) => setSimNotificationText(e.target.value)}
+                          placeholder="Pembayaran GoPay Rp 35.000 di Ayam Geprek Bensu berhasil"
+                          className="w-full px-3 py-2 text-xs sm:text-sm bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-[#112F58] dark:text-white"
+                        />
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleSimulateWebhook}
+                      disabled={isSimulatingWebhook || !webhookToken}
+                      className="w-full py-2.5 px-4 rounded-xl bg-[#112F58] hover:bg-[#1a4175] text-white font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 border-0 cursor-pointer transition-colors disabled:opacity-60"
+                    >
+                      {isSimulatingWebhook ? (
+                        <>
+                          <Loader2 size={16} className="animate-spin" />
+                          <span>{t("Memproses AI & Mencatat...", "Parsing with AI & Saving...")}</span>
+                        </>
+                      ) : (
+                        <>
+                          <Send size={15} />
+                          <span>{t("Uji Parsing & Catat Otomatis", "Test Parse & Auto-Log")}</span>
+                        </>
+                      )}
+                    </button>
+
+                    {lastParsedWebhook && (
+                      <div className="rounded-xl bg-white dark:bg-slate-800 border border-emerald-200 dark:border-emerald-800 p-3 flex flex-col gap-1 text-left">
+                        <div className="flex items-center gap-1.5 text-xs font-extrabold text-emerald-700 dark:text-emerald-400">
+                          <CheckCircle2 size={15} />
+                          <span>{t("Berhasil Dicatat ke Riwayat Transaksi!", "Successfully Logged to Transaction History!")}</span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs mt-1 text-slate-700 dark:text-slate-200">
+                          <div>
+                            <span className="text-slate-400">{t("Jenis", "Type")}:</span>{" "}
+                            <strong className="capitalize">{lastParsedWebhook.jenis}</strong>
+                          </div>
+                          <div className="font-mono tabular-nums">
+                            <span className="text-slate-400 font-sans">{t("Nominal", "Amount")}:</span>{" "}
+                            <strong>Rp {lastParsedWebhook.nominal.toLocaleString("id-ID")}</strong>
+                          </div>
+                          <div>
+                            <span className="text-slate-400">{t("Kategori", "Category")}:</span>{" "}
+                            <strong>{lastParsedWebhook.kategori}</strong>
+                          </div>
+                          <div>
+                            <span className="text-slate-400">{t("Catatan", "Note")}:</span>{" "}
+                            <strong>{lastParsedWebhook.catatan}</strong>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
                 <h2 className="font-bold text-slate-500 dark:text-slate-400 text-xs sm:text-sm uppercase tracking-wider mb-3 px-2">{t("Keamanan", "Security")}</h2>
                 <div className="w-full card-mooduit overflow-hidden mb-4 p-0 box-border">
                   <div className="list-group list-group-flush border-0">
@@ -645,6 +1026,26 @@ export default function Settings({ onLogout }: SettingsProps) {
                 className="w-full mooduit-save-profile-btn text-sm sm:text-base"
               >
                 {t("Simpan Perubahan", "Save Changes")}
+              </button>
+
+              {/* TOMBOL TES POSTER & EMAIL ULANG TAHUN */}
+              <button
+                type="button"
+                onClick={handleTestBirthdayCelebration}
+                disabled={isTestingBirthday}
+                className="w-full py-3.5 px-4 rounded-full font-bold text-sm sm:text-base inline-flex items-center justify-center gap-2 border-2 border-[#B9AB8C] bg-[#B9AB8C]/15 hover:bg-[#B9AB8C]/25 text-[#112F58] dark:text-[#D8C9A7] cursor-pointer transition-all disabled:opacity-60"
+              >
+                {isTestingBirthday ? (
+                  <>
+                    <Loader2 size={18} className="animate-spin" />
+                    <span>{t("Menyiapkan Poster & Email...", "Preparing Poster & Email...")}</span>
+                  </>
+                ) : (
+                  <>
+                    <Gift size={18} />
+                    <span>{t("Tes Kirim Email & Lihat Poster Ultah", "Test Send Email & View Birthday Poster")}</span>
+                  </>
+                )}
               </button>
             </motion.div>
           )}
@@ -1190,6 +1591,17 @@ export default function Settings({ onLogout }: SettingsProps) {
           </div>
         )}
       </AnimatePresence>
+
+      <BirthdayModal
+        isOpen={isBirthdayPreviewOpen}
+        onClose={() => setIsBirthdayPreviewOpen(false)}
+        userName={userName}
+        userDob={userDob}
+        userAvatar={currentAvatar}
+        userKey={userEmail || userName}
+        customAiMessage={previewBirthdayWish || undefined}
+        posterDataUrl={previewPosterUrl || undefined}
+      />
     </div>
   );
 }
