@@ -11,7 +11,7 @@
   border: none;
   padding: 6px;
   margin: 0;
-  color: #94a3b8; /* text-slate-400 */
+  color: #334155;
   cursor: pointer;
   border-radius: 50%;
   display: flex;
@@ -23,8 +23,8 @@
 
 /* Hover & Active Effects */
 .btn-eye-toggle:hover {
-  color: #334155; /* text-slate-700 */
-  background-color: #f1f5f9; /* bg-slate-100/bg-gray-100 */
+  color: #0A192F;
+  background-color: #f1f5f9;
 }
 
 .dark .btn-eye-toggle:hover {
@@ -112,12 +112,16 @@
 }
 
 .streak-badge-padam .streak-badge-fire {
-  filter: grayscale(1) opacity(0.45);
+  filter: grayscale(1);
   animation: none;
 }
 
 .streak-badge-padam .streak-badge-text {
-  color: #64748b; /* Slate 500 - muted */
+  color: #334155;
+}
+
+.dark .streak-badge-padam .streak-badge-text {
+  color: #CBD5E1;
 }
 
 /* Status Menyala (Claimed Streak today) */
@@ -282,7 +286,7 @@
 }
 
 .celebration-modal-text {
-  color: #334155; /* Slate 700 */
+  color: #334155;
   font-size: 14.5px;
   line-height: 1.6;
   margin-bottom: 24px;
@@ -290,12 +294,12 @@
 }
 
 .dark .celebration-modal-text {
-  color: #94a3b8;
+  color: #CBD5E1;
 }
 
 .celebration-modal-stats-card {
   background-color: #f8fafc;
-  border: 1px solid #e2e8f0;
+  border: 1px solid #CBD5E1;
   border-radius: 16px;
   padding: 12px 20px;
   display: inline-flex;
@@ -312,19 +316,23 @@
 .celebration-modal-stats-val {
   font-size: 20px;
   font-weight: 800;
-  color: #112F58;
+  color: #0A192F;
 }
 
 .dark .celebration-modal-stats-val {
-  color: #f8fafc;
+  color: #FFFFFF;
 }
 
 .celebration-modal-stats-label {
   font-size: 12px;
-  font-weight: 600;
-  color: #64748b;
+  font-weight: 700;
+  color: #334155;
   text-transform: uppercase;
   letter-spacing: 0.05em;
+}
+
+.dark .celebration-modal-stats-label {
+  color: #CBD5E1;
 }
 
 /* 30% navy/dark blue main button */
@@ -377,14 +385,14 @@
 
 .mooduit-chat-close:hover {
   text-decoration: none !important;
-  opacity: 0.8;
+  color: #B9AB8C !important;
 }
 
 .mooduit-chat-input-wrapper {
-  border: 1px solid #e2e8f0 !important;
+  border: 1px solid #CBD5E1 !important;
   border-radius: 20px !important;
   padding: 8px 12px !important;
-  background-color: transparent !important;
+  background-color: #f1f5f9 !important;
   transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1) !important;
 }
 
@@ -397,41 +405,39 @@
 }
 
 .dark .mooduit-chat-input-wrapper {
-  border-color: #334155 !important;
-  background-color: transparent !important;
+  border-color: #475569 !important;
+  background-color: #0F172A !important;
 }
 
 html:not(.dark) .mooduit-chat-input-wrapper:focus-within {
-  border-color: #112F58 !important; /* Mooduit Navy Blue */
-  background-color: transparent !important;
+  border-color: #112F58 !important;
+  background-color: #ffffff !important;
   box-shadow: 0 0 0 3px rgba(17, 47, 88, 0.15) !important;
 }
 
 .dark .mooduit-chat-input-wrapper:focus-within {
-  border-color: #38bdf8 !important; /* Sky Blue in Dark Mode */
-  background-color: transparent !important;
+  border-color: #38bdf8 !important;
+  background-color: #0F172A !important;
   box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.2) !important;
 }
 
-/* Ambient AI Advisor Gold Theme in Dark Mode */
+/* Beige Banner stays crisp #0A192F on #B9AB8C in both themes */
 .dark .mooduit-ambient-ai-banner {
-  background-color: rgba(218, 165, 32, 0.12) !important;
-  border: 1px solid rgba(218, 165, 32, 0.35) !important;
-  box-shadow: 0 4px 20px rgba(218, 165, 32, 0.05) !important;
+  background-color: #B9AB8C !important;
+  border: 1px solid #9E8F6E !important;
 }
 
 .dark .mooduit-ambient-ai-icon {
-  background-color: rgba(218, 165, 32, 0.2) !important;
-  color: #ffd700 !important;
+  background-color: #FFFFFF !important;
+  color: #0A192F !important;
 }
 
 .dark .mooduit-ambient-ai-title {
-  color: #fcd34d !important;
-  opacity: 0.95 !important;
+  color: #0A192F !important;
 }
 
 .dark .mooduit-ambient-ai-desc {
-  color: #fef08a !important;
+  color: #0A192F !important;
 }
 
 

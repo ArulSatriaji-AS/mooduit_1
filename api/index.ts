@@ -1,7 +1,7 @@
 // @ts-nocheck
 import express from "express";
 import path from "path";
-import { GoogleGenAI, Type } from "@google/genai";
+import { GoogleGenAI } from "@google/genai";
 import dotenv from "dotenv";
 import fs from "fs/promises";
 import { writeFileSync } from "fs";
@@ -176,10 +176,25 @@ async function initDB() {
       await db.execute("ALTER TABLE users ADD COLUMN dob TEXT");
     } catch (err) {}
     try {
-      await db.execute("ALTER TABLE users ADD COLUMN webhook_token TEXT");
+      await db.execute("ALTER TABLE users ADD COLUMN last_birthday_year INTEGER");
     } catch (err) {}
     try {
-      await db.execute("ALTER TABLE users ADD COLUMN last_birthday_year INTEGER");
+      await db.execute("ALTER TABLE users ADD COLUMN monthly_reset_enabled INTEGER DEFAULT 0");
+    } catch (err) {}
+    try {
+      await db.execute("ALTER TABLE users ADD COLUMN monthly_reset_day INTEGER DEFAULT 1");
+    } catch (err) {}
+    try {
+      await db.execute("ALTER TABLE users ADD COLUMN cycle_start_date TEXT");
+    } catch (err) {}
+    try {
+      await db.execute("ALTER TABLE users ADD COLUMN cycle_reset_at TEXT");
+    } catch (err) {}
+    try {
+      await db.execute("ALTER TABLE users ADD COLUMN last_reset_period TEXT");
+    } catch (err) {}
+    try {
+      await db.execute("ALTER TABLE transactions ADD COLUMN recorded_at TEXT");
     } catch (err) {}
 
     // Try migrating existing db.json to Turso/SQLite if tables are empty
@@ -329,7 +344,7 @@ app.get("/api/transactions", async (req, res) => {
       return res.status(400).json({ error: "Email pengguna wajib disertakan" });
     }
     const result = await db.execute({
-      sql: "SELECT * FROM transactions WHERE user_email = ? ORDER BY created_at DESC, id DESC",
+      sql: "SELECT * FROM transactions WHERE user_email = ? ORDER BY created_at DESC, recorded_at DESC, id DESC",
       args: [String(user_email)]
     });
     res.json(result.rows);
@@ -714,6 +729,13 @@ app.post("/api/transactions", async (req, res) => {
     if (!email) {
       return res.status(400).json({ error: "Email pengguna wajib disertakan" });
     }
+    const serverTodayParts = getDatePartsInTimeZone(new Date(), process.env.BIRTHDAY_TIMEZONE || "Asia/Makassar");
+    const serverTodayStr = `${serverTodayParts.year}-${serverTodayParts.month}-${serverTodayParts.day}`;
+    const clientLocalDate = req.body.clientLocalDate && /^\d{4}-\d{2}-\d{2}$/.test(String(req.body.clientLocalDate))
+      ? String(req.body.clientLocalDate)
+      : serverTodayStr;
+    const recordedAt = new Date().toISOString();
+
     const newTx = {
       id: id ? String(id) : String(Date.now()),
       user_email: String(email),
@@ -721,16 +743,16 @@ app.post("/api/transactions", async (req, res) => {
       type: type === 'income' ? 'income' : 'expense',
       category: category || 'Lainnya',
       description: description || '',
-      created_at: created_at || new Date().toISOString().split('T')[0]
+      created_at: created_at ? String(created_at).split('T')[0] : clientLocalDate,
+      recorded_at: recordedAt
     };
     
     await db.execute({
-      sql: "INSERT INTO transactions (id, user_email, amount, type, category, description, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-      args: [newTx.id, newTx.user_email, newTx.amount, newTx.type, newTx.category, newTx.description, newTx.created_at]
+      sql: "INSERT INTO transactions (id, user_email, amount, type, category, description, created_at, recorded_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      args: [newTx.id, newTx.user_email, newTx.amount, newTx.type, newTx.category, newTx.description, newTx.created_at, newTx.recorded_at]
     });
 
     // Synchronize and persist streak ONLY on transaction write
-    const clientLocalDate = req.body.clientLocalDate || String(newTx.created_at).split('T')[0];
     const streakInfo = await syncUserStreakInDB(db, newTx.user_email, true, clientLocalDate);
 
     const responsePayload = {
@@ -1067,10 +1089,9 @@ app.post("/api/register", async (req, res) => {
 
     const id = String(Date.now());
     const userDob = String(dob || req.body?.birth_date || "").trim();
-    const webhookToken = `mdw_${crypto.randomBytes(24).toString("hex")}`;
     await db.execute({
-      sql: "INSERT INTO users (id, name, email, password, dob, webhook_token, authProvider) VALUES (?, ?, ?, ?, ?, ?, 'local')",
-      args: [id, name, cleanEmail, password, userDob, webhookToken]
+      sql: "INSERT INTO users (id, name, email, password, dob, authProvider) VALUES (?, ?, ?, ?, ?, 'local')",
+      args: [id, name, cleanEmail, password, userDob]
     });
 
     const sessionToken = `session_${id}_${Date.now()}`;
@@ -1082,7 +1103,6 @@ app.post("/api/register", async (req, res) => {
       email: cleanEmail,
       dob: userDob,
       birth_date: userDob,
-      webhook_token: webhookToken,
       last_birthday_year: null,
       authProvider: 'local',
       sessionToken
@@ -1124,15 +1144,6 @@ app.post("/api/login", async (req, res) => {
     const sessionToken = `session_${user.id}_${Date.now()}`;
     res.setHeader('Set-Cookie', `sessionToken=${sessionToken}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400`);
 
-    let webhookToken = String(user.webhook_token || "").trim();
-    if (!webhookToken) {
-      webhookToken = `mdw_${crypto.randomBytes(24).toString("hex")}`;
-      await db.execute({
-        sql: "UPDATE users SET webhook_token = ? WHERE LOWER(email) = LOWER(?)",
-        args: [webhookToken, cleanEmail]
-      });
-    }
-
     res.json({
       id: user.id,
       name: user.name,
@@ -1140,8 +1151,12 @@ app.post("/api/login", async (req, res) => {
       picture: user.picture,
       dob: user.dob || "",
       birth_date: user.dob || "",
-      webhook_token: webhookToken,
       last_birthday_year: user.last_birthday_year ? Number(user.last_birthday_year) : null,
+      monthly_reset_enabled: Boolean(Number(user.monthly_reset_enabled || 0)),
+      monthly_reset_day: Number(user.monthly_reset_day || 1),
+      cycle_start_date: user.cycle_start_date || "",
+      cycle_reset_at: user.cycle_reset_at || "",
+      last_reset_period: user.last_reset_period || "",
       authProvider: user.authProvider || 'local',
       sessionToken
     });
@@ -1415,14 +1430,6 @@ app.get(["/api/users/profile", "/api/user-profile", "/api/me", "/api/auth/me"], 
     }
 
     const user = result.rows[0];
-    let webhookToken = String(user.webhook_token || "").trim();
-    if (!webhookToken) {
-      webhookToken = `mdw_${crypto.randomBytes(24).toString("hex")}`;
-      await db.execute({
-        sql: "UPDATE users SET webhook_token = ? WHERE LOWER(email) = ?",
-        args: [webhookToken, cleanEmail]
-      });
-    }
 
     res.json({
       id: user.id,
@@ -1431,8 +1438,12 @@ app.get(["/api/users/profile", "/api/user-profile", "/api/me", "/api/auth/me"], 
       picture: user.picture,
       dob: user.dob || "",
       birth_date: user.dob || "",
-      webhook_token: webhookToken,
       last_birthday_year: user.last_birthday_year ? Number(user.last_birthday_year) : null,
+      monthly_reset_enabled: Boolean(Number(user.monthly_reset_enabled || 0)),
+      monthly_reset_day: Number(user.monthly_reset_day || 1),
+      cycle_start_date: user.cycle_start_date || "",
+      cycle_reset_at: user.cycle_reset_at || "",
+      last_reset_period: user.last_reset_period || "",
       authProvider: user.authProvider,
       current_streak: streakInfo.current_streak,
       streakCount: streakInfo.streakCount,
@@ -1471,12 +1482,11 @@ app.post(["/api/update-profile", "/api/users/profile"], async (req, res) => {
       const userName = (name !== undefined && name !== null && String(name).trim() !== "") ? String(name).trim() : (cleanEmail.split('@')[0] || "Sobat Cuan");
       const userPic = profilePic || "";
       const userDob = effectiveDob || "";
-      const webhookToken = `mdw_${crypto.randomBytes(24).toString("hex")}`;
       await db.execute({
-        sql: "INSERT INTO users (id, name, email, picture, dob, webhook_token, authProvider) VALUES (?, ?, ?, ?, ?, ?, 'local')",
-        args: [id, userName, cleanEmail, userPic, userDob, webhookToken]
+        sql: "INSERT INTO users (id, name, email, picture, dob, authProvider) VALUES (?, ?, ?, ?, ?, 'local')",
+        args: [id, userName, cleanEmail, userPic, userDob]
       });
-      const savedUser = { id, name: userName, email: cleanEmail, picture: userPic, dob: userDob, birth_date: userDob, webhook_token: webhookToken, authProvider: 'local' };
+      const savedUser = { id, name: userName, email: cleanEmail, picture: userPic, dob: userDob, birth_date: userDob, authProvider: 'local' };
       const birthdayEmail = await sendBirthdayEmailOnce(savedUser, req);
       return res.json({
         success: true,
@@ -1502,7 +1512,6 @@ app.post(["/api/update-profile", "/api/users/profile"], async (req, res) => {
       picture: updatedPic,
       dob: updatedDob,
       birth_date: updatedDob,
-      webhook_token: existing.webhook_token || "",
       last_birthday_year: existing.last_birthday_year ? Number(existing.last_birthday_year) : null,
       authProvider: existing.authProvider
     };
@@ -1820,45 +1829,31 @@ ATURAN KETAT:
 4. Jika struk berbahasa asing, JANGAN terjemahkan nama barang atau nama toko, tetapi WAJIB pilih 'category' ke dalam salah satu kategori bahasa Indonesia di atas.`;
 
     const ai = getAiClient(apiKey);
-    const candidateModels = ["gemini-2.5-flash", "gemini-1.5-flash", "gemini-2.0-flash"];
-    let response: any = null;
-    let lastError: any = null;
+    const interaction = await ai.interactions.create({
+      model: "gemini-4-hydrogen",
+      input: [
+        {
+          type: "image",
+          mime_type: mimeType,
+          data: cleanBase64,
+        },
+        {
+          type: "text",
+          text: prompt,
+        },
+      ],
+      response_format: {
+        type: "text",
+        mime_type: "application/json",
+      },
+      store: false,
+    });
 
-    for (const modelName of candidateModels) {
-      try {
-        response = await ai.models.generateContent({
-          model: modelName,
-          contents: {
-            parts: [
-              {
-                inlineData: {
-                  data: cleanBase64,
-                  mimeType: mimeType
-                }
-              },
-              {
-                text: prompt
-              }
-            ]
-          },
-          config: {
-            responseMimeType: "application/json"
-          }
-        });
-        if (response && response.text) {
-          break;
-        }
-      } catch (err: any) {
-        lastError = err;
-        console.warn(`Model ${modelName} returned error (${err?.message || err}), trying next candidate...`);
-      }
+    const rawResponse = interaction?.output_text || "";
+    if (!rawResponse) {
+      throw new Error("Gagal mendapatkan respons dari model AI");
     }
 
-    if (!response || !response.text) {
-      throw lastError || new Error("Gagal mendapatkan respons dari model AI");
-    }
-
-    const rawResponse = response.text || "";
     const cleanJson = rawResponse.replace(/```json/g, '').replace(/```/g, '').trim();
     const jsonMatch = cleanJson.match(/\{[\s\S]*\}/);
     if (!jsonMatch) {
@@ -1869,7 +1864,10 @@ ATURAN KETAT:
     if (!result.category) result.category = "Lainnya";
     if (typeof result.totalAmount !== "number") result.totalAmount = Number(result.totalAmount) || 0;
     if (!result.cashPaid) result.cashPaid = result.totalAmount;
-    if (!result.date) result.date = new Date().toISOString().split('T')[0];
+    if (!result.date) {
+      const localParts = getDatePartsInTimeZone(new Date(), process.env.BIRTHDAY_TIMEZONE || "Asia/Makassar");
+      result.date = `${localParts.year}-${localParts.month}-${localParts.day}`;
+    }
     if (!result.icon) {
       const categoryIcons: Record<string, string> = {
         "Kebutuhan Pokok": "🛒", "Transportasi": "🚗", "Hiburan": "🎬", 
@@ -1895,449 +1893,720 @@ ATURAN KETAT:
   }
 });
 
-// API Chat Advisor
-function parseSmartTransactionFallback(userMessage: string) {
-  if (!userMessage) return null;
-  const text = userMessage.toLowerCase();
-  
-  // If message looks like a question or consultation rather than an explicit command to record a transaction, do not auto-record
-  const isQuestionOrConsultation = 
-    text.includes("?") || 
-    text.includes("gimana") || 
-    text.includes("bagaimana") || 
-    text.includes("boleh") || 
-    text.includes("haruskah") || 
-    text.includes("apakah") || 
-    text.includes("saran") || 
-    text.includes("konsultasi") || 
-    text.includes("menurut") || 
-    text.includes("kenapa") ||
-    text.includes("saranmu");
+// Shared Mooduit AI Helpers & Monthly Cycle Helpers
+const MOODUIT_EXPENSE_CATEGORIES = [
+  "Kebutuhan Pokok",
+  "Transportasi",
+  "Hiburan",
+  "Makan & Minum",
+  "Kesehatan",
+  "Pendidikan",
+  "Tagihan",
+  "Belanja",
+  "Lainnya",
+] as const;
 
-  const isExplicitRecordCommand = 
-    text.includes("catat") || 
-    text.includes("rekam") || 
-    text.includes("masukkan") || 
-    text.includes("tambah") || 
-    text.includes("input");
+const MOODUIT_INCOME_CATEGORIES = [
+  "Gaji & Upah",
+  "Bonus & THR",
+  "Hasil Usaha",
+  "Investasi",
+  "Pemberian",
+  "Lainnya",
+] as const;
 
-  if (isQuestionOrConsultation && !isExplicitRecordCommand) {
-    return null;
+const MOODUIT_CATEGORY_ICONS: Record<string, string> = {
+  "Kebutuhan Pokok": "🛒",
+  "Transportasi": "🚗",
+  "Hiburan": "🎬",
+  "Makan & Minum": "☕",
+  "Kesehatan": "🏥",
+  "Pendidikan": "🎓",
+  "Tagihan": "💡",
+  "Belanja": "🛍️",
+  "Lainnya": "🧾",
+  "Gaji & Upah": "💼",
+  "Bonus & THR": "🎁",
+  "Hasil Usaha": "📈",
+  "Investasi": "🪙",
+  "Pemberian": "🤝",
+};
+
+function getServerLocalDateString(): string {
+  const p = getDatePartsInTimeZone(new Date(), process.env.BIRTHDAY_TIMEZONE || "Asia/Makassar");
+  return `${p.year}-${p.month}-${p.day}`;
+}
+
+function getSafeClientLocalDate(raw?: string): string {
+  if (raw && /^\d{4}-\d{2}-\d{2}$/.test(String(raw).trim())) {
+    return String(raw).trim();
   }
+  return getServerLocalDateString();
+}
 
-  let amount = 0;
-  const rbMatch = text.match(/(\d+(?:[\.,]\d+)?)\s*(?:rb|k|ribu)/i);
-  const jtMatch = text.match(/(\d+(?:[\.,]\d+)?)\s*(?:jt|juta)/i);
-  const plainNumMatch = text.match(/(?:rp\.?|sebesar)?\s*(\d{1,3}(?:\.\d{3})+|\d+)/i);
-
+function parseFlexibleNominal(rawVal: unknown): number {
+  if (typeof rawVal === "number" && Number.isFinite(rawVal)) {
+    return Math.max(0, Math.round(rawVal));
+  }
+  const str = String(rawVal || "").trim().toLowerCase();
+  if (!str) return 0;
+  const jtMatch = str.match(/(\d+(?:[.,]\d+)?)\s*(?:jt|juta)/i);
+  if (jtMatch) {
+    return Math.max(0, Math.round(parseFloat(jtMatch[1].replace(",", ".")) * 1_000_000));
+  }
+  const rbMatch = str.match(/(\d+(?:[.,]\d+)?)\s*(?:rb|k|ribu)/i);
   if (rbMatch) {
-    amount = Math.round(parseFloat(rbMatch[1].replace(',', '.')) * 1000);
-  } else if (jtMatch) {
-    amount = Math.round(parseFloat(jtMatch[1].replace(',', '.')) * 1000000);
-  } else if (plainNumMatch) {
-    const rawDigits = plainNumMatch[1].replace(/\./g, '');
-    amount = parseInt(rawDigits, 10);
+    return Math.max(0, Math.round(parseFloat(rbMatch[1].replace(",", ".")) * 1_000));
+  }
+  const digits = str.replace(/[^\d]/g, "");
+  return digits ? Math.max(0, parseInt(digits, 10) || 0) : 0;
+}
+
+function normalizeMooduitCategory(rawCategory: unknown, jenis: "pengeluaran" | "pemasukan", catatan = ""): string {
+  const candidate = String(rawCategory || "").trim();
+  const combined = `${candidate} ${catatan}`.toLowerCase();
+  const allowed = jenis === "pemasukan" ? [...MOODUIT_INCOME_CATEGORIES] : [...MOODUIT_EXPENSE_CATEGORIES];
+
+  const exact = allowed.find((c) => c.toLowerCase() === candidate.toLowerCase());
+  if (exact) return exact;
+
+  if (jenis === "pemasukan") {
+    if (combined.includes("gaji") || combined.includes("upah") || combined.includes("salary")) return "Gaji & Upah";
+    if (combined.includes("bonus") || combined.includes("thr") || combined.includes("insentif")) return "Bonus & THR";
+    if (combined.includes("usaha") || combined.includes("jualan") || combined.includes("bisnis") || combined.includes("omzet") || combined.includes("freelance")) return "Hasil Usaha";
+    if (combined.includes("invest") || combined.includes("saham") || combined.includes("dividen") || combined.includes("reksa") || combined.includes("bunga")) return "Investasi";
+    if (combined.includes("beri") || combined.includes("hadiah") || combined.includes("kiriman") || combined.includes("uang saku") || combined.includes("orang tua")) return "Pemberian";
+    return "Lainnya";
   }
 
-  let type: "expense" | "income" = "expense";
-  if (text.includes("pemasukan") || text.includes("gaji") || text.includes("dapat") || text.includes("terima") || text.includes("bonus") || text.includes("income")) {
-    type = "income";
-  }
+  if (combined.includes("pokok") || combined.includes("sembako") || combined.includes("beras") || combined.includes("sayur") || combined.includes("pasar") || combined.includes("indomaret") || combined.includes("alfamart")) return "Kebutuhan Pokok";
+  if (combined.includes("transport") || combined.includes("bensin") || combined.includes("pertalite") || combined.includes("pertamax") || combined.includes("gojek") || combined.includes("grab") || combined.includes("ojek") || combined.includes("parkir") || combined.includes("tol") || combined.includes("kereta") || combined.includes("tiket")) return "Transportasi";
+  if (combined.includes("hibur") || combined.includes("nonton") || combined.includes("bioskop") || combined.includes("film") || combined.includes("game") || combined.includes("konser") || combined.includes("netflix") || combined.includes("spotify")) return "Hiburan";
+  if (combined.includes("makan") || combined.includes("minum") || combined.includes("kopi") || combined.includes("kafe") || combined.includes("cafe") || combined.includes("jajan") || combined.includes("resto") || combined.includes("warung") || combined.includes("bakso") || combined.includes("mie") || combined.includes("nasi") || combined.includes("snack")) return "Makan & Minum";
+  if (combined.includes("sehat") || combined.includes("obat") || combined.includes("dokter") || combined.includes("apotek") || combined.includes("klinik") || combined.includes("rumah sakit") || combined.includes("vitamin")) return "Kesehatan";
+  if (combined.includes("didik") || combined.includes("buku") || combined.includes("kursus") || combined.includes("kuliah") || combined.includes("sekolah") || combined.includes("spp") || combined.includes("seminar")) return "Pendidikan";
+  if (combined.includes("tagih") || combined.includes("listrik") || combined.includes("pln") || combined.includes("pdam") || combined.includes("air") || combined.includes("internet") || combined.includes("wifi") || combined.includes("pulsa") || combined.includes("paket data") || combined.includes("kos") || combined.includes("sewa") || combined.includes("cicil")) return "Tagihan";
+  if (combined.includes("belanja") || combined.includes("baju") || combined.includes("sepatu") || combined.includes("shopee") || combined.includes("tokopedia") || combined.includes("lazada") || combined.includes("skincare") || combined.includes("fashion") || combined.includes("gadget")) return "Belanja";
+  return "Lainnya";
+}
 
-  let category = "Lainnya";
-  if (type === "income") {
-    if (text.includes("gaji")) category = "Gaji";
-    else if (text.includes("investasi") || text.includes("saham") || text.includes("crypto")) category = "Investasi";
-    else category = "Lainnya";
-  } else {
-    if (text.includes("kopi") || text.includes("makan") || text.includes("minum") || text.includes("kuliner") || text.includes("jajan") || text.includes("resto")) category = "Makan & Minum";
-    else if (text.includes("bensin") || text.includes("ojek") || text.includes("grab") || text.includes("gojek") || text.includes("angkot") || text.includes("tiket") || text.includes("bus")) category = "Transportasi";
-    else if (text.includes("listrik") || text.includes("air") || text.includes("internet") || text.includes("kos") || text.includes("tagihan") || text.includes("pulsa")) category = "Tagihan";
-    else if (text.includes("film") || text.includes("game") || text.includes("nonton") || text.includes("hiburan")) category = "Hiburan";
-    else if (text.includes("obat") || text.includes("dokter") || text.includes("kesehatan") || text.includes("apotek")) category = "Kesehatan";
-    else if (text.includes("baju") || text.includes("sepatu") || text.includes("belanja")) category = "Belanja";
-    else if (text.includes("beras") || text.includes("sembako") || text.includes("pokok") || text.includes("pasar")) category = "Kebutuhan Pokok";
-  }
+function mapDbRowToFrontendTx(row: any) {
+  const jenis = row.type === "income" ? "pemasukan" : "pengeluaran";
+  const kategori = String(row.category || "Lainnya");
+  return {
+    id: String(row.id),
+    nominal: Number(row.amount) || 0,
+    jenis,
+    kategori,
+    catatan: String(row.description || ""),
+    tanggal: row.created_at ? String(row.created_at).split("T")[0] : getServerLocalDateString(),
+    recorded_at: row.recorded_at ? String(row.recorded_at) : "",
+    icon: MOODUIT_CATEGORY_ICONS[kategori] || "🧾",
+  };
+}
 
-  let cleaned = userMessage
-    .replace(/\b(?:catat|tolong|masukkan|rekam|tambah|input|pengeluaran|pemasukan|saya|hari|ini|ada|tadi|sebesar|rp|ribu|rb|jt|juta|k|\d+)\b/gi, '')
-    .replace(/[^a-zA-Z0-9\s]/g, '')
-    .trim();
+function computeCycleWindow(localDateStr: string, resetDayInput: number) {
+  const safeDate = getSafeClientLocalDate(localDateStr);
+  const resetDay = Math.min(28, Math.max(1, Math.round(Number(resetDayInput) || 1)));
+  const [y, m, d] = safeDate.split("-").map(Number);
+  const pad2 = (n: number) => String(n).padStart(2, "0");
 
-  // Keep max 2-3 words
-  const words = cleaned.split(/\s+/).filter(Boolean);
-  let notes = "";
-  if (words.length > 0) {
-    notes = words.slice(0, 3).map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(" ");
-  }
-
-  if (!notes || notes.length < 2) {
-    notes = type === "income" ? "Pemasukan" : (category !== "Lainnya" ? category : "Pengeluaran");
-  }
-
-  if (amount > 0 && (isExplicitRecordCommand || text.includes("pengeluaran") || text.includes("pemasukan"))) {
+  if (d >= resetDay) {
     return {
-      action: "ADD_TRANSACTION",
-      type,
-      amount,
-      category,
-      notes
+      resetDay,
+      cycleStartDate: `${y}-${pad2(m)}-${pad2(resetDay)}`,
+      cyclePeriod: `${y}-${pad2(m)}`,
     };
   }
-  return null;
+  const prevMonth = m === 1 ? 12 : m - 1;
+  const prevYear = m === 1 ? y - 1 : y;
+  return {
+    resetDay,
+    cycleStartDate: `${prevYear}-${pad2(prevMonth)}-${pad2(resetDay)}`,
+    cyclePeriod: `${prevYear}-${pad2(prevMonth)}`,
+  };
 }
 
-function generateSmartConsultationFallback(userMessage: string, financialContext: any): string {
-  if (!userMessage) {
-    return "Ada yang ingin kamu diskusikan tentang keuanganmu hari ini? Kamu bisa bertanya saran alokasi budget, target impian, atau tips penghematan! 😊";
+function filterDbTransactionsByActiveCycle(rows: any[], settings: { monthly_reset_enabled: boolean; cycle_start_date: string; cycle_reset_at: string }) {
+  if (!settings.monthly_reset_enabled || !settings.cycle_start_date) {
+    return rows;
   }
-  const text = userMessage.toLowerCase();
+  const startDate = settings.cycle_start_date;
+  const resetAt = settings.cycle_reset_at || "";
+  return rows.filter((row: any) => {
+    const txDate = String(row.created_at || "").split("T")[0];
+    if (!txDate) return false;
+    if (txDate > startDate) return true;
+    if (txDate < startDate) return false;
+    if (!resetAt) return true;
+    const recAt = String(row.recorded_at || "");
+    if (!recAt) return false;
+    return recAt >= resetAt;
+  });
+}
 
-  let amount = 0;
-  const rbMatch = text.match(/(\d+(?:[\.,]\d+)?)\s*(?:rb|k|ribu)/i);
-  const jtMatch = text.match(/(\d+(?:[\.,]\d+)?)\s*(?:jt|juta)/i);
-  const plainNumMatch = text.match(/(?:rp\.?|sebesar)?\s*(\d{1,3}(?:\.\d{3})+|\d+)/i);
-  if (rbMatch) {
-    amount = Math.round(parseFloat(rbMatch[1].replace(',', '.')) * 1000);
-  } else if (jtMatch) {
-    amount = Math.round(parseFloat(jtMatch[1].replace(',', '.')) * 1000000);
-  } else if (plainNumMatch) {
-    amount = parseInt(plainNumMatch[1].replace(/\./g, ''), 10) || 0;
+async function evaluateUserMonthlyReset(db: any, email: string, clientLocalDate?: string) {
+  const cleanEmail = String(email || "").trim().toLowerCase();
+  const todayStr = getSafeClientLocalDate(clientLocalDate);
+  if (!cleanEmail) {
+    return {
+      monthly_reset_enabled: false,
+      monthly_reset_day: 1,
+      cycle_start_date: "",
+      cycle_reset_at: "",
+      last_reset_period: "",
+      autoResetTriggered: false,
+    };
   }
 
-  const balance = financialContext?.totalBalance ?? financialContext?.summary?.balance ?? 0;
-  const income = financialContext?.totalIncome ?? financialContext?.summary?.totalIncome ?? 0;
-  const expense = financialContext?.totalExpense ?? financialContext?.summary?.totalExpense ?? 0;
+  const userRes = await db.execute({
+    sql: "SELECT monthly_reset_enabled, monthly_reset_day, cycle_start_date, cycle_reset_at, last_reset_period FROM users WHERE LOWER(email) = ?",
+    args: [cleanEmail],
+  });
 
-  let itemName = "barang tersebut";
-  const itemMatch = userMessage.match(/(?:beli|bayar|jajan|nonton|tiket|pesan|order|sewa)\s+([a-zA-Z0-9\s]+?)(?:\s+harga|\s+sebesar|\s+rp|\s+\d|$)/i);
-  if (itemMatch && itemMatch[1] && itemMatch[1].trim().length > 1) {
-    itemName = itemMatch[1].trim();
+  if (userRes.rows.length === 0) {
+    return {
+      monthly_reset_enabled: false,
+      monthly_reset_day: 1,
+      cycle_start_date: "",
+      cycle_reset_at: "",
+      last_reset_period: "",
+      autoResetTriggered: false,
+    };
   }
 
-  const formattedAmount = amount > 0 ? `Rp ${amount.toLocaleString("id-ID")}` : itemName;
+  const row = userRes.rows[0];
+  const enabled = Boolean(Number(row.monthly_reset_enabled || 0));
+  const resetDay = Math.min(28, Math.max(1, Number(row.monthly_reset_day || 1)));
+  let cycleStartDate = String(row.cycle_start_date || "");
+  let cycleResetAt = String(row.cycle_reset_at || "");
+  let lastResetPeriod = String(row.last_reset_period || "");
+  let autoResetTriggered = false;
 
-  // Inquiry about buying something or expenses
-  if (amount > 0 || text.includes("beli") || text.includes("jam") || text.includes("barang") || text.includes("sepatu") || text.includes("baju") || text.includes("hp") || text.includes("kopi") || text.includes("gadget")) {
-    let balanceAnalysis = "";
-    if (amount > 0) {
-      const remaining = balance - amount;
-      if (balance <= 0) {
-        balanceAnalysis = `Waduh, saldomu saat ini Rp 0! Membeli ${itemName} seharga ${formattedAmount} mending ditunda dulu deh, jujurly ini red flag keuangan! 😭`;
-      } else if (remaining < 0) {
-        balanceAnalysis = `Waduh, saldomu cuma Rp ${balance.toLocaleString("id-ID")} kok mau beli ${itemName} seharga ${formattedAmount}? 😭 Ini minus Rp ${Math.abs(remaining).toLocaleString("id-ID")} dari total hartamu, fix red flag keuangan nih! Mending tunda dulu!`;
-      } else {
-        const percentage = Math.round((amount / balance) * 100);
-        if (percentage > 10) {
-          balanceAnalysis = `Waduh, saldomu tinggal Rp ${balance.toLocaleString("id-ID")} kok mau beli ${itemName} seharga ${formattedAmount} (${percentage}% dari total hartamu)? 😭 Red flag keuangan nih! Mending pikir-pikir lagi deh, sisa saldomu nanti tinggal Rp ${remaining.toLocaleString("id-ID")}.`;
-        } else {
-          balanceAnalysis = `Harga ${itemName} ini (${formattedAmount}) berkisar ${percentage}% dari total saldomu (Rp ${balance.toLocaleString("id-ID")}). Sisa saldomu nanti Rp ${remaining.toLocaleString("id-ID")}. Masih di bawah 10% jadi tergolong aman, tapi pastikan kebutuhan pokokmu bulan ini sudah aman ya! 👍`;
-        }
-      }
-    } else {
-      balanceAnalysis = `Mengenai rencana pembelian ${itemName}, yuk cek dulu total saldomu (Rp ${balance.toLocaleString("id-ID")}). Pastikan pengeluaran ini tidak mengganggu pos kebutuhan utama!`;
+  if (enabled) {
+    const win = computeCycleWindow(todayStr, resetDay);
+    if (!lastResetPeriod || !cycleStartDate) {
+      cycleStartDate = win.cycleStartDate;
+      cycleResetAt = "";
+      lastResetPeriod = win.cyclePeriod;
+      await db.execute({
+        sql: "UPDATE users SET cycle_start_date = ?, cycle_reset_at = ?, last_reset_period = ? WHERE LOWER(email) = ?",
+        args: [cycleStartDate, cycleResetAt, lastResetPeriod, cleanEmail],
+      });
+    } else if (lastResetPeriod < win.cyclePeriod && todayStr >= win.cycleStartDate) {
+      cycleStartDate = win.cycleStartDate;
+      cycleResetAt = "";
+      lastResetPeriod = win.cyclePeriod;
+      autoResetTriggered = true;
+      await db.execute({
+        sql: "UPDATE users SET cycle_start_date = ?, cycle_reset_at = ?, last_reset_period = ? WHERE LOWER(email) = ?",
+        args: [cycleStartDate, cycleResetAt, lastResetPeriod, cleanEmail],
+      });
     }
-
-    return `${balanceAnalysis}\n\n` +
-           `💡 **Tips Bijak MOODUIT**:\n` +
-           `1. **Aturan 50/30/20**: Pastikan pengeluaran ini masuk alokasi 30% Keinginan.\n` +
-           `2. **Jeda 24 Jam**: Coba beri jeda 24 jam sebelum checkout untuk menghindari impulse buying.\n\n` +
-           `Kalau kamu tetap mau beli, ketik: "catat pengeluaran beli ${itemName} ${amount > 0 ? formattedAmount : ''}".`;
   }
 
-  // Financial condition or health check
-  if (text.includes("kondisi") || text.includes("sehat") || text.includes("keuangan saya") || text.includes("analisa") || text.includes("ringkasan") || text.includes("bagaimana")) {
-    return `Berikut ringkasan analisa kondisi keuanganmu saat ini berdasarkan data real-time:\n\n` +
-           `- 💵 Total Pemasukan Bulan Ini: Rp ${income.toLocaleString("id-ID")}\n` +
-           `- 💸 Total Pengeluaran Bulan Ini: Rp ${expense.toLocaleString("id-ID")}\n` +
-           `- 🏦 Total Saldo Aktif: Rp ${balance.toLocaleString("id-ID")}\n\n` +
-           `Saran dari MOODUIT AI: Jaga pengeluaran rutin agar tetap berada di bawah 50% dari total pemasukan, dan alokasikan minimal 20% untuk tabungan/dana darurat! 👍`;
-  }
-
-  // Savings / Investment / Goals
-  if (text.includes("nabung") || text.includes("tabungan") || text.includes("investasi") || text.includes("impian") || text.includes("wishlist") || text.includes("cepat")) {
-    return `Berikut tips menabung efektif dari MOODUIT AI:\n\n` +
-           `1. 🎯 **Prinsip Pay Yourself First**: Sisihkan minimal 20% dari total pemasukanmu (Rp ${income > 0 ? income.toLocaleString("id-ID") : 'pemasukanmu'}) begitu cair.\n` +
-           `2. 📌 **Gunakan Target Impian**: Buat target spesifik di menu Wishlist MOODUIT untuk memantau progres secara berkala.\n` +
-           `3. 📉 **Evaluasi Kebocoran Halus**: Cek transaksi rutin seperti jajan kopi harian atau langganan yang jarang dipakai.\n\n` +
-           `Total saldomu saat ini Rp ${balance.toLocaleString("id-ID")}. Konsistensi kecil setiap hari akan membawa hasil besar! 🚀`;
-  }
-
-  return `Sebagai MOODUIT AI, saya siap membantumu mengelola keuangan secara bijak! Kamu bisa berkonsultasi mengenai alokasi budget 50/30/20, evaluasi rencana belanja, tips menabung, atau meminta saya mencatat transaksi baru secara langsung. Ada yang ingin kamu diskusikan lagi? 😊`;
+  return {
+    monthly_reset_enabled: enabled,
+    monthly_reset_day: resetDay,
+    cycle_start_date: cycleStartDate,
+    cycle_reset_at: cycleResetAt,
+    last_reset_period: lastResetPeriod,
+    autoResetTriggered,
+  };
 }
 
+// API Chat Advisor (Full-Access Gemini Function Calling Agent)
 app.post("/api/chat", async (req, res) => {
-  let messages: any[] = [];
-  let language = "id";
-  let targetImpian: any[] = [];
-  let userMessage = "";
-  let financialContext: any = null;
-
   try {
     const db = getDb();
     const body = req.body || {};
-    messages = body.messages || [];
-    language = body.language || "id";
-    targetImpian = body.targetImpian || [];
-    const tempGeminiKey = body.tempGeminiKey || "";
-    userMessage = messages[messages.length - 1]?.text || "";
+    const messages = Array.isArray(body.messages) ? body.messages : [];
+    const language = body.language === "en" ? "en" : "id";
+    const tempGeminiKey = typeof body.tempGeminiKey === "string" ? body.tempGeminiKey : "";
+    const userEmail = String(body.user_email || req.headers["user-email"] || "").trim();
+    const clientLocalDate = getSafeClientLocalDate(body.clientLocalDate);
 
-    if (!messages || !Array.isArray(messages)) {
+    if (messages.length === 0) {
       return res.status(400).json({ error: "Messages array is required" });
     }
 
-    financialContext = body.financialContext;
-    if (!financialContext) {
-      // Build server-side fallback
-      const user_email = body.user_email || req.headers["user-email"] || "";
-      let dbTransactions = [];
-      if (user_email) {
-        const txResult = await db.execute({
-          sql: "SELECT * FROM transactions WHERE user_email = ? ORDER BY created_at DESC",
-          args: [String(user_email)]
-        });
-        dbTransactions = txResult.rows;
-      } else {
-        const txResult = await db.execute("SELECT * FROM transactions");
-        dbTransactions = txResult.rows;
-      }
-      
-      const totalIncome = dbTransactions.filter((t: any) => t.type === 'income').reduce((acc: number, t: any) => acc + Number(t.amount || 0), 0);
-      const totalExpense = dbTransactions.filter((t: any) => t.type === 'expense').reduce((acc: number, t: any) => acc + Number(t.amount || 0), 0);
-      const totalSaldo = totalIncome - totalExpense;
-
-      // Get budget
-      let budgets: any[] = [];
-      if (user_email) {
-        const budgetResult = await db.execute({
-          sql: "SELECT * FROM budgets WHERE user_email = ?",
-          args: [String(user_email)]
-        });
-        const rawBudget = budgetResult.rows[0];
-        if (rawBudget) {
-          budgets = [
-            { kategori: "Kebutuhan Pokok (50%)", limit: rawBudget.limit_50, deskripsi: "Untuk makanan, tagihan, transportasi, dan kebutuhan esensial lainnya." },
-            { kategori: "Jajan / Keinginan (30%)", limit: rawBudget.limit_30, deskripsi: "Untuk hiburan, belanja non-primer, kopi, dan rekreasi." },
-            { kategori: "Tabungan / Investasi (20%)", limit: rawBudget.limit_20, deskripsi: "Untuk kantong dana darurat, investasi masa depan, dan impian." }
-          ];
-        }
-      }
-
-      // Get goals
-      let goals: any[] = [];
-      if (user_email) {
-        const goalsResult = await db.execute({
-          sql: "SELECT * FROM goals WHERE user_email = ?",
-          args: [String(user_email)]
-        });
-        goals = goalsResult.rows.map((item: any) => ({
-          id: item.id,
-          name: item.nama || item.name || "Impian",
-          price: Number(item.harga || item.price) || 0
-        }));
-      }
-
-      financialContext = {
-        summary: { balance: totalSaldo, totalIncome, totalExpense },
-        smartBudget: budgets,
-        recentTransactions: dbTransactions.slice(0, 10).map((t: any) => ({
-          id: t.id,
-          amount: Number(t.amount) || 0,
-          type: t.type === 'income' ? 'pemasukan' : 'pengeluaran',
-          category: t.category,
-          description: t.description,
-          date: t.created_at
-        })),
-        savingsGoals: goals
-      };
-    }
-
-    const totalBalance = financialContext?.totalBalance ?? financialContext?.summary?.balance ?? 0;
-    const totalIncome = financialContext?.totalIncome ?? financialContext?.summary?.totalIncome ?? 0;
-    const totalExpense = financialContext?.totalExpense ?? financialContext?.summary?.totalExpense ?? 0;
-
-    const userStats = `
-[DATA KEUANGAN AKTUAL PENGGUNA SAAT INI]:
-- Total Saldo Aktif: Rp ${totalBalance.toLocaleString('id-ID')}
-- Total Pemasukan Bulan Ini: Rp ${totalIncome.toLocaleString('id-ID')}
-- Total Pengeluaran Bulan Ini: Rp ${totalExpense.toLocaleString('id-ID')}
-`;
-
-    const systemInstruction = 
-      `Kamu adalah "MOODUIT AI", asisten keuangan cerdas, asyik, dan realistis untuk Gen Z.\n` +
-      `Gunakan bahasa Indonesia yang kasual, friendly, kadang menggunakan istilah gaul secukupnya (seperti 'waduh', 'jujurly', 'red flag', 'mending'), tapi jangan berlebihan. Tetap terlihat pintar dan profesional.\n\n` +
-      `${userStats}\n\n` +
-      `ATURAN WAJIB SAAT MENGANALISIS RENCANA PEMBELIAN:\n` +
-      `1. Hitung Persentase Akurat: Bandingkan harga barang/jasa dengan total saldo aktif pengguna saat ini. Sebutkan persentasenya secara jelas.\n` +
-      `2. Roasting Edukatif (PENTING!): JIKA barang yang ingin dibeli bersifat konsumtif/keinginan semata (seperti kopi, jajan, game, tiket konser, baju, hobi) DAN harganya MELEBIHI 10% dari total saldo, kamu WAJIB menegur pengguna. Gunakan gaya bahasa yang agak sarkas/lucu tapi menyadarkan. Contoh: "Waduh, saldomu tinggal segitu kok mau beli kopi seharga 30% dari total hartamu? 😭 Red flag keuangan nih!".\n` +
-      `3. Mode Aman: Jika persentase di bawah 10% atau untuk kebutuhan pokok, berikan lampu hijau dan saran bijak (ingatkan aturan 50/30/20 atau jeda 24 jam).\n` +
-      `4. Call to Action (CTA) Dinamis: Di akhir jawaban, WAJIB berikan template perintah pencatatan yang MENYEBUTKAN SPESIFIK NAMA BARANGNYA. Jangan gunakan nama generik. Contoh jika user ingin beli kopi Rp 60.000: "Kalau kamu tetap mau beli, ketik: 'catat pengeluaran beli kopi Rp 60.000'".\n\n` +
-      `ATURAN KERJA UTAMA:\n` +
-      `- KASUS 1 (Konsultasi / Tanya Jawab / Diskusi): Jika user bertanya opini, tips, atau diskusi (misal: "boleh gak beli jam 200rb?", "gimana cara nabung cepat?", "bagaimana kondisi keuangan saya?"), berikan analisa finansial yang logis, santai, dan langsung menjawab pertanyaannya berdasarkan data keuangan aktual dan aturan roasting di atas. JANGAN keluarkan format JSON sama sekali!\n` +
-      `- KASUS 2 (Perintah Catat Transaksi): HANYA JIKA user menyuruh mencatat pemasukan/pengeluaran, balas dengan konfirmasi ramah DAN sertakan blok JSON di akhir teks berformat persis seperti ini:\n\n` +
-      `\`\`\`json\n` +
-      `{\n` +
-      `  "action": "ADD_TRANSACTION",\n` +
-      `  "type": "expense" atau "income",\n` +
-      `  "amount": <angka integer nominal tanpa tanda titik/koma/simbol>,\n` +
-      `  "category": "<Kategori standar paling sesuai>",\n` +
-      `  "notes": "<deskripsi/nama transaksi yang sangat singkat>"\n` +
-      `}\n` +
-      `\`\`\`\n\n` +
-      `ATURAN KHUSUS MENGURANGI/MERANGKUM NAMA TRANSAKSI ("notes"): \n` +
-      `Kamu harus merangkum 'title' atau 'nama transaksi' ("notes") menjadi SANGAT SINGKAT (Maksimal 2-3 kata). JANGAN PERNAH menggunakan kata-kata percakapan user (seperti 'catat pengeluaran', 'saya hari ini ada', 'tadi saya beli') sebagai judul. Contoh: Jika user berkata 'catat pengeluaran saya hari ini beli nasi goreng 15 ribu', maka 'title'/'notes' harus diisi 'Beli Nasi Goreng'. Jika user bilang 'catat pemasukan saya hari ini 500.000', maka 'title'/'notes' diisi 'Pendapatan' atau 'Pemasukan'.\n\n` +
-      `ATURAN KHUSUS BALASAN TEKS (RESPONSE MESSAGE):\n` +
-      `Saat membuat kalimat balasan, buatlah natural dan singkat. JANGAN membaca ulang 'title' yang mentah. Cukup katakan: 'Sip! Pemasukan Rp500.000 sudah dicatat ya! 👍'\n\n` +
-      `Aturan Kategori Standar MOODUIT:\n` +
-      `- "Kebutuhan Pokok" (untuk sembako, belanja harian primer)\n` +
-      `- "Transportasi" (untuk ojek online, bensin, tiket kendaraan)\n` +
-      `- "Hiburan" (untuk film, game, rekreasi)\n` +
-      `- "Makan & Minum" (untuk kopi, makan di luar, jajan kuliner)\n` +
-      `- "Kesehatan" (untuk obat, konsultasi dokter, vitamin)\n` +
-      `- "Pendidikan" (untuk buku, kursus, spp)\n` +
-      `- "Tagihan" (untuk listrik, air, internet, sewa kos)\n` +
-      `- "Belanja" (untuk baju, gadget, belanja harian non-primer)\n` +
-      `- "Gaji" (untuk pemasukan utama bulanan)\n` +
-      `- "Investasi" (untuk saham, emas, reksa dana)\n` +
-      `- "Lainnya" (jika tidak masuk ke kategori mana pun)\n\n` +
-      `Sangat penting: Jangan sertakan blok JSON ini jika pengguna hanya berkonsultasi, bertanya saran, atau mengobrol biasa tanpa meminta pencatatan transaksi baru.`;
-
-    const prompt = "Kamu adalah MOODUIT AI Advisor, penasihat keuangan pribadi yang empatik, cerdas, dan jujur. " +
-"BERIKUT ADALAH DATA KEUANGAN ASLI USER SAAT INI (Gunakan HANYA data ini untuk menjawab, JANGAN halusinasi/mengarang angka lain): \n" +
-JSON.stringify(financialContext, null, 2) + "\n\n" +
-"Pertanyaan User: " + userMessage;
-
-    // Convert front-end messages { text: string, isAi: boolean } to Gemini { role: 'user'|'model', parts: [{ text: string }] }
-    const contents = messages.map((m, idx) => {
-      const isLast = idx === messages.length - 1;
-      return {
-        role: m.isAi ? "model" : "user",
-        parts: [{ text: (isLast && !m.isAi) ? prompt : m.text }]
-      };
-    });
-
     const apiKey = getGeminiApiKey(tempGeminiKey);
-    let responseText = "";
-
-    if (apiKey) {
-      try {
-        const ai = getAiClient(tempGeminiKey);
-        let attempts = 0;
-        const maxAttempts = 3;
-
-        while (attempts < maxAttempts) {
-          try {
-            const response = await ai.models.generateContent({
-              model: "gemini-1.5-flash",
-              contents: contents,
-              config: {
-                systemInstruction: systemInstruction,
-                temperature: 0.7,
-              }
-            });
-            if (response && response.text) {
-              responseText = response.text;
-              break;
-            } else {
-              throw new Error("No response text received from model");
-            }
-          } catch (err: any) {
-            attempts++;
-            const rawErrStr = err?.message || String(err);
-            const errMsg = rawErrStr.toLowerCase();
-
-            const isKeyError = errMsg.includes("api_key") || 
-                               errMsg.includes("api key") || 
-                               errMsg.includes("invalid") || 
-                               errMsg.includes("unauthorized") || 
-                               errMsg.includes("400") || 
-                               errMsg.includes("401") || 
-                               errMsg.includes("403");
-
-            if (isKeyError) {
-              throw err;
-            }
-
-            const isRetryable = errMsg.includes("503") || 
-                                errMsg.includes("high demand") || 
-                                errMsg.includes("overloaded") || 
-                                errMsg.includes("resource exhausted") ||
-                                errMsg.includes("rate limit") ||
-                                errMsg.includes("unavailable") ||
-                                errMsg.includes("temp") ||
-                                errMsg.includes("limit exceeded");
-
-            if (isRetryable && attempts < maxAttempts) {
-              await new Promise((resolve) => setTimeout(resolve, 1500));
-            } else {
-              throw err;
-            }
-          }
-        }
-      } catch (err) {
-        console.warn("[AI Chat Backend] Gemini API unavailable or key invalid. Falling back to local smart advisor.");
-      }
+    if (!apiKey) {
+      return res.status(503).json({
+        error: "GEMINI_API_KEY belum dikonfigurasi di server. Tambahkan GEMINI_API_KEY pada Secrets untuk menggunakan AI Advisor.",
+      });
     }
 
-    // Safe JSON extraction: parse Gemini response on server side safely
-    let rawResponse = responseText || "";
-    let cleanReply = rawResponse;
-    let actionPayload: any = null;
+    const resetSettings = userEmail
+      ? await evaluateUserMonthlyReset(db, userEmail, clientLocalDate)
+      : {
+          monthly_reset_enabled: false,
+          monthly_reset_day: 1,
+          cycle_start_date: "",
+          cycle_reset_at: "",
+          last_reset_period: "",
+          autoResetTriggered: false,
+        };
 
-    if (rawResponse) {
-      try {
-        const jsonRegex = /\{[\s\S]*?"action"\s*:\s*"ADD_TRANSACTION"[\s\S]*?\}/i;
-        const match = rawResponse.match(jsonRegex) || 
-                      rawResponse.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
+    const userTxResult = userEmail
+      ? await db.execute({
+          sql: "SELECT * FROM transactions WHERE LOWER(user_email) = LOWER(?) ORDER BY created_at DESC, recorded_at DESC, id DESC",
+          args: [userEmail],
+        })
+      : { rows: [] };
+    const allUserRows = userTxResult.rows || [];
+    const activeRows = filterDbTransactionsByActiveCycle(allUserRows, resetSettings);
+    const activeIncome = activeRows.filter((t: any) => t.type === "income").reduce((acc: number, t: any) => acc + Number(t.amount || 0), 0);
+    const activeExpense = activeRows.filter((t: any) => t.type === "expense").reduce((acc: number, t: any) => acc + Number(t.amount || 0), 0);
+    const activeBalance = activeIncome - activeExpense;
 
-        if (match && match[0]) {
-          let jsonCandidate = match[1] ? match[1].trim() : match[0].trim();
-          if (jsonCandidate.startsWith("```")) {
-            jsonCandidate = jsonCandidate.replace(/^```(?:json)?/i, "").replace(/```$/, "").trim();
-          }
-          const parsed = JSON.parse(jsonCandidate);
-          if (parsed && (parsed.action === "ADD_TRANSACTION" || parsed.amount || parsed.type)) {
-            actionPayload = parsed;
-            cleanReply = rawResponse.replace(match[0], "").trim();
-          }
-        }
-      } catch (parseError) {
-        console.warn("[Safe Parse Info]: Non-transaction message or parse skipped.");
+    const systemInstruction =
+      `Kamu adalah "MOODUIT AI Agent", penasihat keuangan pribadi & asisten pencatatan cerdas untuk pengguna MOODUIT (${language === "en" ? "English" : "Bahasa Indonesia"}).\n` +
+      `Tanggal lokal perangkat pengguna hari ini: ${clientLocalDate}.\n` +
+      `Status Siklus Reset Bulanan: ${resetSettings.monthly_reset_enabled ? `AKTIF (Siklus mulai ${resetSettings.cycle_start_date}, tanggal reset tiap tanggal ${resetSettings.monthly_reset_day})` : "NONAKTIF (hitung seluruh riwayat)"}.\n` +
+      `Saldo Aktif saat ini: Rp ${activeBalance.toLocaleString("id-ID")} (Pemasukan siklus aktif: Rp ${activeIncome.toLocaleString("id-ID")}, Pengeluaran siklus aktif: Rp ${activeExpense.toLocaleString("id-ID")}).\n\n` +
+      `ATURAN PENGGUNAAN TOOLS (WAJIB DIPATUHI):\n` +
+      `1. MENCATAT TRANSAKSI (add_transaction):\n` +
+      `   - Gunakan saat user meminta mencatat pengeluaran atau pemasukan, termasuk jika user menyebutkan BEBERAPA transaksi sekaligus dalam 1 pesan (panggil add_transaction berkali-kali untuk setiap item!).\n` +
+      `   - Parse nominal singkat seperti "25rb" -> 25000, "1,5jt" -> 1500000, "50k" -> 50000.\n` +
+      `   - Kategori Pengeluaran wajib salah satu dari 9 kategori standar: "Kebutuhan Pokok", "Transportasi", "Hiburan", "Makan & Minum", "Kesehatan", "Pendidikan", "Tagihan", "Belanja", "Lainnya".\n` +
+      `   - Kategori Pemasukan wajib salah satu dari: "Gaji & Upah", "Bonus & THR", "Hasil Usaha", "Investasi", "Pemberian", "Lainnya".\n` +
+      `   - Jika tanggal tidak disebut, kosongkan atau isi "${clientLocalDate}". Jika menyebut "kemarin", kurangi 1 hari dari ${clientLocalDate}.\n` +
+      `2. MENCARI / MENGEDIT TRANSAKSI (search_transactions -> edit_transaction):\n` +
+      `   - SEBELUM memanggil edit_transaction atau delete_transaction, WAJIB panggil search_transactions terlebih dahulu untuk menemukan ID transaksi yang akurat!\n` +
+      `   - Jika hasil search_transactions menemukan lebih dari 1 kandidat transaksi yang ambigu dan tidak jelas mana yang dimaksud user, JANGAN langsung mengubah atau menghapus; tampilkan daftar kandidat (tanggal, nominal, kategori, catatan) dan tanya user mana yang dimaksud.\n` +
+      `3. MENGHAPUS TRANSAKSI (delete_transaction):\n` +
+      `   - Cari transaksi dulu dengan search_transactions, lalu panggil delete_transaction(id) jika kandidat jelas (atau setelah user memilih).\n` +
+      `   - delete_transaction TIDAK menghapus langsung; backend akan menyiapkan kartu konfirmasi. Jika hasilnya status "confirmation_required", JANGAN klaim transaksi sudah terhapus! Beritahu user untuk menekan tombol "Konfirmasi Hapus" pada kartu konfirmasi di chat.\n` +
+      `4. RINGKASAN & KONSULTASI (get_financial_summary):\n` +
+      `   - Gunakan get_financial_summary untuk pertanyaan kondisi keuangan, pengeluaran harian/mingguan/bulanan, sisa saldo, Smart Budget, atau perbandingan wishlist/target impian agar angka 100% akurat dari database.\n` +
+      `   - Jika user berkonsultasi rencana pembelian barang konsumtif, hitung persentase harga terhadap Saldo Aktif saat ini. Jika > 10% saldo aktif, berikan teguran ramah ala Gen Z.\n` +
+      `5. Bahasa jawaban harus ringkas, jelas, natural, dan akurat berdasarkan hasil tool.`;
+
+    const aiTools = [
+      {
+        type: "function" as const,
+        name: "add_transaction",
+        description: "Mencatat satu transaksi keuangan baru (pengeluaran atau pemasukan) ke database MOODUIT. Panggil beberapa kali jika user menyebutkan banyak transaksi sekaligus.",
+        parameters: {
+          type: "object",
+          properties: {
+            jenis: { type: "string", enum: ["pengeluaran", "pemasukan"], description: "Jenis transaksi" },
+            nominal: { type: "number", description: "Nominal integer positif dalam Rupiah (misal 25rb = 25000, 1.5jt = 1500000)" },
+            kategori: { type: "string", description: "Kategori resmi MOODUIT" },
+            tanggal: { type: "string", description: `Tanggal YYYY-MM-DD (default ${clientLocalDate})` },
+            catatan: { type: "string", description: "Ringkasan nama transaksi singkat (2-5 kata)" },
+          },
+          required: ["jenis", "nominal", "kategori", "catatan"],
+        },
+      },
+      {
+        type: "function" as const,
+        name: "search_transactions",
+        description: "Mencari daftar transaksi pengguna di database berdasarkan kata kunci, jenis, kategori, atau rentang tanggal untuk mendapatkan ID sebelum edit atau hapus.",
+        parameters: {
+          type: "object",
+          properties: {
+            keyword: { type: "string", description: "Kata kunci di catatan atau kategori" },
+            jenis: { type: "string", enum: ["pengeluaran", "pemasukan"] },
+            kategori: { type: "string", description: "Nama kategori" },
+            start_date: { type: "string", description: "Tanggal awal YYYY-MM-DD" },
+            end_date: { type: "string", description: "Tanggal akhir YYYY-MM-DD" },
+          },
+        },
+      },
+      {
+        type: "function" as const,
+        name: "edit_transaction",
+        description: "Mengubah detail transaksi yang sudah ada berdasarkan ID hasil search_transactions.",
+        parameters: {
+          type: "object",
+          properties: {
+            id: { type: "string", description: "ID transaksi unik dari search_transactions" },
+            jenis: { type: "string", enum: ["pengeluaran", "pemasukan"] },
+            nominal: { type: "number", description: "Nominal baru" },
+            kategori: { type: "string", description: "Kategori baru" },
+            tanggal: { type: "string", description: "Tanggal baru YYYY-MM-DD" },
+            catatan: { type: "string", description: "Catatan baru" },
+          },
+          required: ["id"],
+        },
+      },
+      {
+        type: "function" as const,
+        name: "delete_transaction",
+        description: "Meminta konfirmasi penghapusan satu transaksi berdasarkan ID hasil search_transactions. Menghasilkan kartu konfirmasi bagi user.",
+        parameters: {
+          type: "object",
+          properties: {
+            id: { type: "string", description: "ID transaksi unik dari search_transactions" },
+          },
+          required: ["id"],
+        },
+      },
+      {
+        type: "function" as const,
+        name: "get_financial_summary",
+        description: "Mengambil ringkasan pemasukan, pengeluaran, rincian per kategori, saldo aktif, Smart Budget, dan Target Impian langsung dari database.",
+        parameters: {
+          type: "object",
+          properties: {
+            period: { type: "string", enum: ["daily", "weekly", "monthly", "custom"], description: "Periode analisa" },
+            date: { type: "string", description: "Tanggal acuan YYYY-MM-DD atau YYYY-MM (opsional)" },
+          },
+          required: ["period"],
+        },
+      },
+    ];
+
+    const executedActions: any[] = [];
+    const pendingDeletes: any[] = [];
+
+    const executeToolCall = async (callName: string, rawArgs: any) => {
+      const args = typeof rawArgs === "string" ? JSON.parse(rawArgs) : (rawArgs || {});
+      if (!userEmail) {
+        return { success: false, error: "Email pengguna tidak tersedia. Silakan login ulang." };
       }
 
-      cleanReply = cleanReply.replace(/```json\s*/gi, "").replace(/```\s*/gi, "").trim();
+      if (callName === "add_transaction") {
+        const jenis: "pengeluaran" | "pemasukan" = args.jenis === "pemasukan" ? "pemasukan" : "pengeluaran";
+        const nominal = parseFlexibleNominal(args.nominal);
+        if (nominal <= 0) {
+          return { success: false, error: "Nominal transaksi harus lebih dari 0." };
+        }
+        const catatan = String(args.catatan || "").trim().slice(0, 140) || (jenis === "pemasukan" ? "Pemasukan" : "Pengeluaran");
+        const kategori = normalizeMooduitCategory(args.kategori, jenis, catatan);
+        const tanggal = getSafeClientLocalDate(args.tanggal || clientLocalDate);
+        const id = `${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
+        const recordedAt = new Date().toISOString();
+
+        await db.execute({
+          sql: "INSERT INTO transactions (id, user_email, amount, type, category, description, created_at, recorded_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+          args: [id, userEmail, nominal, jenis === "pemasukan" ? "income" : "expense", kategori, catatan, tanggal, recordedAt],
+        });
+
+        const streakInfo = await syncUserStreakInDB(db, userEmail, true, clientLocalDate);
+        const frontendTx = {
+          id,
+          nominal,
+          jenis,
+          kategori,
+          catatan,
+          tanggal,
+          recorded_at: recordedAt,
+          icon: MOODUIT_CATEGORY_ICONS[kategori] || "🧾",
+          currentStreak: streakInfo.streakCount,
+          streakIncreasedToday: streakInfo.streakIncreasedToday,
+        };
+
+        executedActions.push({
+          action: "add",
+          transaction: frontendTx,
+          streakInfo,
+        });
+
+        return {
+          success: true,
+          transaction: frontendTx,
+          streakCount: streakInfo.streakCount,
+        };
+      }
+
+      if (callName === "search_transactions") {
+        const resTx = await db.execute({
+          sql: "SELECT * FROM transactions WHERE LOWER(user_email) = LOWER(?) ORDER BY created_at DESC, recorded_at DESC, id DESC",
+          args: [userEmail],
+        });
+        let rows = resTx.rows || [];
+        if (args.jenis === "pemasukan" || args.jenis === "pengeluaran") {
+          const targetType = args.jenis === "pemasukan" ? "income" : "expense";
+          rows = rows.filter((r: any) => r.type === targetType);
+        }
+        if (args.kategori) {
+          const catKw = String(args.kategori).trim().toLowerCase();
+          rows = rows.filter((r: any) => String(r.category || "").toLowerCase().includes(catKw));
+        }
+        if (args.start_date && /^\d{4}-\d{2}-\d{2}$/.test(String(args.start_date))) {
+          rows = rows.filter((r: any) => String(r.created_at || "").split("T")[0] >= String(args.start_date));
+        }
+        if (args.end_date && /^\d{4}-\d{2}-\d{2}$/.test(String(args.end_date))) {
+          rows = rows.filter((r: any) => String(r.created_at || "").split("T")[0] <= String(args.end_date));
+        }
+        if (args.keyword) {
+          const kw = String(args.keyword).trim().toLowerCase();
+          rows = rows.filter((r: any) =>
+            String(r.description || "").toLowerCase().includes(kw) ||
+            String(r.category || "").toLowerCase().includes(kw) ||
+            String(r.amount || "").includes(kw)
+          );
+        }
+        const matched = rows.slice(0, 30).map(mapDbRowToFrontendTx);
+        return {
+          success: true,
+          totalFound: rows.length,
+          transactions: matched,
+        };
+      }
+
+      if (callName === "edit_transaction") {
+        const txId = String(args.id || "").trim();
+        if (!txId) {
+          return { success: false, error: "ID transaksi wajib disertakan." };
+        }
+        const existingRes = await db.execute({
+          sql: "SELECT * FROM transactions WHERE id = ? AND LOWER(user_email) = LOWER(?)",
+          args: [txId, userEmail],
+        });
+        if (existingRes.rows.length === 0) {
+          return { success: false, error: `Transaksi dengan ID ${txId} tidak ditemukan.` };
+        }
+        const existingRow = existingRes.rows[0];
+        const previousData = mapDbRowToFrontendTx(existingRow);
+
+        const nextJenis: "pengeluaran" | "pemasukan" =
+          args.jenis === "pemasukan" || args.jenis === "pengeluaran"
+            ? args.jenis
+            : previousData.jenis;
+        const nextNominal = args.nominal !== undefined ? parseFlexibleNominal(args.nominal) : previousData.nominal;
+        if (nextNominal <= 0) {
+          return { success: false, error: "Nominal transaksi harus lebih dari 0." };
+        }
+        const nextCatatan = args.catatan !== undefined ? String(args.catatan).trim().slice(0, 140) : previousData.catatan;
+        const nextKategori =
+          args.kategori !== undefined || args.jenis !== undefined
+            ? normalizeMooduitCategory(args.kategori || previousData.kategori, nextJenis, nextCatatan)
+            : previousData.kategori;
+        const nextTanggal =
+          args.tanggal && /^\d{4}-\d{2}-\d{2}$/.test(String(args.tanggal))
+            ? String(args.tanggal)
+            : previousData.tanggal;
+
+        await db.execute({
+          sql: "UPDATE transactions SET amount = ?, type = ?, category = ?, description = ?, created_at = ? WHERE id = ? AND LOWER(user_email) = LOWER(?)",
+          args: [
+            nextNominal,
+            nextJenis === "pemasukan" ? "income" : "expense",
+            nextKategori,
+            nextCatatan,
+            nextTanggal,
+            txId,
+            userEmail,
+          ],
+        });
+
+        const updatedTx = {
+          id: txId,
+          nominal: nextNominal,
+          jenis: nextJenis,
+          kategori: nextKategori,
+          catatan: nextCatatan,
+          tanggal: nextTanggal,
+          recorded_at: previousData.recorded_at,
+          icon: MOODUIT_CATEGORY_ICONS[nextKategori] || "🧾",
+        };
+
+        executedActions.push({
+          action: "edit",
+          transaction: updatedTx,
+          previousData,
+        });
+
+        return {
+          success: true,
+          transaction: updatedTx,
+          previousData,
+        };
+      }
+
+      if (callName === "delete_transaction") {
+        const txId = String(args.id || "").trim();
+        if (!txId) {
+          return { success: false, error: "ID transaksi wajib disertakan." };
+        }
+        const existingRes = await db.execute({
+          sql: "SELECT * FROM transactions WHERE id = ? AND LOWER(user_email) = LOWER(?)",
+          args: [txId, userEmail],
+        });
+        if (existingRes.rows.length === 0) {
+          return { success: false, error: `Transaksi dengan ID ${txId} tidak ditemukan.` };
+        }
+        const targetTx = mapDbRowToFrontendTx(existingRes.rows[0]);
+        if (!pendingDeletes.some((item) => item.id === targetTx.id)) {
+          pendingDeletes.push(targetTx);
+        }
+        return {
+          status: "confirmation_required",
+          message: "Penghapusan menunggu konfirmasi user melalui kartu konfirmasi di layar chat.",
+          transaction: targetTx,
+        };
+      }
+
+      if (callName === "get_financial_summary") {
+        const period = ["daily", "weekly", "monthly", "custom"].includes(args.period) ? args.period : "monthly";
+        const refRaw = String(args.date || clientLocalDate).trim();
+        const refDate = /^\d{4}-\d{2}-\d{2}$/.test(refRaw) ? refRaw : clientLocalDate;
+        const refMonth = /^\d{4}-\d{2}/.test(refRaw) ? refRaw.slice(0, 7) : clientLocalDate.slice(0, 7);
+
+        const resTx = await db.execute({
+          sql: "SELECT * FROM transactions WHERE LOWER(user_email) = LOWER(?) ORDER BY created_at DESC",
+          args: [userEmail],
+        });
+        const rows = resTx.rows || [];
+        let filtered = rows;
+
+        if (period === "daily") {
+          filtered = rows.filter((r: any) => String(r.created_at || "").split("T")[0] === refDate);
+        } else if (period === "weekly") {
+          const [ry, rm, rd] = refDate.split("-").map(Number);
+          const endDt = new Date(Date.UTC(ry, rm - 1, rd));
+          const startDt = new Date(endDt.getTime() - 6 * 86400000);
+          const startStr = startDt.toISOString().slice(0, 10);
+          filtered = rows.filter((r: any) => {
+            const d = String(r.created_at || "").split("T")[0];
+            return d >= startStr && d <= refDate;
+          });
+        } else if (period === "monthly") {
+          filtered = rows.filter((r: any) => String(r.created_at || "").startsWith(refMonth));
+        } else if (period === "custom" && args.date) {
+          if (/^\d{4}-\d{2}-\d{2}$/.test(refRaw)) {
+            filtered = rows.filter((r: any) => String(r.created_at || "").split("T")[0] === refRaw);
+          } else if (/^\d{4}-\d{2}$/.test(refRaw)) {
+            filtered = rows.filter((r: any) => String(r.created_at || "").startsWith(refRaw));
+          }
+        }
+
+        let periodIncome = 0;
+        let periodExpense = 0;
+        const expenseByCategory: Record<string, number> = {};
+        const incomeByCategory: Record<string, number> = {};
+
+        for (const r of filtered) {
+          const amt = Number(r.amount) || 0;
+          const cat = String(r.category || "Lainnya");
+          if (r.type === "income") {
+            periodIncome += amt;
+            incomeByCategory[cat] = (incomeByCategory[cat] || 0) + amt;
+          } else {
+            periodExpense += amt;
+            expenseByCategory[cat] = (expenseByCategory[cat] || 0) + amt;
+          }
+        }
+
+        const latestActiveRows = filterDbTransactionsByActiveCycle(rows, resetSettings);
+        const curIncome = latestActiveRows.filter((r: any) => r.type === "income").reduce((s: number, r: any) => s + (Number(r.amount) || 0), 0);
+        const curExpense = latestActiveRows.filter((r: any) => r.type === "expense").reduce((s: number, r: any) => s + (Number(r.amount) || 0), 0);
+
+        const budgetRes = await db.execute({ sql: "SELECT * FROM budgets WHERE LOWER(user_email) = LOWER(?)", args: [userEmail] });
+        const planRes = await db.execute({ sql: "SELECT * FROM budget_plans WHERE LOWER(user_email) = LOWER(?)", args: [userEmail] });
+        const goalsRes = await db.execute({ sql: "SELECT * FROM goals WHERE LOWER(user_email) = LOWER(?)", args: [userEmail] });
+
+        return {
+          success: true,
+          period,
+          referenceDate: period === "monthly" ? refMonth : refDate,
+          totalPemasukan: periodIncome,
+          totalPengeluaran: periodExpense,
+          selisih: periodIncome - periodExpense,
+          transactionCount: filtered.length,
+          expenseByCategory,
+          incomeByCategory,
+          saldoAktifSiklusSaatIni: curIncome - curExpense,
+          monthlyResetCycle: resetSettings,
+          smartBudget: budgetRes.rows[0] || null,
+          customBudgetPlan: planRes.rows[0] || null,
+          dreamTargets: (goalsRes.rows || []).map((g: any) => ({
+            id: g.id,
+            nama: g.nama || g.name,
+            harga: Number(g.harga || g.price) || 0,
+          })),
+        };
+      }
+
+      return { error: `Tool tidak dikenal: ${callName}` };
+    };
+
+    const conversationSteps: any[] = messages
+      .filter((m: any) => typeof m?.text === "string" && m.text.trim().length > 0)
+      .map((m: any) => ({
+        type: m.isAi ? "model_output" : "user_input",
+        content: [{ type: "text", text: String(m.text) }],
+      }));
+
+    const ai = getAiClient(tempGeminiKey);
+    let runningInput: any[] = conversationSteps;
+    let finalReply = "";
+
+    for (let turn = 0; turn < 6; turn++) {
+      let interaction: any = null;
+      let lastErr: any = null;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          interaction = await ai.interactions.create({
+            model: "gemini-4-hydrogen",
+            input: runningInput,
+            system_instruction: systemInstruction,
+            tools: aiTools,
+            store: false,
+          });
+          break;
+        } catch (err: any) {
+          lastErr = err;
+          const msg = String(err?.message || "").toLowerCase();
+          const retryable = msg.includes("503") || msg.includes("overloaded") || msg.includes("rate limit") || msg.includes("unavailable") || msg.includes("429");
+          if (retryable && attempt < 2) {
+            await new Promise((r) => setTimeout(r, 1200 * (attempt + 1)));
+          } else {
+            throw err;
+          }
+        }
+      }
+      if (!interaction) {
+        throw lastErr || new Error("AI tidak merespons.");
+      }
+
+      const steps = Array.isArray(interaction.steps) ? interaction.steps : [];
+      const functionCalls = steps.filter((s: any) => s.type === "function_call");
+
+      if (functionCalls.length === 0) {
+        finalReply = String(interaction.output_text || "").trim();
+        break;
+      }
+
+      const resultSteps: any[] = [];
+      for (const call of functionCalls) {
+        const output = await executeToolCall(call.name, call.arguments);
+        resultSteps.push({
+          type: "function_result",
+          call_id: call.id,
+          name: call.name,
+          result: JSON.stringify(output),
+        });
+      }
+
+      runningInput = [...runningInput, ...steps, ...resultSteps];
     }
 
-    // Smart Local Fallback ONLY if Gemini didn't return text
-    if (!cleanReply && !actionPayload) {
-      const fallbackPayload = parseSmartTransactionFallback(userMessage);
-      if (fallbackPayload) {
-        actionPayload = fallbackPayload;
-        const typeLabel = fallbackPayload.type === "income" ? "Pemasukan" : "Pengeluaran";
-        cleanReply = `Sip! ${typeLabel} Rp ${fallbackPayload.amount.toLocaleString("id-ID")} sudah dicatat ya! 👍`;
+    if (!finalReply) {
+      if (pendingDeletes.length > 0) {
+        finalReply = "Silakan konfirmasi penghapusan transaksi pada kartu di bawah ini ya.";
+      } else if (executedActions.length > 0) {
+        finalReply = `Sip! ${executedActions.length} aksi transaksi sudah diproses ke database kamu.`;
       } else {
-        cleanReply = generateSmartConsultationFallback(userMessage, financialContext);
+        finalReply = "Ada yang bisa saya bantu lagi seputar keuanganmu?";
       }
     }
 
-    if (!cleanReply && actionPayload) {
-      const nom = Number(actionPayload.amount) || 0;
-      const typeLabel = actionPayload.type === "income" ? "Pemasukan" : "Pengeluaran";
-      cleanReply = `Sip! ${typeLabel} Rp ${nom.toLocaleString("id-ID")} sudah dicatat ya! 👍`;
-    }
-
-    return res.json({ 
-      reply: cleanReply, 
-      text: cleanReply,
-      actionPayload: actionPayload 
+    return res.json({
+      reply: finalReply,
+      text: finalReply,
+      executedActions,
+      pendingDeletes,
     });
   } catch (error: any) {
-    console.log("[AI Chat] Using smart consultation fallback.");
-    const consultationFallback = generateSmartConsultationFallback(userMessage, financialContext);
-    return res.json({ 
-      reply: consultationFallback, 
-      text: consultationFallback, 
-      actionPayload: null 
+    console.error("[AI Agent /api/chat Error]:", error);
+    const statusCode = Number(error?.status) >= 400 && Number(error?.status) < 600 ? Number(error.status) : 500;
+    return res.status(statusCode).json({
+      error: error?.message || "Gagal memproses permintaan AI Agent",
     });
   }
 });
@@ -2368,21 +2637,14 @@ app.post("/api/streak/motivation", async (req, res) => {
     if (apiKey) {
       try {
         const ai = getAiClient(tempGeminiKey);
-        const response = await ai.models.generateContent({
-          model: "gemini-1.5-flash",
-          contents: [
-            {
-              role: "user",
-              parts: [{ text: prompt }]
-            }
-          ],
-          config: {
-            systemInstruction: systemInstruction,
-            temperature: 0.8,
-          }
+        const interaction = await ai.interactions.create({
+          model: "gemini-4-hydrogen",
+          input: prompt,
+          system_instruction: systemInstruction,
+          store: false,
         });
-        if (response && response.text) {
-          motivationText = response.text.trim().replace(/^["'“«]+|["'”»]+$/g, '');
+        if (interaction && interaction.output_text) {
+          motivationText = interaction.output_text.trim().replace(/^["'“«]+|["'”»]+$/g, '');
         }
       } catch (err: any) {
         console.log("[Streak Motivation] Using fallback motivation quote.");
@@ -2440,22 +2702,14 @@ app.post("/api/ambient/advice", async (req, res) => {
     if (apiKey) {
       try {
         const ai = getAiClient(tempGeminiKey);
-        const response = await ai.models.generateContent({
-          model: "gemini-1.5-flash",
-          contents: [
-            {
-              role: "user",
-              parts: [{ text: prompt }]
-            }
-          ],
-          config: {
-            systemInstruction: systemInstruction,
-            temperature: 0.8,
-            maxOutputTokens: 30,
-          }
+        const interaction = await ai.interactions.create({
+          model: "gemini-4-hydrogen",
+          input: prompt,
+          system_instruction: systemInstruction,
+          store: false,
         });
-        if (response && response.text) {
-          adviceText = response.text.trim().replace(/^["'“«]+|["'”»]+$/g, '');
+        if (interaction && interaction.output_text) {
+          adviceText = interaction.output_text.trim().replace(/^["'“«]+|["'”»]+$/g, '');
         }
       } catch (err: any) {
         console.log("[Ambient AI Advice] Using fallback advice.");
@@ -2985,255 +3239,149 @@ app.post("/api/send-birthday-email", birthdayEmailHandler);
 app.get("/api/cron/birthday-email", birthdayCronHandler);
 
 // ====================================================================
-// FITUR 1: WEBHOOK AUTO-TRACKING NOTIFIKASI HP (AI PARSER)
+// FITUR SIKLUS & RESET UANG BULANAN (SAFE ARCHIVE CYCLE)
 // ====================================================================
-const WEBHOOK_MOODUIT_CATEGORIES = [
-  "Kebutuhan Pokok",
-  "Transportasi",
-  "Hiburan",
-  "Makan & Minum",
-  "Kesehatan",
-  "Pendidikan",
-  "Tagihan",
-  "Belanja",
-  "Lainnya",
-] as const;
-
-function createWebhookToken(): string {
-  return `mdw_${crypto.randomBytes(24).toString("hex")}`;
-}
-
-async function ensureWebhookTokenForUser(db: any, email: string) {
-  const cleanEmail = String(email).trim().toLowerCase();
-  const userRes = await db.execute({
-    sql: "SELECT id, email, webhook_token FROM users WHERE LOWER(email) = ?",
-    args: [cleanEmail],
-  });
-
-  if (userRes.rows.length === 0) {
-    const newId = String(Date.now());
-    const newToken = createWebhookToken();
-    const fallbackName = cleanEmail.split("@")[0] || "Sobat Cuan";
-    await db.execute({
-      sql: "INSERT INTO users (id, name, email, webhook_token, authProvider) VALUES (?, ?, ?, ?, 'local')",
-      args: [newId, fallbackName, cleanEmail, newToken],
-    });
-    return newToken;
-  }
-
-  const existingToken = String(userRes.rows[0].webhook_token || "").trim();
-  if (existingToken) {
-    return existingToken;
-  }
-
-  const generated = createWebhookToken();
-  await db.execute({
-    sql: "UPDATE users SET webhook_token = ? WHERE LOWER(email) = ?",
-    args: [generated, cleanEmail],
-  });
-  return generated;
-}
-
-app.get("/api/webhook/token", async (req: any, res: any) => {
+app.post("/api/users/monthly-reset/check", async (req: any, res: any) => {
   try {
     const db = getDb();
-    const email = req.query.email || req.query.user_email || req.headers["user-email"];
-    if (!email || typeof email !== "string") {
+    const email = String(req.body?.email || req.query?.email || req.headers["user-email"] || "").trim();
+    if (!email) {
       return res.status(400).json({ error: "Email pengguna wajib disertakan" });
     }
-    const webhook_token = await ensureWebhookTokenForUser(db, email);
-    return res.json({ webhook_token });
+    const clientLocalDate = getSafeClientLocalDate(req.body?.clientLocalDate);
+    const result = await evaluateUserMonthlyReset(db, email, clientLocalDate);
+    return res.json({ success: true, ...result });
   } catch (err: any) {
-    return res.status(500).json({ error: err?.message || "Gagal mengambil webhook token" });
+    return res.status(500).json({ error: err?.message || "Gagal memeriksa siklus reset bulanan" });
   }
 });
 
-app.post("/api/webhook/token/reset", async (req: any, res: any) => {
+app.post("/api/users/monthly-reset/settings", async (req: any, res: any) => {
   try {
     const db = getDb();
-    const email = req.body?.email || req.body?.user_email || req.headers["user-email"];
-    if (!email || typeof email !== "string") {
+    const email = String(req.body?.email || req.headers["user-email"] || "").trim();
+    if (!email) {
       return res.status(400).json({ error: "Email pengguna wajib disertakan" });
     }
-    const cleanEmail = email.trim().toLowerCase();
-    const newToken = createWebhookToken();
-    const existing = await db.execute({
-      sql: "SELECT id FROM users WHERE LOWER(email) = ?",
+    const cleanEmail = email.toLowerCase();
+    const enabled = Boolean(req.body?.enabled);
+    const resetDay = Math.min(28, Math.max(1, Math.round(Number(req.body?.resetDay) || 1)));
+    const todayStr = getSafeClientLocalDate(req.body?.clientLocalDate);
+    const win = computeCycleWindow(todayStr, resetDay);
+
+    const existingRes = await db.execute({
+      sql: "SELECT id, cycle_start_date, cycle_reset_at, last_reset_period FROM users WHERE LOWER(email) = ?",
       args: [cleanEmail],
     });
-    if (existing.rows.length === 0) {
+
+    if (existingRes.rows.length === 0) {
       await db.execute({
-        sql: "INSERT INTO users (id, name, email, webhook_token, authProvider) VALUES (?, ?, ?, ?, 'local')",
-        args: [String(Date.now()), cleanEmail.split("@")[0] || "Sobat Cuan", cleanEmail, newToken],
+        sql: "INSERT INTO users (id, name, email, authProvider, monthly_reset_enabled, monthly_reset_day, cycle_start_date, cycle_reset_at, last_reset_period) VALUES (?, ?, ?, 'local', ?, ?, ?, ?, ?)",
+        args: [
+          String(Date.now()),
+          cleanEmail.split("@")[0] || "Sobat Cuan",
+          cleanEmail,
+          enabled ? 1 : 0,
+          resetDay,
+          enabled ? win.cycleStartDate : "",
+          "",
+          enabled ? win.cyclePeriod : "",
+        ],
       });
-    } else {
-      await db.execute({
-        sql: "UPDATE users SET webhook_token = ? WHERE LOWER(email) = ?",
-        args: [newToken, cleanEmail],
-      });
-    }
-    return res.json({ success: true, webhook_token: newToken });
-  } catch (err: any) {
-    return res.status(500).json({ error: err?.message || "Gagal mereset webhook token" });
-  }
-});
-
-app.post("/api/webhook/notification", async (req: any, res: any) => {
-  try {
-    const db = getDb();
-    const body = req.body || {};
-    const token = typeof body.token === "string" ? body.token.trim() : "";
-    const appName = typeof body.app_name === "string" ? body.app_name.trim().slice(0, 80) : "Notifikasi HP";
-    const notificationText = typeof body.notification_text === "string" ? body.notification_text.trim() : "";
-    const clientLocalDate = typeof body.clientLocalDate === "string" ? body.clientLocalDate.trim() : "";
-
-    if (!token) {
-      return res.status(401).json({ error: "Token webhook wajib disertakan." });
-    }
-    if (!notificationText || notificationText.length > 2000) {
-      return res.status(400).json({ error: "Teks notifikasi wajib diisi (maksimal 2000 karakter)." });
-    }
-
-    const userRes = await db.execute({
-      sql: "SELECT id, name, email, webhook_token FROM users WHERE webhook_token = ?",
-      args: [token],
-    });
-    if (userRes.rows.length === 0) {
-      return res.status(401).json({ error: "Token webhook tidak valid atau telah direset." });
-    }
-    const targetUser = userRes.rows[0];
-    const userEmail = String(targetUser.email || "").trim();
-
-    const apiKey = getGeminiApiKey();
-    if (!apiKey) {
-      return res.status(503).json({
-        error: "GEMINI_API_KEY belum dikonfigurasi di server. Tambahkan GEMINI_API_KEY di environment agar AI Parser dapat bekerja.",
-      });
-    }
-
-    const ai = getAiClient(apiKey);
-    const extractionPrompt = `Analisis notifikasi aplikasi HP berikut menjadi data transaksi keuangan terstruktur.
-
-Sumber Aplikasi (app_name): ${appName || "Tidak diketahui"}
-Isi Notifikasi (notification_text): ${notificationText}
-
-Aturan ekstraksi:
-1. jenis: wajib "pengeluaran" atau "pemasukan".
-   - Kata kunci pengeluaran: "berhasil transfer ke", "pembayaran", "debit", "bayar", "transaksi", "pembelian", "keluar", "terpotong".
-   - Kata kunci pemasukan: "transfer masuk", "top up", "menerima", "dana masuk", "gaji", "cashback", "refund".
-2. nominal: angka integer bersih tanpa titik, koma, atau simbol mata uang (contoh: Rp 35.000 -> 35000).
-3. kategori: pilih SATU yang paling sesuai dari daftar resmi MOODUIT berikut:
-   "Kebutuhan Pokok", "Transportasi", "Hiburan", "Makan & Minum", "Kesehatan", "Pendidikan", "Tagihan", "Belanja", "Lainnya".
-4. catatan: ringkasan singkat nama merchant/pengirim + sumber aplikasi dalam kurung, contoh: "Ayam Geprek Bensu (GoPay)" atau "Kopi Kenangan (GoPay)".`;
-
-    const aiResponse = await ai.models.generateContent({
-      model: "gemini-4-hydrogen",
-      contents: extractionPrompt,
-      config: {
-        temperature: 0.1,
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            jenis: {
-              type: Type.STRING,
-              enum: ["pengeluaran", "pemasukan"],
-              description: "Jenis transaksi: pengeluaran atau pemasukan",
-            },
-            nominal: {
-              type: Type.INTEGER,
-              description: "Nominal transaksi dalam bilangan bulat positif tanpa simbol Rp atau pemisah ribuan",
-            },
-            kategori: {
-              type: Type.STRING,
-              enum: [...WEBHOOK_MOODUIT_CATEGORIES],
-              description: "Kategori resmi MOODUIT yang paling sesuai",
-            },
-            catatan: {
-              type: Type.STRING,
-              description: "Ringkasan merchant atau pengirim disertai sumber aplikasi, misal: Kopi Kenangan (GoPay)",
-            },
-          },
-          required: ["jenis", "nominal", "kategori", "catatan"],
+      return res.json({
+        success: true,
+        settings: {
+          monthly_reset_enabled: enabled,
+          monthly_reset_day: resetDay,
+          cycle_start_date: enabled ? win.cycleStartDate : "",
+          cycle_reset_at: "",
+          last_reset_period: enabled ? win.cyclePeriod : "",
         },
-      },
-    });
-
-    if (!aiResponse?.text) {
-      return res.status(502).json({ error: "AI gagal mengembalikan hasil ekstraksi notifikasi." });
+      });
     }
 
-    let parsed: any = null;
-    try {
-      parsed = JSON.parse(aiResponse.text);
-    } catch {
-      const jsonMatch = String(aiResponse.text).match(/\{[\s\S]*\}/);
-      if (jsonMatch) {
-        parsed = JSON.parse(jsonMatch[0]);
+    const row = existingRes.rows[0];
+    let cycleStartDate = String(row.cycle_start_date || "");
+    let cycleResetAt = String(row.cycle_reset_at || "");
+    let lastResetPeriod = String(row.last_reset_period || "");
+
+    if (enabled) {
+      const samePeriodManual =
+        lastResetPeriod === win.cyclePeriod &&
+        cycleStartDate >= win.cycleStartDate &&
+        Boolean(cycleResetAt);
+      if (!samePeriodManual) {
+        cycleStartDate = win.cycleStartDate;
+        cycleResetAt = "";
+        lastResetPeriod = win.cyclePeriod;
       }
     }
 
-    if (!parsed) {
-      return res.status(502).json({ error: "Format respons AI tidak valid." });
+    await db.execute({
+      sql: "UPDATE users SET monthly_reset_enabled = ?, monthly_reset_day = ?, cycle_start_date = ?, cycle_reset_at = ?, last_reset_period = ? WHERE LOWER(email) = ?",
+      args: [enabled ? 1 : 0, resetDay, cycleStartDate, cycleResetAt, lastResetPeriod, cleanEmail],
+    });
+
+    return res.json({
+      success: true,
+      settings: {
+        monthly_reset_enabled: enabled,
+        monthly_reset_day: resetDay,
+        cycle_start_date: cycleStartDate,
+        cycle_reset_at: cycleResetAt,
+        last_reset_period: lastResetPeriod,
+      },
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Gagal menyimpan pengaturan siklus reset" });
+  }
+});
+
+app.post("/api/users/monthly-reset/manual", async (req: any, res: any) => {
+  try {
+    const db = getDb();
+    const email = String(req.body?.email || req.headers["user-email"] || "").trim();
+    if (!email) {
+      return res.status(400).json({ error: "Email pengguna wajib disertakan" });
     }
+    const cleanEmail = email.toLowerCase();
+    const todayStr = getSafeClientLocalDate(req.body?.clientLocalDate);
+    const nowIso = new Date().toISOString();
 
-    const jenis = parsed.jenis === "pemasukan" ? "pemasukan" : "pengeluaran";
-    const nominal = Math.max(0, Math.round(Number(String(parsed.nominal).replace(/[^\d]/g, "")) || 0));
-    const kategori = WEBHOOK_MOODUIT_CATEGORIES.includes(parsed.kategori)
-      ? parsed.kategori
-      : "Lainnya";
-    const catatan = String(parsed.catatan || `${appName || "Webhook"}`).trim().slice(0, 160);
+    const existingRes = await db.execute({
+      sql: "SELECT id, monthly_reset_day FROM users WHERE LOWER(email) = ?",
+      args: [cleanEmail],
+    });
 
-    if (nominal <= 0) {
-      return res.status(422).json({
-        error: "Nominal transaksi tidak ditemukan di teks notifikasi. Pastikan notifikasi memuat jumlah uang.",
+    const resetDay = existingRes.rows.length > 0
+      ? Math.min(28, Math.max(1, Number(existingRes.rows[0].monthly_reset_day || 1)))
+      : Math.min(28, Math.max(1, Math.round(Number(req.body?.resetDay) || 1)));
+    const win = computeCycleWindow(todayStr, resetDay);
+
+    if (existingRes.rows.length === 0) {
+      await db.execute({
+        sql: "INSERT INTO users (id, name, email, authProvider, monthly_reset_enabled, monthly_reset_day, cycle_start_date, cycle_reset_at, last_reset_period) VALUES (?, ?, ?, 'local', 1, ?, ?, ?, ?)",
+        args: [String(Date.now()), cleanEmail.split("@")[0] || "Sobat Cuan", cleanEmail, resetDay, todayStr, nowIso, win.cyclePeriod],
+      });
+    } else {
+      await db.execute({
+        sql: "UPDATE users SET monthly_reset_enabled = 1, cycle_start_date = ?, cycle_reset_at = ?, last_reset_period = ? WHERE LOWER(email) = ?",
+        args: [todayStr, nowIso, win.cyclePeriod, cleanEmail],
       });
     }
 
-    const localDate = /^\d{4}-\d{2}-\d{2}$/.test(clientLocalDate)
-      ? clientLocalDate
-      : getDatePartsInTimeZone(new Date(), process.env.BIRTHDAY_TIMEZONE || "Asia/Makassar");
-    const createdAt =
-      typeof localDate === "string"
-        ? localDate
-        : `${localDate.year}-${localDate.month}-${localDate.day}`;
-
-    const newTx = {
-      id: `${Date.now()}_${crypto.randomBytes(4).toString("hex")}`,
-      user_email: userEmail,
-      amount: nominal,
-      type: jenis === "pemasukan" ? "income" : "expense",
-      category: kategori,
-      description: catatan,
-      created_at: createdAt,
-    };
-
-    await db.execute({
-      sql: "INSERT INTO transactions (id, user_email, amount, type, category, description, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-      args: [newTx.id, newTx.user_email, newTx.amount, newTx.type, newTx.category, newTx.description, newTx.created_at],
-    });
-
-    const streakInfo = await syncUserStreakInDB(db, userEmail, true, createdAt);
-
-    return res.status(201).json({
+    return res.json({
       success: true,
-      parsed: {
-        jenis,
-        nominal,
-        kategori,
-        catatan,
+      settings: {
+        monthly_reset_enabled: true,
+        monthly_reset_day: resetDay,
+        cycle_start_date: todayStr,
+        cycle_reset_at: nowIso,
+        last_reset_period: win.cyclePeriod,
       },
-      transaction: {
-        ...newTx,
-        currentStreak: streakInfo.streakCount,
-        streakIncreasedToday: streakInfo.streakIncreasedToday,
-      },
-      currentStreak: streakInfo.streakCount,
-      streakIncreasedToday: streakInfo.streakIncreasedToday,
     });
   } catch (err: any) {
-    console.error("Webhook notification parser error:", err);
-    return res.status(500).json({ error: err?.message || "Gagal memproses notifikasi webhook" });
+    return res.status(500).json({ error: err?.message || "Gagal mereset saldo siklus bulan ini" });
   }
 });
 
@@ -3257,15 +3405,13 @@ app.post("/api/birthday/message", async (req: any, res: any) => {
       ? `Write a warm, uplifting, and modern Gen-Z friendly birthday financial wish for "${userName}" from MOODUIT AI Advisor. Maximum 2 short sentences (under 40 words total). Mention good health, abundant blessings, and achieving their financial dreams. Do not wrap in quotes.`
       : `Tuliskan ucapan selamat ulang tahun dan doa keuangan personal yang hangat, tulus, dan modern (cocok untuk Gen Z) untuk "${userName}" dari MOODUIT AI Advisor. Maksimal 2 kalimat singkat (di bawah 40 kata total). Doakan kesehatan, rezeki berkah, dan tercapainya target finansialnya. Jangan gunakan tanda kutip.`;
 
-    const response = await ai.models.generateContent({
+    const interaction = await ai.interactions.create({
       model: "gemini-4-hydrogen",
-      contents: prompt,
-      config: {
-        temperature: 0.85,
-      },
+      input: prompt,
+      store: false,
     });
 
-    const message = String(response?.text || "").trim().replace(/^["'“«]+|["'”»]+$/g, "");
+    const message = String(interaction?.output_text || "").trim().replace(/^["'“«]+|["'”»]+$/g, "");
     if (!message) {
       return res.status(502).json({ error: "AI gagal membuat ucapan ulang tahun." });
     }

@@ -3,9 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Toaster } from 'react-hot-toast';
+import { Toaster, toast } from 'react-hot-toast';
 import LandingPage from './components/LandingPage';
 import Auth from './components/Auth';
 import Dashboard from './components/Dashboard';
@@ -16,6 +16,12 @@ import Settings from './components/Settings';
 import SmartBudget from './components/SmartBudget';
 import Layout from './components/Layout';
 import { fetchAllTransactions } from './utils/api';
+import {
+  MonthlyResetSettings,
+  DEFAULT_MONTHLY_RESET_SETTINGS,
+  loadLocalMonthlyResetSettings,
+  checkMonthlyResetAuto,
+} from './utils/monthlyCycle';
 import ResetPassword from './components/ResetPassword';
 
 import Analysis from './components/Analysis';
@@ -38,6 +44,9 @@ export default function App() {
 
   const [pendingOcrData, setPendingOcrData] = useState<any>(null);
   const [transactions, setTransactions] = useState<any[]>([]);
+  const [monthlyResetSettings, setMonthlyResetSettings] = useState<MonthlyResetSettings>(() =>
+    loadLocalMonthlyResetSettings(localStorage.getItem('userEmail') || undefined)
+  );
 
   useEffect(() => {
     const TWENTY_FOUR_HOURS = 24 * 60 * 60 * 1000;
@@ -62,7 +71,7 @@ export default function App() {
           if (savedLanguage) localStorage.setItem('language', savedLanguage);
           setUser(null);
           setCurrentPage('landing');
-          alert("Sesi keamanan 24 jam Anda telah berakhir. Silakan login kembali untuk keamanan keuanganmu!");
+          toast.error("Sesi keamanan 24 jam Anda telah berakhir. Silakan login kembali.");
         } else {
           // Sesi masih valid: Masuk otomatis ke Beranda DAN PERPANJANG durasi sesi 24 jam lagi dari sekarang (Rolling Session)
           authenticatedUser = savedSession.user;
@@ -278,27 +287,54 @@ export default function App() {
     handleStart('login');
   };
 
+  const refreshTransactions = useCallback(async () => {
+    if (!user?.email) {
+      setTransactions([]);
+      setIsTransactionsLoading(false);
+      return;
+    }
+    try {
+      const data = await fetchAllTransactions(user.email);
+      const cleaned = data.filter(t => {
+        if (!t || typeof t !== 'object') return false;
+        const isDummyId = [1, 2, 3, 4, 5].includes(Number(t.id));
+        return !isDummyId;
+      });
+      setTransactions(cleaned);
+      window.dispatchEvent(new Event('budgetsUpdated'));
+    } catch (e) {
+      console.error("DB refresh error:", e);
+    }
+  }, [user?.email]);
+
   useEffect(() => {
     async function initDB() {
       if (!user?.email) {
         setTransactions([]);
+        setMonthlyResetSettings({ ...DEFAULT_MONTHLY_RESET_SETTINGS });
         setIsTransactionsLoading(false);
         return;
       }
       setIsTransactionsLoading(true);
       try {
-        const data = await fetchAllTransactions(user.email);
-        // Strictly purge any legacy or dummy transactions with dummy-like IDs or content keywords
-        const cleaned = data.filter(t => {
-          if (!t || typeof t !== 'object') return false;
-          
-          // Check IDs - strictly purge explicitly designated legacy template-level dummy transactions with IDs 1-5
-          const isDummyId = [1, 2, 3, 4, 5].includes(Number(t.id));
-          
-          return !isDummyId;
+        await refreshTransactions();
+        const resetStatus = await checkMonthlyResetAuto(user.email);
+        setMonthlyResetSettings({
+          monthly_reset_enabled: resetStatus.monthly_reset_enabled,
+          monthly_reset_day: resetStatus.monthly_reset_day,
+          cycle_start_date: resetStatus.cycle_start_date,
+          cycle_reset_at: resetStatus.cycle_reset_at,
+          last_reset_period: resetStatus.last_reset_period,
         });
-        
-        setTransactions(cleaned);
+        if (resetStatus.autoResetTriggered) {
+          const isEn = localStorage.getItem('language') === 'en';
+          toast.success(
+            isEn
+              ? `Monthly balance cycle reset on day ${resetStatus.monthly_reset_day}! Past transactions remain safe in History & Analysis.`
+              : `Siklus saldo bulanan otomatis direset (tanggal ${resetStatus.monthly_reset_day})! Riwayat lama tetap aman di Riwayat & Analisa.`,
+            { duration: 5000 }
+          );
+        }
       } catch (e) {
         console.error("DB Initialization error:", e);
       } finally {
@@ -306,6 +342,19 @@ export default function App() {
       }
     }
     initDB();
+  }, [user?.email, refreshTransactions]);
+
+  useEffect(() => {
+    const handleMonthlyResetUpdated = (e: Event) => {
+      const detail = (e as CustomEvent<MonthlyResetSettings>)?.detail;
+      if (detail) {
+        setMonthlyResetSettings(detail);
+      } else if (user?.email) {
+        setMonthlyResetSettings(loadLocalMonthlyResetSettings(user.email));
+      }
+    };
+    window.addEventListener('monthlyResetUpdated', handleMonthlyResetUpdated);
+    return () => window.removeEventListener('monthlyResetUpdated', handleMonthlyResetUpdated);
   }, [user?.email]);
 
   const handleStart = (mode: 'login' | 'register' = 'login') => {
@@ -476,7 +525,17 @@ export default function App() {
           />
         );
       case 'dashboard':
-        return <Dashboard onNavigate={handleNavigate} saldoDanaDarurat={saldoDanaDarurat} transactions={transactions} setTransactions={setTransactions} isLoading={isTransactionsLoading} />;
+        return (
+          <Dashboard
+            onNavigate={handleNavigate}
+            saldoDanaDarurat={saldoDanaDarurat}
+            transactions={transactions}
+            setTransactions={setTransactions}
+            onRefreshTransactions={refreshTransactions}
+            monthlyResetSettings={monthlyResetSettings}
+            isLoading={isTransactionsLoading}
+          />
+        );
       case 'scanner':
         return <Scanner onNavigate={handleNavigate} setTransactions={setTransactions} />;
       case 'history':
@@ -487,9 +546,8 @@ export default function App() {
         return (
           <Settings
             onLogout={handleLogout}
-            onTransactionAdded={(newTx: any) =>
-              setTransactions((prev) => [newTx, ...prev])
-            }
+            monthlyResetSettings={monthlyResetSettings}
+            onMonthlyResetChange={setMonthlyResetSettings}
           />
         );
       case 'smart-budget':
@@ -497,7 +555,17 @@ export default function App() {
       case 'analisa':
         return <Analysis transactions={transactions} />;
       default:
-        return <Dashboard onNavigate={handleNavigate} saldoDanaDarurat={saldoDanaDarurat} transactions={transactions} setTransactions={setTransactions} isLoading={isTransactionsLoading} />;
+        return (
+          <Dashboard
+            onNavigate={handleNavigate}
+            saldoDanaDarurat={saldoDanaDarurat}
+            transactions={transactions}
+            setTransactions={setTransactions}
+            onRefreshTransactions={refreshTransactions}
+            monthlyResetSettings={monthlyResetSettings}
+            isLoading={isTransactionsLoading}
+          />
+        );
     }
   };
 
@@ -515,10 +583,10 @@ export default function App() {
             />
           </div>
           <h1 className="text-2xl sm:text-3xl font-black flex items-center justify-center tracking-wide m-0">
-            <span className="text-[#112f58] dark:text-white">MOO</span>
+            <span className="text-[#0A192F] dark:text-white">MOO</span>
             <span className="text-[#B9AB8C]">DUIT</span>
           </h1>
-          <p className="animate-pulse text-slate-500 dark:text-slate-400 font-medium mt-4 text-sm sm:text-base m-0">
+          <p className="animate-pulse text-[#334155] dark:text-[#CBD5E1] font-semibold mt-4 text-sm sm:text-base m-0">
             {localStorage.getItem('language') === 'en' ? 'Preparing your smart wallet...' : 'Menyiapkan dompet cerdasmu...'}
           </p>
         </div>

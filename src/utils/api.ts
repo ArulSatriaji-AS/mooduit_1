@@ -78,7 +78,8 @@ export function mapDBToFrontend(dt: any): any {
     jenis: dt.type === 'income' ? 'pemasukan' : 'pengeluaran',
     kategori: cat,
     catatan: dt.description || '',
-    tanggal: dt.created_at ? dt.created_at.split('T')[0] : new Date().toISOString().split('T')[0],
+    tanggal: dt.created_at ? dt.created_at.split('T')[0] : new Date().toLocaleDateString('en-CA'),
+    recorded_at: dt.recorded_at || '',
     icon: icon,
     currentStreak: dt.currentStreak,
     streakIncreasedToday: dt.streakIncreasedToday
@@ -92,7 +93,7 @@ export function mapFrontendToDB(ft: any): any {
     type: ft.jenis === 'pemasukan' ? 'income' : 'expense',
     category: ft.kategori || 'Lainnya',
     description: ft.catatan || '',
-    created_at: ft.tanggal || new Date().toISOString().split('T')[0]
+    created_at: ft.tanggal || new Date().toLocaleDateString('en-CA')
   };
 }
 

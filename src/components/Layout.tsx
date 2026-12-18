@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Home, List, Shield, Calculator, PieChart, Settings as SettingsIcon, LogOut, Plus, Camera, Keyboard, X, Scan, Loader2 } from 'lucide-react';
+import { Home, List, Shield, Calculator, PieChart, Settings as SettingsIcon, LogOut, Plus, Camera, Keyboard, X, Scan, Loader2, PanelLeftClose } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import Logo from './Logo';
 import { useThemeLanguage } from '../context/ThemeLanguageContext';
 import { insertTransaction } from '../utils/api';
+import { getDeviceLocalDate } from '../utils/monthlyCycle';
 
 interface LayoutProps {
   children: React.ReactNode;
@@ -22,11 +23,30 @@ export default function Layout({ children, activePage, onNavigate, pendingData, 
   const [showActionModal, setShowActionModal] = useState(false);
   const [isManualModalOpen, setIsManualModalOpen] = useState(false);
   const [manualJenis, setManualJenis] = useState<'pemasukan' | 'pengeluaran'>('pengeluaran');
-  const [manualTanggal, setManualTanggal] = useState(new Date().toISOString().split('T')[0]);
+  const [manualTanggal, setManualTanggal] = useState(() => getDeviceLocalDate());
   const [manualNominal, setManualNominal] = useState("");
   const [manualKategori, setManualKategori] = useState("Kebutuhan Pokok");
   const [manualCatatan, setManualCatatan] = useState("");
   const [isSavingTransaction, setIsSavingTransaction] = useState(false);
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('mooduit_sidebar_collapsed') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  const toggleSidebarCollapse = (next?: boolean) => {
+    setIsSidebarCollapsed(prev => {
+      const value = typeof next === 'boolean' ? next : !prev;
+      try {
+        localStorage.setItem('mooduit_sidebar_collapsed', String(value));
+      } catch {
+        // ignore storage failure
+      }
+      return value;
+    });
+  };
 
   const kategoriPengeluaran = [
     { id: "Kebutuhan Pokok", icon: "🛒" },
@@ -130,12 +150,12 @@ export default function Layout({ children, activePage, onNavigate, pendingData, 
   };
 
   const navItems = [
-    { id: 'dashboard', icon: <Home size={22} className="shrink-0" />, label: t('Beranda', 'Home') },
-    { id: 'smart-budget', icon: <Calculator size={22} className="shrink-0" />, label: t('Smart Budget', 'Smart Budget') },
-    { id: 'scanner', icon: <Camera size={24} strokeWidth={2} className="shrink-0 text-[#112F58]" />, label: t('Scan', 'Scan'), isAction: true },
-    { id: 'analisa', icon: <PieChart size={22} className="shrink-0" />, label: t('Analisa', 'Analysis') },
-    { id: 'history', icon: <List size={22} className="shrink-0" />, label: t('Riwayat', 'History') },
-    { id: 'settings', icon: <SettingsIcon size={22} className="shrink-0" />, label: t('Pengaturan', 'Settings') },
+    { id: 'dashboard', icon: <Home size={20} className="shrink-0" />, label: t('Beranda', 'Home'), mobileLabel: t('Beranda', 'Home') },
+    { id: 'smart-budget', icon: <Calculator size={20} className="shrink-0" />, label: t('Smart Budget', 'Smart Budget'), mobileLabel: t('Budget', 'Budget') },
+    { id: 'scanner', icon: <Camera size={20} strokeWidth={2.2} className="shrink-0 text-[#0A192F]" />, label: t('Scan', 'Scan'), mobileLabel: t('Scan', 'Scan'), isAction: true },
+    { id: 'analisa', icon: <PieChart size={20} className="shrink-0" />, label: t('Analisa', 'Analysis'), mobileLabel: t('Analisa', 'Analysis') },
+    { id: 'history', icon: <List size={20} className="shrink-0" />, label: t('Riwayat', 'History'), mobileLabel: t('Riwayat', 'History') },
+    { id: 'settings', icon: <SettingsIcon size={20} className="shrink-0" />, label: t('Pengaturan', 'Settings'), mobileLabel: t('Pengaturan', 'Settings') },
   ];
 
   const [userName, setUserName] = useState(() => {
@@ -165,65 +185,125 @@ export default function Layout({ children, activePage, onNavigate, pendingData, 
   }, []);
 
   return (
-    <div className="app-shell min-h-screen bg-bg-light overflow-x-hidden w-full max-w-full box-border">
+    <div className={`app-shell min-h-screen bg-bg-light overflow-x-hidden w-full max-w-full box-border ${isSidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
       <div className="d-flex h-100 overflow-hidden w-full max-w-full box-border">
-        {/* Desktop Sidebar */}
-        <aside className="app-sidebar sidebar-mooduit d-none d-lg-flex flex-column position-fixed h-100" style={{ zIndex: 1100, backgroundColor: '#112F58' }}>
-          <div className="p-4">
-            <Logo size={40} showText={true} variant="light" />
-          </div>
+        {/* Desktop Collapsible Mini Sidebar */}
+        <aside
+          aria-label={t('Navigasi Sidebar', 'Sidebar Navigation')}
+          className="app-sidebar sidebar-mooduit d-none d-lg-flex flex-column position-fixed h-100 overflow-hidden border-0"
+          style={{ zIndex: 1100, backgroundColor: '#112F58' }}
+        >
+          {isSidebarCollapsed ? (
+            <div className="app-sidebar-header min-h-[72px] px-2 flex items-center justify-center shrink-0">
+              <button
+                type="button"
+                onClick={() => toggleSidebarCollapse(false)}
+                title={t('Buka Sidebar', 'Expand Sidebar')}
+                aria-label={t('Buka Sidebar', 'Expand Sidebar')}
+                className="bg-transparent border-0 p-1.5 flex items-center justify-center cursor-pointer transition-transform duration-200 hover:scale-110 active:scale-95 focus:outline-none"
+              >
+                <Logo size={34} showText={false} variant="light" />
+              </button>
+            </div>
+          ) : (
+            <div className="app-sidebar-header min-h-[72px] px-4 flex items-center justify-between gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => onNavigate('dashboard')}
+                className="bg-transparent border-0 p-0 cursor-pointer flex items-center text-left focus:outline-none"
+              >
+                <Logo size={34} showText={true} variant="light" />
+              </button>
+              <button
+                type="button"
+                onClick={() => toggleSidebarCollapse(true)}
+                title={t('Tutup Sidebar', 'Collapse Sidebar')}
+                aria-label={t('Tutup Sidebar', 'Collapse Sidebar')}
+                className="app-sidebar-collapse-btn w-8 h-8 rounded-lg bg-white/10 hover:bg-white/15 border-0 text-white flex items-center justify-center cursor-pointer transition-colors shrink-0 p-0 focus:outline-none"
+              >
+                <PanelLeftClose size={17} />
+              </button>
+            </div>
+          )}
 
-          <nav className="flex-grow-1 px-3">
+          <nav className={`flex-grow-1 py-4 flex flex-col gap-2 ${isSidebarCollapsed ? 'px-2 items-center' : 'px-3'}`}>
             {navItems.map((item) => {
               if (item.id === 'scanner') {
                 return (
-                  <button 
+                  <button
                     key={item.id}
+                    type="button"
                     onClick={() => setShowActionModal(true)}
-                    style={{ backgroundColor: '#B9AB8C', color: '#112F58' }}
-                    className="flex items-center gap-3 w-full px-4 py-3 rounded-xl transition-all shadow-sm group border-0 mb-2 cursor-pointer"
+                    title={item.label}
+                    aria-label={item.label}
+                    className={`app-sidebar-item app-sidebar-scan flex items-center border-0 bg-[#B9AB8C] text-[#0A192F] font-semibold transition-all duration-200 cursor-pointer hover:brightness-105 active:scale-[0.98] focus:outline-none ${
+                      isSidebarCollapsed
+                        ? 'justify-center w-11 h-11 mx-auto p-0 rounded-xl'
+                        : 'gap-3 w-full px-4 py-2.5 rounded-full'
+                    }`}
                   >
-                    <span className="flex items-center justify-center shrink-0">
+                    <span className="flex items-center justify-center shrink-0 text-[#0A192F]">
                       {item.icon}
                     </span>
-                    <span className="font-bold whitespace-nowrap overflow-hidden text-ellipsis text-sm">{item.label}</span>
+                    {!isSidebarCollapsed && (
+                      <span className="font-semibold whitespace-nowrap overflow-hidden text-ellipsis text-sm text-[#0A192F]">
+                        {item.label}
+                      </span>
+                    )}
                   </button>
                 );
               }
+              const isActive = activePage === item.id;
               return (
                 <button
                   key={item.id}
+                  type="button"
                   onClick={() => onNavigate(item.id)}
-                  className={`border-0 w-100 text-start px-3 py-2.5 mb-2 rounded-xl transition-all d-flex align-items-center gap-3 cursor-pointer ${
-                    activePage === item.id 
-                      ? 'active bg-white bg-opacity-10' 
-                      : 'text-white opacity-70 hover:opacity-100'
+                  title={item.label}
+                  aria-label={item.label}
+                  aria-current={isActive ? 'page' : undefined}
+                  className={`app-sidebar-item border-0 transition-all duration-200 flex items-center cursor-pointer focus:outline-none ${
+                    isSidebarCollapsed
+                      ? 'justify-center w-11 h-11 mx-auto p-0 rounded-xl'
+                      : 'w-full text-start px-4 py-2.5 gap-3 rounded-full'
+                  } ${
+                    isActive
+                      ? 'bg-white/15 text-white font-semibold'
+                      : 'bg-transparent text-slate-300 hover:bg-white/[0.06] hover:text-white font-medium'
                   }`}
-                  style={{ 
-                    backgroundColor: 'transparent',
-                    color: 'inherit'
-                  }}
                 >
                   <span className="flex items-center justify-center shrink-0">
                     {item.icon}
                   </span>
-                  <span className="small fw-bold whitespace-nowrap overflow-hidden text-ellipsis">
-                    {item.label}
-                  </span>
+                  {!isSidebarCollapsed && (
+                    <span className="text-sm whitespace-nowrap overflow-hidden text-ellipsis">
+                      {item.label}
+                    </span>
+                  )}
                 </button>
               );
             })}
           </nav>
 
-          <div className="nav-footer mt-auto p-4 border-top border-white border-opacity-10 d-flex align-items-center gap-3">
-            <div className="rounded-circle border-2 border-white border-opacity-20 overflow-hidden" style={{ width: '40px', height: '40px' }}>
-              <img src={userAvatar} alt="Avatar" className="w-100 h-100" />
+          <button
+            type="button"
+            onClick={() => onNavigate('settings')}
+            title={`${userName} · ${t('Pengaturan', 'Settings')}`}
+            aria-label={`${userName} · ${t('Pengaturan', 'Settings')}`}
+            className={`app-sidebar-footer nav-footer mt-auto bg-transparent hover:bg-white/[0.06] transition-colors flex items-center cursor-pointer text-left w-full focus:outline-none ${
+              isSidebarCollapsed ? 'justify-center py-3 px-2' : 'px-4 py-3.5 gap-3'
+            }`}
+          >
+            <div className="rounded-full overflow-hidden shrink-0 w-10 h-10 bg-white/10">
+              <img src={userAvatar} alt="Avatar" className="w-full h-full object-cover" />
             </div>
-            <div className="flex-grow-1 overflow-hidden">
-               <div className="text-white text-sm fw-bold text-truncate">{userName}</div>
-               <div className="text-white opacity-60 text-xs">{t('Pengguna Aktif', 'Active User')}</div>
-            </div>
-          </div>
+            {!isSidebarCollapsed && (
+              <div className="flex-grow-1 overflow-hidden min-w-0">
+                <div className="text-white text-sm font-semibold text-truncate">{userName}</div>
+                <div className="text-slate-300 font-medium text-xs">{t('Pengguna Aktif', 'Active User')}</div>
+              </div>
+            )}
+          </button>
         </aside>
 
         {/* Main Content Area */}
@@ -259,27 +339,38 @@ export default function Layout({ children, activePage, onNavigate, pendingData, 
         </div>
       </div>
 
-      {/* Bottom Navigation (Mobile Only) */}
-      <nav className="app-bottom-nav fixed-bottom bg-white dark:bg-slate-800 d-lg-none px-2 py-1 shadow-2xl transition-colors" style={{ borderTop: '1px solid rgba(0,0,0,0.06)', zIndex: 1050 }}>
-        <div className="container-fluid d-flex justify-content-around align-items-center h-100 p-0">
+      {/* Glassmorphic Floating Pill Navigation (Mobile Only) */}
+      <div
+        className="app-bottom-nav-wrapper fixed bottom-0 left-0 right-0 d-lg-none pointer-events-none flex justify-center px-3"
+        style={{
+          zIndex: 1050,
+          paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom, 0px))',
+        }}
+      >
+        <nav
+          aria-label={t('Navigasi Utama', 'Main Navigation')}
+          className="app-bottom-pill pointer-events-auto w-full max-w-[420px] rounded-full p-1.5 backdrop-blur-xl shadow-lg bg-white/55 dark:bg-[#0A192F]/55 border border-white/70 dark:border-white/15 flex items-center justify-between gap-1 transition-all duration-200"
+        >
           {navItems.filter(item => item.id !== 'settings').map((item) => {
             const isScanner = item.id === 'scanner';
             if (isScanner) {
+              const isScannerActive = activePage === 'scanner';
               return (
-                <div 
+                <button
                   key={item.id}
+                  type="button"
                   onClick={() => setShowActionModal(true)}
-                  className="flex flex-col items-center justify-center rounded-full text-[#112F58] shadow-lg border-4 border-white dark:border-slate-900 cursor-pointer transition-transform hover:scale-105 active:scale-95"
-                  style={{ width: '60px', height: '60px', backgroundColor: '#B9AB8C', marginTop: '-24px', flexShrink: 0 }}
-                  role="button"
-                  tabIndex={0}
+                  aria-current={isScannerActive ? 'page' : undefined}
+                  className={`app-bottom-pill-scan flex flex-col items-center justify-center rounded-full bg-[#B9AB8C] text-[#0A192F] font-semibold shadow-md border-0 cursor-pointer transition-all duration-200 active:scale-95 shrink-0 px-3.5 min-h-[46px] ${
+                    isScannerActive ? 'is-active ring-2 ring-[#112F58]' : ''
+                  }`}
                   aria-label="Scan"
                 >
-                  <Camera size={24} strokeWidth={2} className="text-[#112F58]" />
-                  <span style={{ fontSize: '10px', fontWeight: '800', marginTop: '2px', lineHeight: '1', color: '#112F58' }}>
-                    Scan
+                  <Camera size={19} strokeWidth={2.3} className="text-[#0A192F]" />
+                  <span className="text-[10px] font-bold leading-none whitespace-nowrap mt-0.5 text-[#0A192F]">
+                    {item.mobileLabel}
                   </span>
-                </div>
+                </button>
               );
             }
 
@@ -289,30 +380,27 @@ export default function Layout({ children, activePage, onNavigate, pendingData, 
                 key={item.id}
                 type="button"
                 onClick={() => onNavigate(item.id)}
-                className={`flex-1 flex flex-col items-center justify-center py-1 px-0.5 border-0 bg-transparent cursor-pointer transition-all outline-none ${
-                  isActive 
-                    ? 'text-primary-mooduit dark:text-sky-400' 
-                    : 'text-slate-400 dark:text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 opacity-70 hover:opacity-100'
+                aria-current={isActive ? 'page' : undefined}
+                className={`app-bottom-pill-item relative flex-1 min-w-0 min-h-[46px] flex flex-col items-center justify-center py-1 px-1.5 rounded-full bg-transparent border-0 shadow-none cursor-pointer transition-colors duration-200 outline-none ${
+                  isActive
+                    ? 'is-active text-[#112F58] dark:text-white font-semibold'
+                    : 'text-slate-500 dark:text-slate-400 active:text-[#112F58] dark:active:text-white font-medium'
                 }`}
               >
-                <div className="mb-0.5 flex items-center justify-center">
-                  {item.icon}
+                <div className="flex items-center justify-center">
+                  {React.cloneElement(item.icon as React.ReactElement<{ size?: number; className?: string }>, {
+                    size: 18,
+                    className: 'shrink-0',
+                  })}
                 </div>
-                <span className="app-bottom-nav-label">
-                  {item.label}
+                <span className="app-bottom-nav-label text-[10px] whitespace-nowrap">
+                  {item.mobileLabel}
                 </span>
-                {isActive && (
-                  <motion.div 
-                    layoutId="activeTab"
-                    className="bg-primary-mooduit dark:bg-sky-400 rounded-full mt-1" 
-                    style={{ width: '4px', height: '4px' }} 
-                  />
-                )}
               </button>
             );
           })}
-        </div>
-      </nav>
+        </nav>
+      </div>
       
       {/* Action Modal (Catat Transaksi) */}
       <AnimatePresence>
@@ -329,30 +417,30 @@ export default function Layout({ children, activePage, onNavigate, pendingData, 
               initial={{ scale: 0.9, opacity: 0, y: 20 }}
               animate={{ scale: 1, opacity: 1, y: 0 }}
               exit={{ scale: 0.9, opacity: 0, y: 20 }}
-              className="bg-white rounded-3xl p-4 shadow-2xl position-relative overflow-hidden"
+              className="bg-white dark:bg-slate-800 border border-[#CBD5E1] dark:border-slate-700 rounded-3xl p-4 shadow-2xl position-relative overflow-hidden"
               style={{ width: '90%', maxWidth: '360px' }}
             >
               <div className="d-flex justify-content-between align-items-center mb-4">
-                <h2 className="fw-800 text-primary-mooduit text-xl md:text-2xl mb-0">{t('Catat Transaksi', 'Record Transaction')}</h2>
-                <button className="btn btn-light rounded-circle p-1 cursor-pointer" onClick={() => setShowActionModal(false)}><X size={20}/></button>
+                <h2 className="fw-800 text-[#0A192F] dark:text-white text-xl md:text-2xl mb-0">{t('Catat Transaksi', 'Record Transaction')}</h2>
+                <button className="p-2 rounded-full bg-slate-100 dark:bg-slate-700 text-[#0A192F] dark:text-white border border-[#CBD5E1] dark:border-slate-600 cursor-pointer flex items-center justify-center" onClick={() => setShowActionModal(false)}><X size={18}/></button>
               </div>
 
               <div className="d-flex flex-column">
                 <button 
                   type="button"
-                  className="group w-full min-w-0 flex items-center gap-3 sm:gap-4 p-3 sm:p-4 rounded-xl border border-gray-200 dark:border-slate-700 bg-[#112F58] hover:bg-[#0c2240] active:bg-[#08172b] active:scale-95 transition-all duration-200 mb-3 focus:outline-none shadow-sm cursor-pointer overflow-hidden"
+                  className="group w-full min-w-0 flex items-center gap-3 sm:gap-4 p-3 sm:p-4 rounded-xl border border-[#CBD5E1] dark:border-slate-700 bg-[#112F58] hover:bg-[#0c2240] active:bg-[#08172b] active:scale-95 transition-all duration-200 mb-3 focus:outline-none shadow-sm cursor-pointer overflow-hidden"
                   onClick={() => {
                     setShowActionModal(false);
                     onNavigate('scanner');
                   }}
                 >
-                  <div className="w-12 h-12 rounded-full flex shrink-0 items-center justify-center bg-blue-500 text-white shadow-sm">
+                  <div className="w-12 h-12 rounded-full flex shrink-0 items-center justify-center bg-blue-600 text-white shadow-sm">
                     <Camera size={24} />
                   </div>
                   <div className="text-start min-w-0 flex-1 overflow-hidden">
                     <h3 className="font-bold text-white mb-0 text-base md:text-lg leading-tight">{t('Scan Struk', 'Scan Receipt')}</h3>
                     <p
-                      className="w-full max-w-full text-[11px] sm:text-sm text-blue-100 opacity-85 mb-0 leading-snug"
+                      className="w-full max-w-full text-[11px] sm:text-sm text-[#CBD5E1] font-medium mb-0 leading-snug"
                       style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}
                     >
                       {t('Foto nota atau screenshot mutasi', 'Photograph receipt or transaction screenshot')}
@@ -362,19 +450,19 @@ export default function Layout({ children, activePage, onNavigate, pendingData, 
 
                 <button 
                   type="button"
-                  className="group w-full min-w-0 flex items-center gap-3 sm:gap-4 p-3 sm:p-4 rounded-xl border border-gray-200 dark:border-slate-700 bg-[#112F58] hover:bg-[#0c2240] active:bg-[#08172b] active:scale-95 transition-all duration-200 mb-2 focus:outline-none shadow-sm cursor-pointer overflow-hidden"
+                  className="group w-full min-w-0 flex items-center gap-3 sm:gap-4 p-3 sm:p-4 rounded-xl border border-[#CBD5E1] dark:border-slate-700 bg-[#112F58] hover:bg-[#0c2240] active:bg-[#08172b] active:scale-95 transition-all duration-200 mb-2 focus:outline-none shadow-sm cursor-pointer overflow-hidden"
                   onClick={() => {
                     setShowActionModal(false);
                     setIsManualModalOpen(true);
                   }}
                 >
-                  <div className="w-12 h-12 rounded-full flex shrink-0 items-center justify-center bg-teal-500 text-white shadow-sm">
+                  <div className="w-12 h-12 rounded-full flex shrink-0 items-center justify-center bg-teal-600 text-white shadow-sm">
                     <Keyboard size={24} />
                   </div>
                   <div className="text-start min-w-0 flex-1 overflow-hidden">
                     <h3 className="font-bold text-white mb-0 text-base md:text-lg leading-tight">{t('Input Manual', 'Manual Input')}</h3>
                     <p
-                      className="w-full max-w-full text-[11px] sm:text-sm text-blue-100 opacity-85 mb-0 leading-snug"
+                      className="w-full max-w-full text-[11px] sm:text-sm text-[#CBD5E1] font-medium mb-0 leading-snug"
                       style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}
                     >
                       {t('Masukkan data secara detail', 'Enter detailed data')}
@@ -390,7 +478,7 @@ export default function Layout({ children, activePage, onNavigate, pendingData, 
       {/* Manual Input Modal (Tambah Transaksi) */}
       <AnimatePresence>
         {isManualModalOpen && (
-          <div className="fixed inset-0 z-[2100] flex items-end sm:items-center justify-center bg-[#112F58]/40 backdrop-blur-sm p-0 sm:p-4 transition-all duration-300">
+          <div className="fixed inset-0 z-[2100] flex items-end sm:items-center justify-center bg-[#112F58]/50 backdrop-blur-sm p-0 sm:p-4 transition-all duration-300">
             <motion.div 
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -406,17 +494,17 @@ export default function Layout({ children, activePage, onNavigate, pendingData, 
               animate={{ y: 0, opacity: 1 }}
               exit={{ y: "100%", opacity: 0 }}
               transition={{ type: "spring", damping: 25, stiffness: 300 }}
-              className="bg-white w-full max-w-md sm:rounded-[2.5rem] rounded-t-[2.5rem] shadow-2xl overflow-hidden flex flex-col relative z-10 max-h-[90vh]"
+              className="bg-white dark:bg-slate-900 border border-[#CBD5E1] dark:border-slate-700 w-full max-w-md sm:rounded-[2.5rem] rounded-t-[2.5rem] shadow-2xl overflow-hidden flex flex-col relative z-10 max-h-[90vh]"
             >
               {/* HEADER */}
-              <div className="p-4 sm:p-6 pb-3 flex justify-between items-center border-b border-gray-100">
-                <h2 className="text-[#112F58] text-xl sm:text-2xl font-extrabold tracking-wide m-0">{t('Tambah Transaksi', 'Add Transaction')}</h2>
+              <div className="p-4 sm:p-6 pb-3 flex justify-between items-center border-b border-[#CBD5E1] dark:border-slate-700">
+                <h2 className="text-[#0A192F] dark:text-white text-xl sm:text-2xl font-extrabold tracking-wide m-0">{t('Tambah Transaksi', 'Add Transaction')}</h2>
                 <button 
                   onClick={() => {
                     if (!isSavingTransaction) setIsManualModalOpen(false);
                   }}
                   disabled={isSavingTransaction}
-                  className="bg-gray-50 p-1.5 sm:p-2 rounded-full text-gray-400 hover:text-gray-700 hover:bg-gray-200 transition-all focus:outline-none border-0 cursor-pointer"
+                  className="bg-slate-100 dark:bg-slate-800 p-1.5 sm:p-2 rounded-full text-[#334155] dark:text-[#CBD5E1] hover:text-[#0A192F] dark:hover:text-white hover:bg-slate-200 dark:hover:bg-slate-700 transition-all focus:outline-none border border-[#CBD5E1] dark:border-slate-600 cursor-pointer"
                 >
                   <X size={18} />
                 </button>
@@ -427,20 +515,20 @@ export default function Layout({ children, activePage, onNavigate, pendingData, 
                 
                 {/* TOGGLE PENGELUARAN / PEMASUKAN */}
                 <div>
-                  <label className="text-gray-500 dark:text-gray-400 text-xs sm:text-sm font-bold uppercase tracking-wider block mb-1.5 px-1 font-sans">
-                    Jenis Transaksi
+                  <label className="text-[#334155] dark:text-[#CBD5E1] text-xs sm:text-sm font-bold uppercase tracking-wider block mb-1.5 px-1 font-sans">
+                    {t('Jenis Transaksi', 'Transaction Type')}
                   </label>
-                  <div className="flex w-full bg-white dark:bg-slate-800 rounded-xl overflow-hidden border border-slate-300 dark:border-slate-700 shadow-sm">
+                  <div className="flex w-full bg-white dark:bg-slate-800 rounded-xl overflow-hidden border border-[#CBD5E1] dark:border-slate-700 shadow-sm">
                     <button 
                       type="button"
                       onClick={() => {
                         setManualJenis("pengeluaran");
                         setManualKategori("Kebutuhan Pokok");
                       }}
-                      className={`flex-1 py-3 sm:py-3.5 text-xs sm:text-sm font-bold transition-all duration-200 border-0 cursor-pointer rounded-l-xl rounded-r-none border-r border-slate-200 dark:border-slate-700 ${
+                      className={`flex-1 py-3 sm:py-3.5 text-xs sm:text-sm font-bold transition-all duration-200 border-0 cursor-pointer rounded-l-xl rounded-r-none border-r border-[#CBD5E1] dark:border-slate-700 ${
                         manualJenis === "pengeluaran" 
                           ? "bg-[#112F58] text-white" 
-                          : "bg-white text-slate-500 hover:bg-[#112F58] hover:text-white dark:bg-slate-800 dark:text-slate-400"
+                          : "bg-white text-[#334155] hover:bg-[#112F58] hover:text-white dark:bg-slate-800 dark:text-[#CBD5E1]"
                       }`}
                     >
                       {t('Pengeluaran', 'Expenses')}
@@ -454,7 +542,7 @@ export default function Layout({ children, activePage, onNavigate, pendingData, 
                       className={`flex-1 py-3 sm:py-3.5 text-xs sm:text-sm font-bold transition-all duration-200 border-0 cursor-pointer rounded-r-xl rounded-l-none ${
                         manualJenis === "pemasukan" 
                           ? "bg-[#112F58] text-white" 
-                          : "bg-white text-slate-500 hover:bg-[#112F58] hover:text-white dark:bg-slate-800 dark:text-slate-400"
+                          : "bg-white text-[#334155] hover:bg-[#112F58] hover:text-white dark:bg-slate-800 dark:text-[#CBD5E1]"
                       }`}
                     >
                       {t('Pemasukan', 'Income')}
@@ -464,22 +552,22 @@ export default function Layout({ children, activePage, onNavigate, pendingData, 
 
                 {/* INPUT NOMINAL BESAR */}
                 <div>
-                  <label className="text-gray-500 text-xs sm:text-sm font-bold uppercase tracking-wider mb-1 sm:mb-2 block px-1">{t('Jumlah Nominal', 'Total Nominal')}</label>
-                  <div className="relative flex items-center bg-gray-50 border border-gray-200 rounded-xl sm:rounded-2xl overflow-hidden focus-within:border-[#112F58] focus-within:bg-white transition-all duration-300">
-                    <span className={`pl-4 sm:pl-5 text-xl sm:text-2xl font-bold ${manualJenis === "pengeluaran" ? "text-red-500" : "text-emerald-500"}`}>Rp</span>
+                  <label className="text-[#334155] dark:text-[#CBD5E1] text-xs sm:text-sm font-bold uppercase tracking-wider mb-1 sm:mb-2 block px-1">{t('Jumlah Nominal', 'Total Nominal')}</label>
+                  <div className="relative flex items-center bg-slate-50 dark:bg-[#0F172A] border border-[#CBD5E1] dark:border-slate-600 rounded-xl sm:rounded-2xl overflow-hidden focus-within:border-[#112F58] dark:focus-within:border-sky-400 transition-all duration-300">
+                    <span className={`pl-4 sm:pl-5 whitespace-nowrap shrink-0 text-xl sm:text-2xl font-bold ${manualJenis === "pengeluaran" ? "text-[#B91C1C] dark:text-[#F87171]" : "text-[#047857] dark:text-[#34D399]"}`}>Rp</span>
                     <input 
                       type="text" 
                       value={manualNominal} 
                       onChange={handleNominalChange} 
                       placeholder="0" 
-                      className={`w-full bg-transparent py-3 sm:py-5 pl-2 sm:pl-3 pr-4 sm:pr-5 text-2xl sm:text-4xl font-extrabold focus:outline-none placeholder-gray-300 ${manualJenis === "pengeluaran" ? "text-red-500" : "text-emerald-500"}`} 
+                      className={`w-full bg-transparent py-3 sm:py-5 pl-2 sm:pl-3 pr-4 sm:pr-5 text-2xl sm:text-4xl font-extrabold focus:outline-none placeholder-[#334155] dark:placeholder-[#CBD5E1] ${manualJenis === "pengeluaran" ? "text-[#B91C1C] dark:text-[#F87171]" : "text-[#047857] dark:text-[#34D399]"}`} 
                     />
                   </div>
                 </div>
 
                 {/* GRID KATEGORI */}
                 <div>
-                  <label className="text-gray-500 text-xs sm:text-sm font-bold uppercase tracking-wider mb-2 sm:mb-3 block px-1">{t('Pilih Kategori', 'Select Category')}</label>
+                  <label className="text-[#334155] dark:text-[#CBD5E1] text-xs sm:text-sm font-bold uppercase tracking-wider mb-2 sm:mb-3 block px-1">{t('Pilih Kategori', 'Select Category')}</label>
                   <div className="grid grid-cols-3 gap-1.5 sm:gap-3 group-kategori">
                     {kategoriAktif.map((kat) => (
                       <button 
@@ -490,13 +578,13 @@ export default function Layout({ children, activePage, onNavigate, pendingData, 
                         className={`min-w-0 min-h-[76px] overflow-hidden flex flex-col items-center justify-center gap-1 px-1.5 py-2 sm:p-3.5 rounded-xl sm:rounded-2xl border-2 transition-all duration-200 cursor-pointer group ${
                           manualKategori === kat.id 
                             ? "bg-[#112f58] border-[#112f58] text-white shadow-md scale-[1.02]" 
-                            : "bg-white dark:bg-slate-800 border-gray-200 dark:border-slate-700 text-gray-500 dark:text-gray-400 hover:bg-[#112f58] hover:border-[#112f58] dark:hover:bg-slate-700 dark:hover:border-slate-700 hover:text-white dark:hover:text-white"
+                            : "bg-white dark:bg-slate-800 border-[#CBD5E1] dark:border-slate-600 text-[#0A192F] dark:text-white hover:bg-[#112f58] hover:border-[#112f58] dark:hover:bg-slate-700 hover:text-white"
                         }`}
                       >
                         <span className="text-lg sm:text-2xl leading-none drop-shadow-sm">{kat.icon}</span>
                         <span
                           className={`w-full min-w-0 px-0.5 text-[9px] min-[375px]:text-[10px] sm:text-xs text-center font-bold leading-[1.15] whitespace-normal transition-colors ${
-                          manualKategori === kat.id ? 'text-white' : 'text-gray-500 dark:text-gray-400 group-hover:text-white dark:group-hover:text-white'
+                          manualKategori === kat.id ? 'text-white' : 'text-[#334155] dark:text-[#CBD5E1] group-hover:text-white'
                           }`}
                         >
                           {kat.id === 'Kebutuhan Pokok' ? (
@@ -514,16 +602,16 @@ export default function Layout({ children, activePage, onNavigate, pendingData, 
                 {/* TANGGAL & CATATAN */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
                   <div>
-                    <label className="text-gray-500 text-xs sm:text-sm font-bold uppercase tracking-wider mb-1 sm:mb-2 block px-1">{t('Tanggal', 'Date')}</label>
+                    <label className="text-[#334155] dark:text-[#CBD5E1] text-xs sm:text-sm font-bold uppercase tracking-wider mb-1 sm:mb-2 block px-1">{t('Tanggal', 'Date')}</label>
                     <input 
                       type="date" 
                       value={manualTanggal} 
                       onChange={(e) => setManualTanggal(e.target.value)} 
-                      className="w-full bg-gray-50 text-gray-700 border border-gray-200 rounded-lg sm:rounded-xl p-2.5 sm:p-3.5 text-xs sm:text-sm focus:border-[#112F58] focus:bg-white focus:outline-none transition-all cursor-pointer" 
+                      className="w-full bg-slate-50 dark:bg-[#0F172A] text-[#0A192F] dark:text-white border border-[#CBD5E1] dark:border-slate-600 rounded-lg sm:rounded-xl p-2.5 sm:p-3.5 text-xs sm:text-sm font-semibold focus:border-[#112F58] dark:focus:border-sky-400 focus:outline-none transition-all cursor-pointer" 
                     />
                   </div>
                   <div>
-                    <label className="text-gray-500 text-xs sm:text-sm font-bold uppercase tracking-wider mb-1 sm:mb-2 block px-1">{t('Catatan', 'Notes')}</label>
+                    <label className="text-[#334155] dark:text-[#CBD5E1] text-xs sm:text-sm font-bold uppercase tracking-wider mb-1 sm:mb-2 block px-1">{t('Catatan', 'Notes')}</label>
                     <input 
                       type="text" 
                       value={manualCatatan} 
@@ -531,16 +619,16 @@ export default function Layout({ children, activePage, onNavigate, pendingData, 
                       placeholder={manualJenis === 'pemasukan'
                         ? t('Misal: Gaji bulan ini...', 'E.g., Monthly salary...')
                         : t('Misal: Makan siang...', 'E.g., Lunch...')} 
-                      className="w-full bg-gray-50 text-gray-700 border border-gray-200 rounded-lg sm:rounded-xl p-2.5 sm:p-3.5 text-xs sm:text-sm focus:border-[#112F58] focus:bg-white focus:outline-none transition-all placeholder-gray-400" 
+                      className="w-full bg-slate-50 dark:bg-[#0F172A] text-[#0A192F] dark:text-white border border-[#CBD5E1] dark:border-slate-600 rounded-lg sm:rounded-xl p-2.5 sm:p-3.5 text-xs sm:text-sm font-semibold focus:border-[#112F58] dark:focus:border-sky-400 focus:outline-none transition-all placeholder-[#334155] dark:placeholder-[#CBD5E1]" 
                     />
                   </div>
                 </div>
               </div>
 
               {/* TOMBOL SIMPAN */}
-              <div className="p-4 sm:p-6 pt-1 sm:pt-2 bg-white">
+              <div className="p-4 sm:p-6 pt-1 sm:pt-2 bg-white dark:bg-slate-900 border-t border-[#CBD5E1] dark:border-slate-700">
                 <button 
-                  className="w-full py-3 sm:py-4 rounded-xl sm:rounded-2xl bg-[#112F58] text-white font-bold text-base sm:text-lg shadow-lg hover:bg-[#0c2240] active:scale-95 transition-all flex items-center justify-center gap-2 border-0 cursor-pointer"
+                  className="w-full py-3 sm:py-4 rounded-xl sm:rounded-2xl bg-[#112F58] text-white font-bold text-base sm:text-lg shadow-lg hover:bg-[#0c2240] active:scale-95 transition-all flex items-center justify-center gap-2 border-0 cursor-pointer disabled:bg-slate-400 dark:disabled:bg-slate-700 disabled:text-white"
                   onClick={handleSaveManualTransaction}
                   disabled={isSavingTransaction || !manualNominal}
                   aria-busy={isSavingTransaction}

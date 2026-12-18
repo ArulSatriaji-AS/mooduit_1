@@ -16,7 +16,8 @@ interface SmartBudgetProps {
 }
 
 export default function SmartBudget({ onNavigate }: SmartBudgetProps) {
-  const { language } = useThemeLanguage();
+  const { language, theme } = useThemeLanguage();
+  const darkMode = theme === 'dark';
 
   const t = {
     id: {
@@ -293,9 +294,9 @@ export default function SmartBudget({ onNavigate }: SmartBudgetProps) {
       description: activeLang.kebutuhanDesc,
       amount: hasilBudget.kebutuhan,
       percentage: 50,
-      background: '#f4f7fb',
-      border: '#dbe4ef',
-      color: '#112F58',
+      background: darkMode ? '#0F172A' : '#f4f7fb',
+      border: darkMode ? '#334155' : '#CBD5E1',
+      color: darkMode ? '#FFFFFF' : '#0A192F',
     },
     {
       key: 'wants',
@@ -303,9 +304,9 @@ export default function SmartBudget({ onNavigate }: SmartBudgetProps) {
       description: activeLang.keinginanDesc,
       amount: hasilBudget.keinginan,
       percentage: 30,
-      background: '#fffbeb',
-      border: '#fde7ad',
-      color: '#b45309',
+      background: darkMode ? '#291c09' : '#fffbeb',
+      border: darkMode ? '#92400e' : '#fcd34d',
+      color: darkMode ? '#FBBF24' : '#92400e',
     },
     {
       key: 'savings',
@@ -313,9 +314,9 @@ export default function SmartBudget({ onNavigate }: SmartBudgetProps) {
       description: activeLang.tabunganDesc,
       amount: hasilBudget.tabungan,
       percentage: 20,
-      background: '#ecfdf5',
-      border: '#b7efd7',
-      color: '#047857',
+      background: darkMode ? '#062c22' : '#ecfdf5',
+      border: darkMode ? '#047857' : '#6ee7b7',
+      color: darkMode ? '#34D399' : '#047857',
     },
   ] : [];
 
@@ -352,11 +353,11 @@ export default function SmartBudget({ onNavigate }: SmartBudgetProps) {
           <div className="bg-primary-mooduit text-white p-2 rounded-lg">
             <Calculator size={24} />
           </div>
-          <h1 className="fw-800 text-primary-mooduit text-2xl md:text-3xl mb-1">
+          <h1 className="fw-800 text-[#0A192F] dark:text-white text-2xl md:text-3xl mb-1">
             {showResult ? activeLang.title : activeLang.titleSetup}
           </h1>
         </div>
-        <p className="text-gray-500 dark:text-gray-400 text-sm md:text-base leading-relaxed">
+        <p className="text-[#334155] dark:text-[#CBD5E1] font-medium text-sm md:text-base leading-relaxed">
           {showResult 
             ? activeLang.subtitle 
             : activeLang.subtitleSetup}
@@ -365,13 +366,13 @@ export default function SmartBudget({ onNavigate }: SmartBudgetProps) {
 
       {/* TABS SELECTOR */}
       {!showResult && (
-        <div className="d-flex p-1.5 bg-white rounded-2xl mb-4 max-w-sm border border-slate-200 shadow-sm">
+        <div className="d-flex p-1.5 bg-white dark:bg-slate-800 rounded-2xl mb-4 max-w-sm border border-[#CBD5E1] dark:border-slate-700 shadow-sm">
           <button
             onClick={() => setActiveTab('formula_50_30_20')}
             className={`flex-grow-1 py-2 px-3 rounded-xl text-xs sm:text-sm font-bold transition-all d-flex align-items-center justify-content-center gap-2 border-0 cursor-pointer ${
               activeTab === 'formula_50_30_20'
                 ? 'bg-[#112F58] text-white shadow-sm'
-                : 'bg-transparent text-slate-600 hover:text-slate-800'
+                : 'bg-transparent text-[#334155] dark:text-[#CBD5E1] hover:text-[#0A192F] dark:hover:text-white'
             }`}
           >
             <Coins size={16} />
@@ -382,7 +383,7 @@ export default function SmartBudget({ onNavigate }: SmartBudgetProps) {
             className={`flex-grow-1 py-2 px-3 rounded-xl text-xs sm:text-sm font-bold transition-all d-flex align-items-center justify-content-center gap-2 border-0 cursor-pointer ${
               activeTab === 'custom_budget'
                 ? 'bg-[#112F58] text-white shadow-sm'
-                : 'bg-transparent text-slate-600 hover:text-slate-800'
+                : 'bg-transparent text-[#334155] dark:text-[#CBD5E1] hover:text-[#0A192F] dark:hover:text-white'
             }`}
           >
             <Sparkles size={16} />
@@ -398,22 +399,22 @@ export default function SmartBudget({ onNavigate }: SmartBudgetProps) {
               <div className="card-mooduit p-3 p-sm-4 shadow-sm">
                 <div>
                   <div className="d-flex align-items-center gap-2.5 mb-3">
-                    <div className="bg-[#112F58]/10 text-[#112F58] p-2.5 rounded-xl">
+                    <div className="bg-slate-100 dark:bg-slate-700 text-[#0A192F] dark:text-white p-2.5 rounded-xl border border-[#CBD5E1] dark:border-slate-600">
                       <Calculator size={20} />
                     </div>
-                    <h2 className="fw-800 text-primary-mooduit text-xl md:text-2xl mb-0">{activeLang.aturanFinansial503020}</h2>
+                    <h2 className="fw-800 text-[#0A192F] dark:text-white text-xl md:text-2xl mb-0">{activeLang.aturanFinansial503020}</h2>
                   </div>
-                  <p className="text-gray-600 dark:text-gray-300 text-sm md:text-base leading-relaxed mb-3">
+                  <p className="text-[#334155] dark:text-[#CBD5E1] font-medium text-sm md:text-base leading-relaxed mb-3">
                     {activeLang.desc503020}
                   </p>
 
                   <div className="mb-2">
-                    <label className="form-label text-xs sm:text-sm fw-bold text-gray-700 dark:text-gray-300">{activeLang.inputPendapatan}</label>
-                    <div className="input-group">
-                      <span className="input-group-text bg-light border-gray-200 fw-bold text-muted">Rp</span>
+                    <label className="form-label text-xs sm:text-sm fw-bold text-[#0A192F] dark:text-white">{activeLang.inputPendapatan}</label>
+                    <div className="flex items-center border border-[#CBD5E1] dark:border-slate-600 rounded-xl overflow-hidden bg-slate-50 dark:bg-[#0F172A]">
+                      <span className="px-3.5 py-2.5 bg-slate-100 dark:bg-slate-800 border-r border-[#CBD5E1] dark:border-slate-600 fw-bold text-[#0A192F] dark:text-white whitespace-nowrap shrink-0">Rp</span>
                       <input 
                         type="text" 
-                        className="form-control py-2.5 rounded-r-xl border-gray-200 font-bold text-base md:text-lg focus:border-[#112F58] focus:outline-none" 
+                        className="w-full py-2.5 px-3 bg-transparent text-[#0A192F] dark:text-white font-bold text-base md:text-lg focus:outline-none border-0 placeholder-[#334155] dark:placeholder-[#CBD5E1]" 
                         placeholder={activeLang.placeholderPendapatan}
                         value={pendapatan}
                         onChange={(e) => {
@@ -422,7 +423,7 @@ export default function SmartBudget({ onNavigate }: SmartBudgetProps) {
                         }}
                       />
                     </div>
-                    <p className="text-xs sm:text-sm text-gray-500 mt-2 italic">
+                    <p className="text-xs sm:text-sm text-[#334155] dark:text-[#CBD5E1] font-medium mt-2 italic">
                       {activeLang.allocNote}
                     </p>
                   </div>
@@ -445,8 +446,8 @@ export default function SmartBudget({ onNavigate }: SmartBudgetProps) {
               <div className="card-mooduit p-3 shadow-sm mb-3">
                 <div className="d-flex justify-content-between align-items-center gap-3 mb-2">
                   <div>
-                    <h2 className="fw-800 text-primary-mooduit text-xl md:text-2xl mb-1">🎯 {activeLang.targetImpian}</h2>
-                    <p className="text-xs sm:text-sm text-muted mb-0">
+                    <h2 className="fw-800 text-[#0A192F] dark:text-white text-xl md:text-2xl mb-1">🎯 {activeLang.targetImpian}</h2>
+                    <p className="text-xs sm:text-sm text-[#334155] dark:text-[#CBD5E1] font-medium mb-0">
                       {language === 'en'
                         ? 'Your 20% future allocation can be directed toward these goals.'
                         : 'Alokasi 20% masa depan dapat diarahkan untuk mencapai impian ini.'}
@@ -454,7 +455,7 @@ export default function SmartBudget({ onNavigate }: SmartBudgetProps) {
                   </div>
                   <button
                     type="button"
-                    className="btn btn-sm btn-mooduit-outline d-flex align-items-center gap-1 py-1.5 px-3 text-xs sm:text-sm whitespace-nowrap"
+                    className="btn btn-sm btn-mooduit-outline d-flex align-items-center gap-1 py-1.5 px-3 text-xs sm:text-sm whitespace-nowrap cursor-pointer"
                     onClick={addWishlistItem}
                   >
                     <Plus size={16} />
@@ -464,33 +465,33 @@ export default function SmartBudget({ onNavigate }: SmartBudgetProps) {
 
                 <div className="d-flex flex-column gap-2 max-h-[135px] overflow-y-auto pr-1 custom-scrollbar">
                   {wishlist.length === 0 ? (
-                    <div className="text-center py-3 bg-light rounded-xl border border-dashed border-muted opacity-60">
-                      <p className="text-xs sm:text-sm text-muted leading-relaxed mb-0">
+                    <div className="text-center py-3 bg-slate-50 dark:bg-[#0F172A] rounded-xl border border-dashed border-[#CBD5E1] dark:border-slate-600">
+                      <p className="text-xs sm:text-sm text-[#334155] dark:text-[#CBD5E1] font-medium leading-relaxed mb-0">
                         {activeLang.belumAdaTarget}<br />{activeLang.klikTambahItem}
                       </p>
                     </div>
                   ) : wishlist.map((item) => (
-                    <div key={item.id} className="p-2 bg-light rounded-xl border border-light position-relative">
+                    <div key={item.id} className="p-2.5 bg-slate-50 dark:bg-[#0F172A] rounded-xl border border-[#CBD5E1] dark:border-slate-600 position-relative">
                       <button
                         type="button"
                         aria-label={language === 'en' ? 'Delete goal' : 'Hapus target'}
-                        className="position-absolute top-0 end-0 m-2 btn btn-link text-danger p-0 opacity-50 hover:opacity-100"
+                        className="position-absolute top-0 end-0 m-2 btn btn-link text-[#B91C1C] dark:text-[#F87171] p-0 cursor-pointer"
                         onClick={() => removeWishlistItem(item.id)}
                       >
                         <Trash2 size={16} />
                       </button>
                       <input
                         type="text"
-                        className="form-control form-control-sm border-0 bg-transparent fw-bold text-sm md:text-base pr-4"
+                        className="w-full border-0 bg-transparent text-[#0A192F] dark:text-white fw-bold text-sm md:text-base pr-6 focus:outline-none placeholder-[#334155] dark:placeholder-[#CBD5E1]"
                         placeholder={activeLang.namaBarang}
                         value={item.name}
                         onChange={(e) => handleWishlistChange(item.id, 'name', e.target.value)}
                       />
-                      <div className="input-group input-group-sm mt-1">
-                        <span className="input-group-text bg-transparent border-0 text-xs sm:text-sm opacity-50">Rp</span>
+                      <div className="flex items-center gap-1.5 mt-1">
+                        <span className="text-xs sm:text-sm font-bold text-[#334155] dark:text-[#CBD5E1]">Rp</span>
                         <input
                           type="text"
-                          className="form-control border-0 bg-transparent text-sm md:text-base"
+                          className="w-full border-0 bg-transparent text-[#0A192F] dark:text-white font-semibold text-sm md:text-base focus:outline-none placeholder-[#334155] dark:placeholder-[#CBD5E1]"
                           placeholder={activeLang.harga}
                           value={item.price}
                           onChange={(e) => handleWishlistChange(item.id, 'price', e.target.value)}
@@ -508,50 +509,50 @@ export default function SmartBudget({ onNavigate }: SmartBudgetProps) {
                   animate={{ opacity: 1, y: 0 }}
                 >
                   <div className="smart-budget-result-header d-flex flex-column flex-sm-row justify-content-between align-items-start align-items-sm-center gap-2 mb-3">
-                    <h2 className="smart-budget-result-title fw-800 text-primary-mooduit mb-0">{activeLang.hasilKalkulasi}</h2>
-                    <div className="badge border border-[#112F58]/25 bg-[#112F58]/5 text-[#112F58] px-3 py-1.5 rounded-full text-xs sm:text-sm font-bold whitespace-nowrap">
+                    <h2 className="smart-budget-result-title fw-800 text-[#0A192F] dark:text-white mb-0">{activeLang.hasilKalkulasi}</h2>
+                    <div className="bg-[#B9AB8C] text-[#0A192F] px-3 py-1.5 rounded-full text-xs sm:text-sm font-bold whitespace-nowrap">
                       {activeLang.targetIdeal}
                     </div>
                   </div>
 
                   <div className="space-y-2 mb-3">
                     {/* KEBUTUHAN POKOK - 50% */}
-                    <div className="p-2.5 sm:p-3 bg-[#112F58]/5 border border-[#112F58]/10 rounded-2xl">
+                    <div className="p-2.5 sm:p-3 bg-slate-50 dark:bg-[#0F172A] border border-[#CBD5E1] dark:border-slate-700 rounded-2xl">
                       <div className="smart-budget-allocation-row d-flex flex-column flex-sm-row justify-content-between align-items-stretch align-items-sm-start gap-2 mb-1.5">
                         <div className="d-flex align-items-start gap-2.5 min-w-0">
-                          <div className="bg-[#112F58]/10 text-[#112F58] p-1.5 rounded-lg">
+                          <div className="bg-slate-200 dark:bg-slate-800 text-[#0A192F] dark:text-white p-1.5 rounded-lg">
                             <Plus size={16} />
                           </div>
                           <div>
-                            <span className="text-sm sm:text-base fw-800 text-[#112F58] block">{activeLang.kebutuhanPokok}</span>
-                            <span className="text-xs text-gray-500 leading-relaxed block">{activeLang.kebutuhanDesc}</span>
+                            <span className="text-sm sm:text-base fw-800 text-[#0A192F] dark:text-white block">{activeLang.kebutuhanPokok}</span>
+                            <span className="text-xs text-[#334155] dark:text-[#CBD5E1] font-medium leading-relaxed block">{activeLang.kebutuhanDesc}</span>
                           </div>
                         </div>
-                        <span className="smart-budget-allocation-amount fw-800 text-[#112F58] align-self-end align-self-sm-start">
+                        <span className="smart-budget-allocation-amount fw-800 text-[#0A192F] dark:text-white align-self-end align-self-sm-start">
                           {formatIDR(hasilBudget.kebutuhan)}
                         </span>
                       </div>
                       <div className="progress" style={{ height: '6px', borderRadius: '10px' }}>
                         <div 
                           className="progress-bar" 
-                          style={{ width: '50%', backgroundColor: '#112F58', borderRadius: '10px' }}
+                          style={{ width: '50%', backgroundColor: darkMode ? '#38bdf8' : '#112F58', borderRadius: '10px' }}
                         ></div>
                       </div>
                     </div>
 
                     {/* KEINGINAN & LIFESTYLE - 30% */}
-                    <div className="p-2.5 sm:p-3 bg-amber-50 border border-amber-100 rounded-2xl">
+                    <div className="p-2.5 sm:p-3 bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 rounded-2xl">
                       <div className="smart-budget-allocation-row d-flex flex-column flex-sm-row justify-content-between align-items-stretch align-items-sm-start gap-2 mb-1.5">
                         <div className="d-flex align-items-start gap-2.5 min-w-0">
-                          <div className="bg-amber-100 text-amber-800 p-1.5 rounded-lg">
+                          <div className="bg-amber-200 dark:bg-amber-900/60 text-amber-900 dark:text-amber-300 p-1.5 rounded-lg">
                             <Smile size={16} />
                           </div>
                           <div>
-                            <span className="text-sm sm:text-base fw-800 text-amber-800 block">{activeLang.keinginanLifestyle}</span>
-                            <span className="text-xs text-amber-600 leading-relaxed block">{activeLang.keinginanDesc}</span>
+                            <span className="text-sm sm:text-base fw-800 text-amber-900 dark:text-amber-300 block">{activeLang.keinginanLifestyle}</span>
+                            <span className="text-xs text-[#334155] dark:text-[#CBD5E1] font-medium leading-relaxed block">{activeLang.keinginanDesc}</span>
                           </div>
                         </div>
-                        <span className="smart-budget-allocation-amount fw-800 text-amber-800 font-sans align-self-end align-self-sm-start">
+                        <span className="smart-budget-allocation-amount fw-800 text-amber-900 dark:text-amber-300 font-sans align-self-end align-self-sm-start">
                           {formatIDR(hasilBudget.keinginan)}
                         </span>
                       </div>
@@ -564,25 +565,25 @@ export default function SmartBudget({ onNavigate }: SmartBudgetProps) {
                     </div>
 
                     {/* TABUNGAN & INVESTASI - 20% */}
-                    <div className="p-2.5 sm:p-3 bg-emerald-50 border border-emerald-100 rounded-2xl">
+                    <div className="p-2.5 sm:p-3 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-300 dark:border-emerald-800 rounded-2xl">
                       <div className="smart-budget-allocation-row d-flex flex-column flex-sm-row justify-content-between align-items-stretch align-items-sm-start gap-2 mb-1.5">
                         <div className="d-flex align-items-start gap-2.5 min-w-0">
-                          <div className="bg-emerald-100 text-emerald-800 p-1.5 rounded-lg">
+                          <div className="bg-emerald-200 dark:bg-emerald-900/60 text-[#047857] dark:text-[#34D399] p-1.5 rounded-lg">
                             <PiggyBank size={16} />
                           </div>
                           <div>
-                            <span className="text-sm sm:text-base fw-800 text-emerald-800 block">{activeLang.tabunganMasaDepan}</span>
-                            <span className="text-xs text-[#059669] leading-relaxed block">{activeLang.tabunganDesc}</span>
+                            <span className="text-sm sm:text-base fw-800 text-[#047857] dark:text-[#34D399] block">{activeLang.tabunganMasaDepan}</span>
+                            <span className="text-xs text-[#334155] dark:text-[#CBD5E1] font-medium leading-relaxed block">{activeLang.tabunganDesc}</span>
                           </div>
                         </div>
-                        <span className="smart-budget-allocation-amount fw-800 text-emerald-800 align-self-end align-self-sm-start">
+                        <span className="smart-budget-allocation-amount fw-800 text-[#047857] dark:text-[#34D399] align-self-end align-self-sm-start">
                           {formatIDR(hasilBudget.tabungan)}
                         </span>
                       </div>
                       <div className="progress" style={{ height: '6px', borderRadius: '10px' }}>
                         <div 
                           className="progress-bar" 
-                          style={{ width: '20%', backgroundColor: '#059669', borderRadius: '10px' }}
+                          style={{ width: '20%', backgroundColor: darkMode ? '#34D399' : '#047857', borderRadius: '10px' }}
                         ></div>
                       </div>
                     </div>
@@ -590,7 +591,7 @@ export default function SmartBudget({ onNavigate }: SmartBudgetProps) {
 
                   <div className="d-flex flex-column flex-sm-row gap-3">
                     <button
-                      className="btn flex-grow-1 py-2.5 text-sm sm:text-base fw-bold border-2 border-dashed border-[#112F58] hover:bg-[#112F58]/5 text-[#112F58] rounded-xl transition-all cursor-pointer"
+                      className="btn flex-grow-1 py-2.5 text-sm sm:text-base fw-bold border-2 border-dashed border-[#112F58] dark:border-sky-400 hover:bg-[#112F58]/5 text-[#0A192F] dark:text-white rounded-xl transition-all cursor-pointer"
                       onClick={() => {
                         setIncome(pendapatan);
                         setExpenses(formatInput(String(hasilBudget.kebutuhan)));
@@ -638,11 +639,11 @@ export default function SmartBudget({ onNavigate }: SmartBudgetProps) {
                 </motion.div>
               ) : (
                 <div className="card-mooduit p-4 shadow-sm d-flex flex-column align-items-center justify-content-center text-center py-5">
-                  <div className="bg-[#112F58]/5 p-4 rounded-full text-primary-mooduit mb-3.5">
-                    <BookOpen size={40} className="opacity-75" />
+                  <div className="bg-slate-100 dark:bg-slate-700 p-4 rounded-full text-[#0A192F] dark:text-white mb-3.5 border border-[#CBD5E1] dark:border-slate-600">
+                    <BookOpen size={40} />
                   </div>
-                  <h3 className="fw-bold text-primary-mooduit text-lg md:text-xl">{activeLang.belumAdaAnggaran}</h3>
-                  <p className="text-muted text-sm md:text-base max-w-sm mt-1 leading-relaxed">
+                  <h3 className="fw-bold text-[#0A192F] dark:text-white text-lg md:text-xl">{activeLang.belumAdaAnggaran}</h3>
+                  <p className="text-[#334155] dark:text-[#CBD5E1] font-medium text-sm md:text-base max-w-sm mt-1 leading-relaxed">
                     {activeLang.belumAdaDesc}
                   </p>
                 </div>
@@ -652,37 +653,37 @@ export default function SmartBudget({ onNavigate }: SmartBudgetProps) {
         ) : (
           <div className="row g-4">
             <div className="col-12 col-lg-7">
-              <div className="card-mooduit p-4 shadow-sm h-100">
-                <h2 className="fw-bold text-xl md:text-2xl mb-4">{activeLang.dataKeuanganDasar}</h2>
+              <div className="card-mooduit p-4 shadow-sm h-100 bg-white dark:bg-slate-800 border border-[#CBD5E1] dark:border-slate-700">
+                <h2 className="fw-bold text-xl md:text-2xl mb-4 text-[#0A192F] dark:text-white">{activeLang.dataKeuanganDasar}</h2>
                 
                 <div className="mb-4">
-                  <label className="form-label text-xs sm:text-sm fw-bold">{activeLang.pendapatanRutin}</label>
+                  <label className="form-label text-xs sm:text-sm fw-bold text-[#0A192F] dark:text-white">{activeLang.pendapatanRutin}</label>
                   <input 
                     type="text" 
-                    className="form-control py-2.5 text-sm md:text-base rounded-xl" 
+                    className="form-control py-2.5 text-sm md:text-base rounded-xl bg-white dark:bg-[#0F172A] text-[#0A192F] dark:text-white border-[#CBD5E1] dark:border-slate-600 font-semibold" 
                     placeholder={activeLang.placeholderPendapatan}
                     value={income}
                     onChange={(e) => setIncome(formatInput(e.target.value))}
                   />
-                  <p className="text-xs sm:text-sm text-gray-500 mt-1 italic">{activeLang.pendapatanRutinDesc}</p>
+                  <p className="text-xs sm:text-sm text-[#334155] dark:text-[#CBD5E1] mt-1 font-medium">{activeLang.pendapatanRutinDesc}</p>
                 </div>
 
                 <div className="mb-4">
-                  <label className="form-label text-xs sm:text-sm fw-bold">{activeLang.pengeluaranPasti}</label>
+                  <label className="form-label text-xs sm:text-sm fw-bold text-[#0A192F] dark:text-white">{activeLang.pengeluaranPasti}</label>
                   <input 
                     type="text" 
-                    className="form-control py-2.5 text-sm md:text-base rounded-xl" 
+                    className="form-control py-2.5 text-sm md:text-base rounded-xl bg-white dark:bg-[#0F172A] text-[#0A192F] dark:text-white border-[#CBD5E1] dark:border-slate-600 font-semibold" 
                     placeholder={language === 'en' ? 'Example: 3,000,000' : 'Contoh: 3.000.000'}
                     value={expenses}
                     onChange={(e) => setExpenses(formatInput(e.target.value))}
                   />
-                  <p className="text-xs sm:text-sm text-gray-500 mt-1 italic">{activeLang.pengeluaranPastiDesc}</p>
+                  <p className="text-xs sm:text-sm text-[#334155] dark:text-[#CBD5E1] mt-1 font-medium">{activeLang.pengeluaranPastiDesc}</p>
                 </div>
 
                 <div className="mb-4">
-                  <label className="form-label text-xs sm:text-sm fw-bold">{activeLang.targetDanaDarurat}</label>
+                  <label className="form-label text-xs sm:text-sm fw-bold text-[#0A192F] dark:text-white">{activeLang.targetDanaDarurat}</label>
                   <select 
-                    className="form-select py-2.5 text-sm md:text-base rounded-xl" 
+                    className="form-select py-2.5 text-sm md:text-base rounded-xl bg-white dark:bg-[#0F172A] text-[#0A192F] dark:text-white border-[#CBD5E1] dark:border-slate-600 font-semibold" 
                     value={emergencyTarget}
                     onChange={(e) => setEmergencyTarget(e.target.value)}
                   >
@@ -696,9 +697,9 @@ export default function SmartBudget({ onNavigate }: SmartBudgetProps) {
             </div>
 
             <div className="col-12 col-lg-5">
-              <div className="card-mooduit p-4 shadow-sm h-100">
+              <div className="card-mooduit p-4 shadow-sm h-100 bg-white dark:bg-slate-800 border border-[#CBD5E1] dark:border-slate-700">
                 <div className="d-flex justify-content-between align-items-center mb-4">
-                  <h2 className="fw-bold text-xl md:text-2xl mb-0">{activeLang.targetImpian}</h2>
+                  <h2 className="fw-bold text-xl md:text-2xl mb-0 text-[#0A192F] dark:text-white">{activeLang.targetImpian}</h2>
                   <button 
                     className="btn btn-sm btn-mooduit-outline d-flex align-items-center gap-1 py-1.5 px-3 text-xs sm:text-sm"
                     onClick={addWishlistItem}
@@ -710,13 +711,13 @@ export default function SmartBudget({ onNavigate }: SmartBudgetProps) {
 
                 <div className="d-flex flex-column gap-3 mb-4 max-h-[300px] overflow-y-auto pr-2 custom-scrollbar">
                   {wishlist.length === 0 ? (
-                    <div className="text-center py-5 bg-light rounded-xl border border-dashed border-muted opacity-60">
-                      <p className="text-xs sm:text-sm text-muted leading-relaxed mb-0">{activeLang.belumAdaTarget}<br/>{activeLang.klikTambahItem}</p>
+                    <div className="text-center py-5 bg-slate-50 dark:bg-[#0F172A] rounded-xl border border-dashed border-[#CBD5E1] dark:border-slate-600">
+                      <p className="text-xs sm:text-sm text-[#334155] dark:text-[#CBD5E1] font-medium leading-relaxed mb-0">{activeLang.belumAdaTarget}<br/>{activeLang.klikTambahItem}</p>
                     </div>
                   ) : wishlist.map((item) => (
-                    <div key={item.id} className="p-3 bg-light rounded-xl border border-light position-relative">
+                    <div key={item.id} className="p-3 bg-slate-50 dark:bg-[#0F172A] rounded-xl border border-[#CBD5E1] dark:border-slate-600 position-relative">
                       <button 
-                        className="position-absolute top-0 end-0 m-2 btn btn-link text-danger p-0 opacity-50 hover:opacity-100"
+                        className="position-absolute top-0 end-0 m-2 btn btn-link text-[#B91C1C] dark:text-[#F87171] p-0"
                         onClick={() => removeWishlistItem(item.id)}
                       >
                         <Trash2 size={16} />
@@ -725,18 +726,18 @@ export default function SmartBudget({ onNavigate }: SmartBudgetProps) {
                         <div className="col-12">
                           <input 
                             type="text" 
-                            className="form-control form-control-sm border-0 bg-transparent fw-bold text-sm md:text-base" 
+                            className="form-control form-control-sm border-0 bg-transparent fw-bold text-sm md:text-base text-[#0A192F] dark:text-white" 
                             placeholder={activeLang.namaBarang}
                             value={item.name}
                             onChange={(e) => handleWishlistChange(item.id, 'name', e.target.value)}
                           />
                         </div>
                         <div className="col-12">
-                          <div className="input-group input-group-sm">
-                            <span className="input-group-text bg-transparent border-0 text-xs sm:text-sm opacity-50">Rp</span>
+                          <div className="input-group input-group-sm flex items-center">
+                            <span className="input-group-text bg-transparent border-0 text-xs sm:text-sm font-bold text-[#334155] dark:text-[#CBD5E1] whitespace-nowrap shrink-0">Rp</span>
                             <input 
                               type="text" 
-                              className="form-control border-0 bg-transparent text-sm md:text-base" 
+                              className="form-control border-0 bg-transparent text-sm md:text-base text-[#0A192F] dark:text-white font-semibold" 
                               placeholder={activeLang.harga} 
                               value={item.price}
                               onChange={(e) => handleWishlistChange(item.id, 'price', e.target.value)}
@@ -749,8 +750,7 @@ export default function SmartBudget({ onNavigate }: SmartBudgetProps) {
                 </div>
 
                 <button 
-                  className={`btn w-100 py-3 rounded-lg fw-bold d-flex align-items-center justify-content-center gap-2 mt-auto transition-all text-white text-sm md:text-base border-0 cursor-pointer ${isGenerating ? 'opacity-70 cursor-not-allowed' : 'hover:shadow-lg'}`}
-                  style={{ backgroundColor: '#112F58' }}
+                  className={`btn w-100 py-3 rounded-lg fw-bold d-flex align-items-center justify-content-center gap-2 mt-auto transition-all text-white text-sm md:text-base border-0 ${isGenerating ? 'bg-slate-500 cursor-not-allowed' : 'bg-[#112F58] cursor-pointer hover:shadow-lg'}`}
                   onClick={handleGenerate}
                   disabled={isGenerating}
                 >
@@ -772,32 +772,32 @@ export default function SmartBudget({ onNavigate }: SmartBudgetProps) {
         )
       ) : activeTab === 'formula_50_30_20' && hasilBudget ? (
         <motion.div
-          className="card-mooduit p-3 sm:p-5 shadow-xl border-0 bg-white"
+          className="card-mooduit p-3 sm:p-5 shadow-xl border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-800"
           initial={{ opacity: 0, scale: 0.97 }}
           animate={{ opacity: 1, scale: 1 }}
         >
           <div className="d-flex flex-column flex-md-row justify-content-between align-items-start align-items-md-center gap-3 mb-4">
             <div>
               <div className="d-flex align-items-center gap-2 mb-1">
-                <Calculator size={22} className="text-primary-mooduit" />
-                <h2 className="fw-800 text-primary-mooduit text-xl md:text-2xl mb-0">
+                <Calculator size={22} className="text-[#0A192F] dark:text-white" />
+                <h2 className="fw-800 text-[#0A192F] dark:text-white text-xl md:text-2xl mb-0">
                   {language === 'en' ? 'Your 50/30/20 Budget Plan' : 'Rencana Anggaran 50/30/20 Kamu'}
                 </h2>
               </div>
-              <p className="text-sm md:text-base text-muted mb-0">
+              <p className="text-sm md:text-base text-[#334155] dark:text-[#CBD5E1] mb-0">
                 {language === 'en'
                   ? `A fixed percentage plan based on a monthly income of ${formatIDR(Number(pendapatan.replace(/\D/g, '')) || 0)}.`
                   : `Pembagian persentase tetap dari pendapatan bulanan ${formatIDR(Number(pendapatan.replace(/\D/g, '')) || 0)}.`}
               </p>
             </div>
-            <span className="px-3 py-2 rounded-full text-xs sm:text-sm fw-bold whitespace-nowrap" style={{ backgroundColor: '#e8eef6', color: '#112F58' }}>
+            <span className="px-3 py-2 rounded-full text-xs sm:text-sm fw-bold whitespace-nowrap bg-[#B9AB8C] text-[#0A192F]">
               {language === 'en' ? '50/30/20 Method' : 'Metode 50/30/20'}
             </span>
           </div>
 
           <div className="row g-4">
             <div className="col-12 col-lg-7">
-              <h3 className="fw-bold text-primary-mooduit text-lg mb-3">{activeLang.hasilKalkulasi}</h3>
+              <h3 className="fw-bold text-[#0A192F] dark:text-white text-lg mb-3">{activeLang.hasilKalkulasi}</h3>
               <div className="d-flex flex-column gap-3">
                 {formulaResultItems.map((item) => (
                   <div
@@ -808,7 +808,7 @@ export default function SmartBudget({ onNavigate }: SmartBudgetProps) {
                     <div className="d-flex flex-column flex-sm-row justify-content-between align-items-start gap-2 mb-2">
                       <div className="min-w-0">
                         <div className="fw-800 text-sm sm:text-base" style={{ color: item.color }}>{item.label}</div>
-                        <div className="text-xs sm:text-sm leading-relaxed opacity-75" style={{ color: item.color }}>{item.description}</div>
+                        <div className="text-xs sm:text-sm leading-relaxed font-medium" style={{ color: item.color }}>{item.description}</div>
                       </div>
                       <div className="fw-800 text-base sm:text-lg whitespace-nowrap align-self-end align-self-sm-start" style={{ color: item.color }}>
                         {formatIDR(item.amount)}
@@ -823,11 +823,11 @@ export default function SmartBudget({ onNavigate }: SmartBudgetProps) {
             </div>
 
             <div className="col-12 col-lg-5">
-              <div className="h-100 p-4 rounded-2xl border border-slate-200 bg-light d-flex flex-column">
+              <div className="h-100 p-4 rounded-2xl border border-[#CBD5E1] dark:border-slate-700 bg-slate-50 dark:bg-[#0F172A] d-flex flex-column">
                 <div className="d-flex align-items-center gap-2 mb-2">
-                  <h3 className="fw-800 text-primary-mooduit text-lg mb-0">🎯 {activeLang.targetImpian}</h3>
+                  <h3 className="fw-800 text-[#0A192F] dark:text-white text-lg mb-0">🎯 {activeLang.targetImpian}</h3>
                 </div>
-                <p className="text-xs sm:text-sm text-muted leading-relaxed mb-3">
+                <p className="text-xs sm:text-sm text-[#334155] dark:text-[#CBD5E1] leading-relaxed mb-3">
                   {language === 'en'
                     ? `Your 20% savings allocation is ${formatIDR(hasilBudget.tabungan)} per month.`
                     : `Alokasi 20% untuk tabunganmu adalah ${formatIDR(hasilBudget.tabungan)} per bulan.`}
@@ -835,19 +835,19 @@ export default function SmartBudget({ onNavigate }: SmartBudgetProps) {
 
                 <div className="d-flex flex-column gap-2 mb-4">
                   {wishlist.filter((item) => item.name && item.price).length === 0 ? (
-                    <div className="p-3 bg-white rounded-xl border border-dashed border-slate-300 text-center text-xs sm:text-sm text-muted">
+                    <div className="p-3 bg-white dark:bg-slate-800 rounded-xl border border-dashed border-[#CBD5E1] dark:border-slate-600 text-center text-xs sm:text-sm text-[#334155] dark:text-[#CBD5E1]">
                       {language === 'en' ? 'No dream target has been added.' : 'Belum ada Target Impian yang ditambahkan.'}
                     </div>
                   ) : wishlist.filter((item) => item.name && item.price).map((item) => {
                     const targetPrice = Number(item.price.replace(/\D/g, '')) || 0;
                     const estimate = hasilBudget.tabungan > 0 ? Math.ceil(targetPrice / hasilBudget.tabungan) : 0;
                     return (
-                      <div key={item.id} className="p-3 bg-white rounded-xl border border-slate-200">
+                      <div key={item.id} className="p-3 bg-white dark:bg-slate-800 rounded-xl border border-[#CBD5E1] dark:border-slate-700">
                         <div className="d-flex justify-content-between align-items-start gap-2">
-                          <span className="fw-bold text-primary-mooduit capitalize text-sm sm:text-base">{item.name}</span>
-                          <span className="fw-bold text-primary-mooduit whitespace-nowrap text-xs sm:text-sm">{formatIDR(targetPrice)}</span>
+                          <span className="fw-bold text-[#0A192F] dark:text-white capitalize text-sm sm:text-base">{item.name}</span>
+                          <span className="fw-bold text-[#0A192F] dark:text-white whitespace-nowrap text-xs sm:text-sm">{formatIDR(targetPrice)}</span>
                         </div>
-                        <p className="text-xs text-muted mb-0 mt-1">
+                        <p className="text-xs text-[#334155] dark:text-[#CBD5E1] mb-0 mt-1">
                           {estimate > 0
                             ? (language === 'en' ? `Estimated ${estimate} month(s) from the 20% allocation.` : `Estimasi ${estimate} bulan dari alokasi 20%.`)
                             : (language === 'en' ? 'Savings allocation is not available yet.' : 'Alokasi tabungan belum tersedia.')}
@@ -859,8 +859,7 @@ export default function SmartBudget({ onNavigate }: SmartBudgetProps) {
 
                 <button
                   type="button"
-                  className="w-100 mt-auto min-h-12 py-3 border-0 text-white font-bold rounded-xl shadow-sm cursor-pointer text-sm md:text-base"
-                  style={{ backgroundColor: '#112F58' }}
+                  className="w-100 mt-auto min-h-12 py-3 border-0 text-white font-bold rounded-xl shadow-sm cursor-pointer text-sm md:text-base bg-[#112F58]"
                   onClick={() => {
                     setIsPlanSaved(false);
                     setShowResult(false);
@@ -884,95 +883,90 @@ export default function SmartBudget({ onNavigate }: SmartBudgetProps) {
 
         return (
           <motion.div 
-            className="card-mooduit p-3 sm:p-5 shadow-xl border-0 overflow-hidden position-relative bg-white"
+            className="card-mooduit p-3 sm:p-5 shadow-xl border border-[#CBD5E1] dark:border-slate-700 overflow-hidden position-relative bg-white dark:bg-slate-800"
             initial={{ opacity: 0, scale: 0.95 }}
             animate={{ opacity: 1, scale: 1 }}
           >
-            <div className="position-absolute top-0 end-0 p-4 opacity-10">
-              <Sparkles size={120} className="text-primary-mooduit" />
-            </div>
-
             <div className="grid-layout w-full">
               {/* KOLOM KIRI: HASIL & REKOMENDASI */}
               <div className="w-full">
-                <h3 className="text-xs sm:text-sm text-gray-500 font-semibold mb-2 uppercase tracking-wider">{activeLang.jajanTitle}</h3>
+                <h3 className="text-xs sm:text-sm text-[#334155] dark:text-[#CBD5E1] font-bold mb-2 uppercase tracking-wider">{activeLang.jajanTitle}</h3>
                 
                 {isDataKosong ? (
                   <div className="mb-8">
-                    <p className="text-xl md:text-2xl italic text-gray-400 font-semibold mb-2">{activeLang.aiMengumpulkan}</p>
-                    <p className="text-sm md:text-base text-gray-600 leading-relaxed">{activeLang.aiMengumpulkanDesc}</p>
+                    <p className="text-xl md:text-2xl text-[#0A192F] dark:text-white font-bold mb-2">{activeLang.aiMengumpulkan}</p>
+                    <p className="text-sm md:text-base text-[#334155] dark:text-[#CBD5E1] leading-relaxed">{activeLang.aiMengumpulkanDesc}</p>
                   </div>
                 ) : (
                   <div className="mb-8">
                      {/* HERO NUMBER: JATAH JAJAN & HIBURAN */}
-                     <h2 className="whitespace-nowrap font-black" style={{ 
+                     <h2 className="whitespace-nowrap font-black text-[#047857] dark:text-[#34D399]" style={{ 
                        fontSize: 'clamp(28px, 7vw, 54px)',
-                       color: '#22c55e',
                        margin: '8px 0 16px 0',
                        lineHeight: '1.1',
                        letterSpacing: '-1px'
                      }}>
                        {formatIDR(jajanVal < 0 ? 0 : jajanVal)}
                      </h2>
-                     <p className="text-sm md:text-base text-gray-600 leading-relaxed">{activeLang.jajanDesc}</p>
+                     <p className="text-sm md:text-base text-[#334155] dark:text-[#CBD5E1] leading-relaxed">{activeLang.jajanDesc}</p>
                   </div>
                 )}
  
                 {/* KARTU REKOMENDASI */}
-                <h3 className="font-bold text-lg md:text-xl text-[#112F58] mb-4">{activeLang.rekomendasi}</h3>
+                <h3 className="font-bold text-lg md:text-xl text-[#0A192F] dark:text-white mb-4">{activeLang.rekomendasi}</h3>
                 <div className="space-y-4">
-                   <div className="flex flex-col sm:flex-row justify-between sm:items-center p-4 bg-gray-50 border border-gray-100 rounded-xl gap-2 sm:gap-0">
-                      <span className="text-gray-700 font-medium text-sm md:text-base">{activeLang.kebutuhanPokokSesuai}</span>
-                      <span className="font-bold text-[#112F58] text-sm md:text-base whitespace-nowrap">{isDataKosong ? activeLang.autoDihitung : formatIDR(expensesVal)}</span>
+                   <div className="flex flex-col sm:flex-row justify-between sm:items-center p-4 bg-slate-50 dark:bg-[#0F172A] border border-[#CBD5E1] dark:border-slate-700 rounded-xl gap-2 sm:gap-0">
+                      <span className="text-[#0A192F] dark:text-white font-semibold text-sm md:text-base">{activeLang.kebutuhanPokokSesuai}</span>
+                      <span className="font-bold text-[#0A192F] dark:text-white text-sm md:text-base whitespace-nowrap">{isDataKosong ? activeLang.autoDihitung : formatIDR(expensesVal)}</span>
                    </div>
-                   <div className="flex flex-col sm:flex-row justify-between sm:items-center p-4 bg-green-50 border border-green-100 rounded-xl gap-2 sm:gap-0">
-                      <span className="text-green-700 font-medium text-sm md:text-base">{activeLang.keinginanJajanJatah}</span>
-                      <span className="font-bold text-green-700 text-sm md:text-base whitespace-nowrap">{isDataKosong ? activeLang.autoDihitung : formatIDR(jajanVal < 0 ? 0 : jajanVal)}</span>
+                   <div className="flex flex-col sm:flex-row justify-between sm:items-center p-4 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-700 rounded-xl gap-2 sm:gap-0">
+                      <span className="text-[#047857] dark:text-[#34D399] font-semibold text-sm md:text-base">{activeLang.keinginanJajanJatah}</span>
+                      <span className="font-bold text-[#047857] dark:text-[#34D399] text-sm md:text-base whitespace-nowrap">{isDataKosong ? activeLang.autoDihitung : formatIDR(jajanVal < 0 ? 0 : jajanVal)}</span>
                    </div>
-                   <div className="flex flex-col sm:flex-row justify-between sm:items-center p-4 bg-yellow-50 border border-yellow-100 rounded-xl gap-2 sm:gap-0">
-                      <span className="text-yellow-700 font-medium text-sm md:text-base">{activeLang.masaDepanCicilan}</span>
-                      <span className="font-bold text-yellow-700 text-sm md:text-base whitespace-nowrap">{isDataKosong ? activeLang.autoDihitung : formatIDR(cicilanDarurat)}</span>
+                   <div className="flex flex-col sm:flex-row justify-between sm:items-center p-4 bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 rounded-xl gap-2 sm:gap-0">
+                      <span className="text-amber-900 dark:text-amber-300 font-semibold text-sm md:text-base">{activeLang.masaDepanCicilan}</span>
+                      <span className="font-bold text-amber-900 dark:text-amber-300 text-sm md:text-base whitespace-nowrap">{isDataKosong ? activeLang.autoDihitung : formatIDR(cicilanDarurat)}</span>
                    </div>
                 </div>
               </div>
  
               {/* KOLOM KANAN: AI ADVISOR CARD */}
               <div className="w-full">
-                <div className="p-4 bg-light rounded-2xl border border-light h-100 d-flex flex-column shadow-sm w-full">
-                  <h3 className="fw-bold mb-3 text-lg md:text-xl text-primary-mooduit">{activeLang.analisaAIAdvisor}</h3>
+                <div className="p-4 bg-slate-50 dark:bg-[#0F172A] rounded-2xl border border-[#CBD5E1] dark:border-slate-700 h-100 d-flex flex-column shadow-sm w-full">
+                  <h3 className="fw-bold mb-3 text-lg md:text-xl text-[#0A192F] dark:text-white">{activeLang.analisaAIAdvisor}</h3>
                   <div className="flex-grow-1">
-                    <p className="text-sm md:text-base text-muted leading-relaxed mb-4">
+                    <p className="text-sm md:text-base text-[#334155] dark:text-[#CBD5E1] leading-relaxed mb-4">
                       {isDataKosong ? (
                         language === 'en' ? (
-                          <>Oh, AI cannot give a time estimate for <span className="fw-bold text-primary-mooduit capitalize">{targetPertama?.name || 'your dream goal'}</span> yet because your data is incomplete. Please enter your income first!</>
+                          <>Oh, AI cannot give a time estimate for <span className="fw-bold text-[#0A192F] dark:text-white capitalize">{targetPertama?.name || 'your dream goal'}</span> yet because your data is incomplete. Please enter your income first!</>
                         ) : (
-                          <>Wah, AI belum bisa ngasih estimasi waktu buat <span className="fw-bold text-primary-mooduit capitalize">{targetPertama?.name || 'Impianmu'}</span> karena datamu belum lengkap. Isi pendapatannya dulu yuk!</>
+                          <>Wah, AI belum bisa ngasih estimasi waktu buat <span className="fw-bold text-[#0A192F] dark:text-white capitalize">{targetPertama?.name || 'Impianmu'}</span> karena datamu belum lengkap. Isi pendapatannya dulu yuk!</>
                         )
                       ) : estimasiBulan > 0 ? (
                         language === 'en' ? (
-                          <>Based on your dream goal, you need to save consistently for <span className="fw-bold text-primary-mooduit">{estimasiBulan} month(s)</span> to purchase <span className="capitalize">{targetPertama?.name || 'your goal'}</span>.</>
+                          <>Based on your dream goal, you need to save consistently for <span className="fw-bold text-[#0A192F] dark:text-white">{estimasiBulan} month(s)</span> to purchase <span className="capitalize">{targetPertama?.name || 'your goal'}</span>.</>
                         ) : (
-                          <>Berdasarkan target impian-mu, kamu butuh menabung disiplin selama <span className="fw-bold text-primary-mooduit">{estimasiBulan} bulan</span> untuk membeli <span className="capitalize">{targetPertama?.name || 'Impianmu'}</span>.</>
+                          <>Berdasarkan target impian-mu, kamu butuh menabung disiplin selama <span className="fw-bold text-[#0A192F] dark:text-white">{estimasiBulan} bulan</span> untuk membeli <span className="capitalize">{targetPertama?.name || 'Impianmu'}</span>.</>
                         )
                       ) : (
                         language === 'en' ? (
-                          <>The goal <span className="fw-bold text-primary-mooduit capitalize">{targetPertama?.name || 'your goal'}</span> will be difficult to achieve without a savings allocation. Let's adjust your budget!</>
+                          <>The goal <span className="fw-bold text-[#0A192F] dark:text-white capitalize">{targetPertama?.name || 'your goal'}</span> will be difficult to achieve without a savings allocation. Let's adjust your budget!</>
                         ) : (
-                          <>Target <span className="fw-bold text-primary-mooduit capitalize">{targetPertama?.name || 'Impianmu'}</span> bakal sulit tercapai kalau nggak ada alokasi tabungan. Yuk coba sesuaikan budgetmu!</>
+                          <>Target <span className="fw-bold text-[#0A192F] dark:text-white capitalize">{targetPertama?.name || 'Impianmu'}</span> bakal sulit tercapai kalau nggak ada alokasi tabungan. Yuk coba sesuaikan budgetmu!</>
                         )
                       )}
                     </p>
-                      <div className="w-full px-3 py-3 bg-white rounded-xl mb-4 shadow-sm border border-primary-mooduit border-opacity-10">
-                        <div className="d-flex align-items-center gap-2 text-primary-mooduit mb-1">
+                      <div className="w-full px-3 py-3 bg-white dark:bg-slate-800 rounded-xl mb-4 shadow-sm border border-[#CBD5E1] dark:border-slate-700">
+                        <div className="d-flex align-items-center gap-2 text-[#0A192F] dark:text-white mb-1">
                           <Sparkles size={16} />
                           <span className="text-xs fw-800 text-uppercase tracking-wider">AI TIP</span>
                         </div>
                         {isDataKosong ? (
-                          <p className="mb-0 text-xs sm:text-sm leading-relaxed fw-medium text-muted">
+                          <p className="mb-0 text-xs sm:text-sm leading-relaxed fw-medium text-[#334155] dark:text-[#CBD5E1]">
                             {activeLang.aiEmptyTip}
                           </p>
                         ) : (
-                          <p className="mb-0 text-xs sm:text-sm leading-relaxed fw-medium text-muted">
+                          <p className="mb-0 text-xs sm:text-sm leading-relaxed fw-medium text-[#334155] dark:text-[#CBD5E1]">
                             {language === 'en' 
                               ? `Reduce dining out on weekdays to accelerate your dream goal! You can save an extra Rp ${(jajanVal * 0.2).toLocaleString('id-ID')} per month.`
                               : `Kurangi jajan di luar weekend biar progres impian-mu makin ngebut! Kamu bisa hemat sampai Rp ${(jajanVal * 0.2).toLocaleString('id-ID')} tambahan per bulan.`}

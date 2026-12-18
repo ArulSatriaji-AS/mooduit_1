@@ -3,11 +3,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { toast } from 'react-hot-toast';
 import { 
   User, 
-  Bell, 
-  Moon, 
-  Sun,
   Languages, 
-  HelpCircle, 
   LogOut,
   ChevronRight,
   ChevronDown,
@@ -19,33 +15,33 @@ import {
   Lock,
   BookOpen,
   X,
-  Copy,
-  RefreshCw,
-  Send,
-  Smartphone,
   Gift,
   Loader2,
-  CheckCircle2,
-  Link2
+  Calendar,
+  RotateCcw,
+  AlertTriangle
 } from 'lucide-react';
 import { useThemeLanguage } from '../context/ThemeLanguageContext';
 import { BirthdayModal, isUserBirthdayToday } from './BirthdayModal';
 import {
-  fetchOrCreateWebhookToken,
-  handleNotificationWebhook,
-  resetWebhookToken,
-  WebhookParsedTransaction,
-} from '../utils/webhookNotification';
+  MonthlyResetSettings,
+  DEFAULT_MONTHLY_RESET_SETTINGS,
+  loadLocalMonthlyResetSettings,
+  saveLocalMonthlyResetSettings,
+  updateMonthlyResetSettingsAPI,
+  triggerManualMonthlyResetAPI,
+} from '../utils/monthlyCycle';
 import { generateBirthdayPoster } from '../utils/birthdayPoster';
 import { fetchAiBirthdayWish, sendBirthdayEmail } from '../utils/birthdayEmail';
 import './Settings.css';
 
 interface SettingsProps {
   onLogout?: () => void;
-  onTransactionAdded?: (transaction: any) => void;
+  monthlyResetSettings?: MonthlyResetSettings;
+  onMonthlyResetChange?: (settings: MonthlyResetSettings) => void;
 }
 
-export default function Settings({ onLogout, onTransactionAdded }: SettingsProps) {
+export default function Settings({ onLogout, monthlyResetSettings, onMonthlyResetChange }: SettingsProps) {
   const { theme, toggleTheme, language, setLanguage, t } = useThemeLanguage();
   const [notifEnabled, setNotifEnabled] = useState(true);
   const [isLangOpen, setIsLangOpen] = useState(false);
@@ -83,6 +79,38 @@ export default function Settings({ onLogout, onTransactionAdded }: SettingsProps
   });
   const isGoogleUser = authProvider === 'google' || localStorage.getItem('authProvider') === 'google';
 
+  const [cycleSettings, setCycleSettings] = useState<MonthlyResetSettings>(() =>
+    monthlyResetSettings || loadLocalMonthlyResetSettings(localStorage.getItem('userEmail') || undefined)
+  );
+  const [isSavingCycle, setIsSavingCycle] = useState(false);
+  const [isResetConfirmModalOpen, setIsResetConfirmModalOpen] = useState(false);
+  const [isResetCalendarOpen, setIsResetCalendarOpen] = useState(false);
+  const resetCalendarRef = useRef<HTMLDivElement>(null);
+
+  React.useEffect(() => {
+    if (!isResetCalendarOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsResetCalendarOpen(false);
+    };
+    const handleClickOutside = (e: MouseEvent) => {
+      if (resetCalendarRef.current && !resetCalendarRef.current.contains(e.target as Node)) {
+        setIsResetCalendarOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('mousedown', handleClickOutside);
+    };
+  }, [isResetCalendarOpen]);
+
+  React.useEffect(() => {
+    if (monthlyResetSettings) {
+      setCycleSettings(monthlyResetSettings);
+    }
+  }, [monthlyResetSettings]);
+
   React.useEffect(() => {
     if (userEmail) {
       fetch(`/api/users/profile?email=${encodeURIComponent(userEmail)}`, { credentials: 'include' })
@@ -97,8 +125,17 @@ export default function Settings({ onLogout, onTransactionAdded }: SettingsProps
               setUserName(data.name);
               localStorage.setItem('userName', data.name);
             }
-            if (data.webhook_token) {
-              setWebhookToken(String(data.webhook_token));
+            if (typeof data.monthly_reset_enabled !== 'undefined') {
+              const synced: MonthlyResetSettings = {
+                monthly_reset_enabled: Boolean(data.monthly_reset_enabled),
+                monthly_reset_day: Math.min(28, Math.max(1, Number(data.monthly_reset_day || 1))),
+                cycle_start_date: String(data.cycle_start_date || ''),
+                cycle_reset_at: String(data.cycle_reset_at || ''),
+                last_reset_period: String(data.last_reset_period || ''),
+              };
+              setCycleSettings(synced);
+              saveLocalMonthlyResetSettings(userEmail, synced);
+              onMonthlyResetChange?.(synced);
             }
           }
         })
@@ -106,110 +143,73 @@ export default function Settings({ onLogout, onTransactionAdded }: SettingsProps
     }
   }, [userEmail]);
 
-  // WEBHOOK NOTIFICATION AUTOMATION STATES
-  const [webhookToken, setWebhookToken] = useState<string>('');
-  const [isLoadingToken, setIsLoadingToken] = useState<boolean>(false);
-  const [isResettingToken, setIsResettingToken] = useState<boolean>(false);
-  const [showWebhookToken, setShowWebhookToken] = useState<boolean>(false);
-  const [simAppName, setSimAppName] = useState<string>('GoPay');
-  const [simNotificationText, setSimNotificationText] = useState<string>(
-    'Pembayaran GoPay Rp 35.000 di Ayam Geprek Bensu berhasil'
-  );
-  const [isSimulatingWebhook, setIsSimulatingWebhook] = useState<boolean>(false);
-  const [lastParsedWebhook, setLastParsedWebhook] = useState<WebhookParsedTransaction | null>(null);
-
   // BIRTHDAY POSTER & EMAIL TEST STATES
   const [isTestingBirthday, setIsTestingBirthday] = useState<boolean>(false);
   const [isBirthdayPreviewOpen, setIsBirthdayPreviewOpen] = useState<boolean>(false);
   const [previewBirthdayWish, setPreviewBirthdayWish] = useState<string>('');
   const [previewPosterUrl, setPreviewPosterUrl] = useState<string>('');
 
-  const webhookUrl =
-    typeof window !== 'undefined'
-      ? `${window.location.origin}/api/webhook/notification`
-      : '/api/webhook/notification';
-
-  React.useEffect(() => {
-    if (!userEmail) return;
-    setIsLoadingToken(true);
-    fetchOrCreateWebhookToken(userEmail)
-      .then((tok) => {
-        if (tok) setWebhookToken(tok);
-      })
-      .catch((err) => console.warn('Failed to initialize webhook token:', err))
-      .finally(() => setIsLoadingToken(false));
-  }, [userEmail]);
-
-  const handleCopyText = async (value: string, label: string) => {
-    if (!value) {
-      toast.error(t('Data belum siap untuk disalin.', 'Data is not ready to copy.'));
-      return;
-    }
+  const handleToggleMonthlyReset = async () => {
+    if (!userEmail || isSavingCycle) return;
+    setIsSavingCycle(true);
+    const nextEnabled = !cycleSettings.monthly_reset_enabled;
     try {
-      await navigator.clipboard.writeText(value);
-      toast.success(t(`${label} berhasil disalin!`, `${label} copied!`));
-    } catch {
-      toast.error(t(`Gagal menyalin ${label}.`, `Failed to copy ${label}.`));
+      const updated = await updateMonthlyResetSettingsAPI(userEmail, nextEnabled, cycleSettings.monthly_reset_day || 1);
+      setCycleSettings(updated);
+      onMonthlyResetChange?.(updated);
+      toast.success(
+        nextEnabled
+          ? t(
+              `Siklus & Reset Bulanan AKTIF (reset tiap tanggal ${updated.monthly_reset_day}).`,
+              `Monthly Balance Cycle ON (resets on day ${updated.monthly_reset_day}).`
+            )
+          : t(
+              'Siklus & Reset Bulanan NONAKTIF. Saldo kembali menghitung seluruh riwayat.',
+              'Monthly Balance Cycle OFF. Balance now includes all-time history.'
+            )
+      );
+    } catch (err: any) {
+      toast.error(err?.message || t('Gagal mengubah siklus bulanan.', 'Failed to update monthly cycle.'));
+    } finally {
+      setIsSavingCycle(false);
     }
   };
 
-  const handleResetWebhookToken = async () => {
-    if (!userEmail || isResettingToken) return;
-    setIsResettingToken(true);
+  const handleChangeResetDay = async (nextDay: number) => {
+    if (!userEmail || isSavingCycle) return;
+    setIsSavingCycle(true);
     try {
-      const nextToken = await resetWebhookToken(userEmail);
-      setWebhookToken(nextToken);
+      const updated = await updateMonthlyResetSettingsAPI(userEmail, cycleSettings.monthly_reset_enabled, nextDay);
+      setCycleSettings(updated);
+      onMonthlyResetChange?.(updated);
       toast.success(
-        t(
-          'Token webhook berhasil direset! Perbarui token di MacroDroid/Shortcuts kamu.',
-          'Webhook token reset! Update the token in your MacroDroid/Shortcuts automation.'
-        )
+        t(`Tanggal reset siklus diatur ke tanggal ${updated.monthly_reset_day}.`, `Cycle reset day set to day ${updated.monthly_reset_day}.`)
       );
     } catch (err: any) {
-      toast.error(err?.message || t('Gagal mereset token.', 'Failed to reset token.'));
+      toast.error(err?.message || t('Gagal menyimpan tanggal reset.', 'Failed to save reset day.'));
     } finally {
-      setIsResettingToken(false);
+      setIsSavingCycle(false);
     }
   };
 
-  const handleSimulateWebhook = async () => {
-    if (isSimulatingWebhook) return;
-    if (!webhookToken) {
-      toast.error(t('Token webhook belum siap. Muat ulang atau reset token.', 'Webhook token not ready yet.'));
-      return;
-    }
-    if (!simNotificationText.trim()) {
-      toast.error(t('Masukkan teks notifikasi simulasi terlebih dahulu.', 'Please enter a simulated notification text.'));
-      return;
-    }
-
-    setIsSimulatingWebhook(true);
-    setLastParsedWebhook(null);
+  const handleConfirmManualReset = async () => {
+    if (!userEmail || isSavingCycle) return;
+    setIsSavingCycle(true);
     try {
-      const result = await handleNotificationWebhook({
-        token: webhookToken,
-        app_name: simAppName.trim() || 'GoPay',
-        notification_text: simNotificationText.trim(),
-      });
-      setLastParsedWebhook(result.parsed);
-      onTransactionAdded?.(result.transaction);
-      if (typeof window !== 'undefined' && typeof (window as any).triggerTransactionSuccess === 'function') {
-        (window as any).triggerTransactionSuccess(result.currentStreak, result.streakIncreasedToday, {
-          type: result.parsed.jenis === 'pemasukan' ? 'income' : 'expense',
-          amount: result.parsed.nominal,
-          category: result.parsed.kategori,
-        });
-      }
+      const updated = await triggerManualMonthlyResetAPI(userEmail, cycleSettings.monthly_reset_day || 1);
+      setCycleSettings(updated);
+      onMonthlyResetChange?.(updated);
+      setIsResetConfirmModalOpen(false);
       toast.success(
         t(
-          `Transaksi otomatis dicatat: ${result.parsed.catatan} (Rp ${result.parsed.nominal.toLocaleString('id-ID')})`,
-          `Auto-logged: ${result.parsed.catatan} (Rp ${result.parsed.nominal.toLocaleString('id-ID')})`
+          'Saldo Aktif bulan ini berhasil direset ke Rp 0! Semua riwayat lama tetap aman di Riwayat & Analisa.',
+          'Active balance reset to Rp 0! All past transactions remain safe in History & Analysis.'
         )
       );
     } catch (err: any) {
-      toast.error(err?.message || t('Gagal memproses simulasi notifikasi.', 'Failed to simulate notification.'));
+      toast.error(err?.message || t('Gagal mereset saldo.', 'Failed to reset balance.'));
     } finally {
-      setIsSimulatingWebhook(false);
+      setIsSavingCycle(false);
     }
   };
 
@@ -425,7 +425,7 @@ export default function Settings({ onLogout, onTransactionAdded }: SettingsProps
               className="w-full flex flex-col gap-5 !bg-transparent"
             >
               {/* Judul Halaman */}
-              <h1 className="text-2xl sm:text-3xl font-bold text-[#112F58] dark:text-white mb-2 md:mb-4 text-left w-full">
+              <h1 className="text-2xl sm:text-3xl font-bold text-[#0A192F] dark:text-white mb-2 md:mb-4 text-left w-full">
                 {t("Pengaturan", "Settings")}
               </h1>
 
@@ -433,12 +433,12 @@ export default function Settings({ onLogout, onTransactionAdded }: SettingsProps
               <div className="w-full flex flex-col gap-4">
                 <div 
                   onClick={() => setActiveView('profile')}
-                  className="w-full card-mooduit overflow-hidden mb-4 p-0 cursor-pointer hover:bg-slate-100/50 dark:hover:bg-slate-800/50 transition-all duration-200"
+                  className="w-full card-mooduit overflow-hidden mb-4 p-0 cursor-pointer border border-[#CBD5E1] dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 transition-all duration-200"
                 >
-                  <div className="p-4 d-flex align-items-center justify-content-between bg-light bg-opacity-50 min-w-0 w-full overflow-hidden">
+                  <div className="p-4 d-flex align-items-center justify-content-between bg-white dark:bg-slate-800 min-w-0 w-full overflow-hidden">
                     <div style={{ display: 'flex', alignItems: 'center', gap: '16px', minWidth: 0, flex: 1, overflow: 'hidden' }}>
                       {/* Kunci Bulat Sempurna (Anti-Melar) */}
-                      <div style={{ width: '60px', height: '60px', flexShrink: 0, borderRadius: '50%', overflow: 'hidden', border: '2px solid #e2e8f0' }}>
+                      <div style={{ width: '60px', height: '60px', flexShrink: 0, borderRadius: '50%', overflow: 'hidden', border: '2px solid #CBD5E1' }}>
                         <img 
                           src={currentAvatar} 
                           alt="Profile" 
@@ -447,22 +447,22 @@ export default function Settings({ onLogout, onTransactionAdded }: SettingsProps
                       </div>
                       <div className="min-w-0 flex-1 overflow-hidden" style={{ minWidth: 0, overflow: 'hidden' }}>
                         <h2 
-                          className="truncate text-base sm:text-lg font-bold text-[#112F58] dark:text-white mb-0.5"
+                          className="truncate text-base sm:text-lg font-bold text-[#0A192F] dark:text-white mb-0.5"
                         >
                           {userName}
                         </h2>
                         <p 
-                          className="truncate text-xs sm:text-sm text-slate-500 dark:text-slate-400 mb-0 font-medium"
+                          className="truncate text-xs sm:text-sm text-[#334155] dark:text-[#CBD5E1] mb-0 font-semibold"
                         >
                           {userEmail}
                         </p>
                       </div>
                     </div>
-                    <button className="btn btn-light btn-sm rounded-circle p-2 flex-shrink-0"><ChevronRight size={18} /></button>
+                    <button className="btn btn-light btn-sm rounded-circle p-2 flex-shrink-0 text-[#0A192F] dark:text-white"><ChevronRight size={18} /></button>
                   </div>
                 </div>
 
-                <h2 className="font-bold text-slate-500 dark:text-slate-400 text-xs sm:text-sm uppercase tracking-wider mb-3 px-2">{t("Aplikasi", "Application")}</h2>
+                <h2 className="font-bold text-[#334155] dark:text-[#CBD5E1] text-xs sm:text-sm uppercase tracking-wider mb-3 px-2">{t("Aplikasi", "Application")}</h2>
                 
                 {/* Container Mode Gelap Berbentuk Kapsul/Pil Halus Standalone */}
                 <div style={{
@@ -623,221 +623,219 @@ export default function Settings({ onLogout, onTransactionAdded }: SettingsProps
                   </div>
                 </div>
 
-                {/* FITUR 1: OTOMATISASI CATAT TRANSAKSI (WEBHOOK HP) */}
-                <h2 className="font-bold text-slate-500 dark:text-slate-400 text-xs sm:text-sm uppercase tracking-wider mb-1 px-2">
-                  {t("Otomatisasi Notifikasi HP", "Mobile Notification Automation")}
+                {/* SIKLUS & RESET UANG BULANAN */}
+                <h2 className="font-bold text-[#334155] dark:text-[#CBD5E1] text-xs sm:text-sm uppercase tracking-wider mb-1 px-2">
+                  {t("Siklus & Reset Uang Bulanan", "Monthly Cycle & Balance Reset")}
                 </h2>
-                <div className="w-full card-mooduit p-4 sm:p-5 mb-4 border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 rounded-2xl flex flex-col gap-4">
+                <div className="w-full card-mooduit p-4 sm:p-5 mb-4 border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-800 rounded-2xl flex flex-col gap-4 relative overflow-visible">
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-start gap-3 min-w-0">
-                      <div className="w-10 h-10 rounded-xl bg-[#112F58] text-[#B9AB8C] flex items-center justify-center shrink-0">
-                        <Link2 size={20} />
+                      <div className="w-10 h-10 rounded-xl bg-[#112F58] text-white flex items-center justify-center shrink-0">
+                        <Calendar size={20} />
                       </div>
                       <div className="min-w-0">
-                        <h3 className="text-base sm:text-lg font-extrabold text-[#112F58] dark:text-white m-0">
-                          🔗 {t("Otomatisasi Catat Transaksi (Webhook HP)", "Auto-Log Transactions (Mobile Webhook)")}
+                        <h3 className="text-base sm:text-lg font-extrabold text-[#0A192F] dark:text-white m-0">
+                          {t("Siklus & Reset Uang Bulanan", "Monthly Cycle & Balance Reset")}
                         </h3>
-                        <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1 mb-0">
+                        <p className="text-xs sm:text-sm font-medium text-[#334155] dark:text-[#CBD5E1] mt-1 mb-0">
                           {t(
-                            "Hubungkan notifikasi GoPay, OVO, DANA, atau m-Banking dari HP agar otomatis dicatat oleh AI MOODUIT.",
-                            "Connect GoPay, OVO, DANA, or mobile banking notifications so MOODUIT AI logs them automatically."
+                            "Atur tanggal reset saldo aktif setiap bulan (misal tanggal gajian). Riwayat lama tetap aman tersimpan di Riwayat, Analisa, & AI.",
+                            "Set a monthly active balance reset day (e.g., payday). Past records stay intact in History, Analysis & AI."
                           )}
                         </p>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Webhook URL */}
-                  <div className="flex flex-col gap-1.5">
-                    <label className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                      {t("URL Webhook MOODUIT", "MOODUIT Webhook URL")}
-                    </label>
-                    <div className="flex flex-col sm:flex-row gap-2">
-                      <input
-                        type="text"
-                        readOnly
-                        value={webhookUrl}
-                        className="flex-1 px-3 py-2.5 text-xs sm:text-sm font-mono bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-[#112F58] dark:text-slate-200"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => handleCopyText(webhookUrl, t("URL Webhook", "Webhook URL"))}
-                        className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#112F58] text-white font-bold text-xs sm:text-sm whitespace-nowrap shrink-0 border-0 cursor-pointer hover:bg-[#1a4175] transition-colors"
-                      >
-                        <Copy size={15} />
-                        <span>{t("Salin URL Webhook", "Copy Webhook URL")}</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Webhook Secret Token */}
-                  <div className="flex flex-col gap-1.5">
-                    <label className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                      {t("Token Rahasia Webhook", "Secret Webhook Token")}
-                    </label>
-                    <div className="flex flex-col sm:flex-row gap-2">
-                      <div className="relative flex-1 flex items-center">
-                        <input
-                          type={showWebhookToken ? "text" : "password"}
-                          readOnly
-                          value={isLoadingToken ? "Memuat token..." : webhookToken || ""}
-                          className="w-full pl-3 pr-10 py-2.5 text-xs sm:text-sm font-mono bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-[#112F58] dark:text-slate-200"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowWebhookToken((prev) => !prev)}
-                          className="absolute right-2.5 text-slate-400 hover:text-[#112F58] dark:hover:text-white bg-transparent border-0 cursor-pointer p-1"
-                          aria-label={t("Tampilkan/Sembunyikan Token", "Toggle Token Visibility")}
-                        >
-                          {showWebhookToken ? <EyeOff size={16} /> : <Eye size={16} />}
-                        </button>
-                      </div>
-                      <div className="flex gap-2 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => handleCopyText(webhookToken, t("Token", "Token"))}
-                          disabled={!webhookToken}
-                          className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#B9AB8C] text-[#112F58] font-extrabold text-xs sm:text-sm whitespace-nowrap shrink-0 border-0 cursor-pointer hover:opacity-90 disabled:opacity-50"
-                        >
-                          <Copy size={15} />
-                          <span>{t("Salin Token", "Copy Token")}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleResetWebhookToken}
-                          disabled={isResettingToken}
-                          className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-[#112F58] dark:text-white font-bold text-xs sm:text-sm whitespace-nowrap shrink-0 border border-slate-200 dark:border-slate-600 cursor-pointer hover:bg-slate-200 dark:hover:bg-slate-600 disabled:opacity-50"
-                        >
-                          <RefreshCw size={15} className={isResettingToken ? "animate-spin" : ""} />
-                          <span>{t("Reset Token", "Reset Token")}</span>
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Panduan 3 Langkah MacroDroid / iOS Shortcuts */}
-                  <div className="rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700 p-3.5 text-left">
-                    <div className="flex items-center gap-2 text-xs sm:text-sm font-extrabold text-[#112F58] dark:text-[#D8C9A7] mb-2">
-                      <Smartphone size={16} />
-                      <span>{t("Panduan Cepat 3 Langkah (MacroDroid / iOS Shortcuts)", "Quick 3-Step Guide (MacroDroid / iOS Shortcuts)")}</span>
-                    </div>
-                    <ol className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 space-y-1.5 pl-4 m-0 leading-relaxed">
-                      <li>
-                        <strong>1. {t("Trigger Notifikasi", "Notification Trigger")}:</strong>{" "}
-                        {t(
-                          "Di MacroDroid (Android) pilih Trigger 'Notification Received' untuk GoPay, OVO, DANA, atau m-Banking. Di iOS Shortcuts gunakan Automation 'Transaction / Message'.",
-                          "In MacroDroid (Android) set Trigger 'Notification Received' for GoPay, OVO, DANA, or banking apps. On iOS Shortcuts use Automation."
-                        )}
-                      </li>
-                      <li>
-                        <strong>2. {t("Action HTTP POST", "HTTP POST Action")}:</strong>{" "}
-                        {t(
-                          "Pilih Action 'HTTP Request', metode POST, Content-Type: application/json, lalu tempel URL Webhook di atas.",
-                          "Choose 'HTTP Request' action, method POST, Content-Type: application/json, and paste the Webhook URL above."
-                        )}
-                      </li>
-                      <li>
-                        <strong>3. {t("Isi Body JSON", "JSON Body Payload")}:</strong>{" "}
-                        {t("Kirim JSON berikut pada body request:", "Send the following JSON body:")}
-                        <pre className="mt-1.5 p-2.5 rounded-lg bg-[#0A192F] text-[#D8C9A7] text-[11px] font-mono overflow-x-auto m-0">
-{`{
-  "token": "${webhookToken ? webhookToken.slice(0, 12) + "..." : "TOKEN_KAMU"}",
-  "app_name": "{not_app_name}",
-  "notification_text": "{not_text}"
-}`}
-                        </pre>
-                      </li>
-                    </ol>
-                  </div>
-
-                  {/* Tes Simulasi Notifikasi */}
-                  <div className="rounded-xl border border-[#B9AB8C]/60 bg-[#B9AB8C]/10 dark:bg-slate-900/50 p-3.5 flex flex-col gap-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs sm:text-sm font-extrabold text-[#112F58] dark:text-[#D8C9A7]">
-                        ⚡ {t("Tes Simulasi Notifikasi", "Test Notification Simulation")}
-                      </span>
-                      <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                        Gemini AI Parser
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                      <div className="sm:col-span-1">
-                        <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
-                          {t("Nama Aplikasi", "App Name")}
-                        </label>
-                        <input
-                          type="text"
-                          value={simAppName}
-                          onChange={(e) => setSimAppName(e.target.value)}
-                          placeholder="GoPay"
-                          className="w-full px-3 py-2 text-xs sm:text-sm bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-[#112F58] dark:text-white"
-                        />
-                      </div>
-                      <div className="sm:col-span-2">
-                        <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
-                          {t("Teks Notifikasi HP", "Phone Notification Text")}
-                        </label>
-                        <input
-                          type="text"
-                          value={simNotificationText}
-                          onChange={(e) => setSimNotificationText(e.target.value)}
-                          placeholder="Pembayaran GoPay Rp 35.000 di Ayam Geprek Bensu berhasil"
-                          className="w-full px-3 py-2 text-xs sm:text-sm bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-[#112F58] dark:text-white"
-                        />
                       </div>
                     </div>
 
                     <button
                       type="button"
-                      onClick={handleSimulateWebhook}
-                      disabled={isSimulatingWebhook || !webhookToken}
-                      className="w-full py-2.5 px-4 rounded-xl bg-[#112F58] hover:bg-[#1a4175] text-white font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 border-0 cursor-pointer transition-colors disabled:opacity-60"
+                      role="switch"
+                      aria-checked={cycleSettings.monthly_reset_enabled}
+                      disabled={isSavingCycle}
+                      onClick={handleToggleMonthlyReset}
+                      className="flex-shrink-0 border-0 cursor-pointer transition-colors"
+                      style={{
+                        position: 'relative',
+                        width: '3.5rem',
+                        height: '1.85rem',
+                        display: 'flex',
+                        alignItems: 'center',
+                        backgroundColor: cycleSettings.monthly_reset_enabled ? '#112F58' : '#CBD5E1',
+                        borderRadius: '9999px',
+                        padding: '0.25rem',
+                      }}
                     >
-                      {isSimulatingWebhook ? (
-                        <>
-                          <Loader2 size={16} className="animate-spin" />
-                          <span>{t("Memproses AI & Mencatat...", "Parsing with AI & Saving...")}</span>
-                        </>
-                      ) : (
-                        <>
-                          <Send size={15} />
-                          <span>{t("Uji Parsing & Catat Otomatis", "Test Parse & Auto-Log")}</span>
-                        </>
-                      )}
+                      <span
+                        style={{
+                          width: '1.35rem',
+                          height: '1.35rem',
+                          backgroundColor: '#FFFFFF',
+                          borderRadius: '9999px',
+                          boxShadow: '0 2px 4px rgba(0,0,0,0.2)',
+                          transform: cycleSettings.monthly_reset_enabled ? 'translateX(1.65rem)' : 'translateX(0)',
+                          transition: 'transform 0.25s ease',
+                        }}
+                      />
                     </button>
+                  </div>
 
-                    {lastParsedWebhook && (
-                      <div className="rounded-xl bg-white dark:bg-slate-800 border border-emerald-200 dark:border-emerald-800 p-3 flex flex-col gap-1 text-left">
-                        <div className="flex items-center gap-1.5 text-xs font-extrabold text-emerald-700 dark:text-emerald-400">
-                          <CheckCircle2 size={15} />
-                          <span>{t("Berhasil Dicatat ke Riwayat Transaksi!", "Successfully Logged to Transaction History!")}</span>
-                        </div>
-                        <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs mt-1 text-slate-700 dark:text-slate-200">
-                          <div>
-                            <span className="text-slate-400">{t("Jenis", "Type")}:</span>{" "}
-                            <strong className="capitalize">{lastParsedWebhook.jenis}</strong>
-                          </div>
-                          <div className="font-mono tabular-nums">
-                            <span className="text-slate-400 font-sans">{t("Nominal", "Amount")}:</span>{" "}
-                            <strong>Rp {lastParsedWebhook.nominal.toLocaleString("id-ID")}</strong>
-                          </div>
-                          <div>
-                            <span className="text-slate-400">{t("Kategori", "Category")}:</span>{" "}
-                            <strong>{lastParsedWebhook.kategori}</strong>
-                          </div>
-                          <div>
-                            <span className="text-slate-400">{t("Catatan", "Note")}:</span>{" "}
-                            <strong>{lastParsedWebhook.catatan}</strong>
-                          </div>
-                        </div>
-                      </div>
-                    )}
+                  {/* Status Siklus */}
+                  <div className="rounded-xl p-3.5 border border-[#CBD5E1] dark:border-slate-600 bg-slate-50 dark:bg-[#0F172A] text-left">
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <span className="text-xs sm:text-sm font-extrabold text-[#0A192F] dark:text-white">
+                        {cycleSettings.monthly_reset_enabled
+                          ? t("Status: Siklus Bulanan AKTIF", "Status: Monthly Cycle ON")
+                          : t("Status: Mode Normal (Semua Waktu)", "Status: Normal Mode (All-Time)")}
+                      </span>
+                      <span
+                        className={`text-xs font-extrabold px-2.5 py-0.5 rounded-full ${
+                          cycleSettings.monthly_reset_enabled
+                            ? 'bg-[#047857] text-white'
+                            : 'bg-[#334155] text-white'
+                        }`}
+                      >
+                        {cycleSettings.monthly_reset_enabled ? 'ON' : 'OFF'}
+                      </span>
+                    </div>
+                    <p className="text-xs sm:text-sm text-[#334155] dark:text-[#CBD5E1] m-0 font-medium leading-relaxed">
+                      {cycleSettings.monthly_reset_enabled
+                        ? t(
+                            `Saldo Aktif saat ini menghitung transaksi sejak ${cycleSettings.cycle_start_date || '-'} (reset otomatis tiap tanggal ${cycleSettings.monthly_reset_day}).`,
+                            `Active balance counts transactions since ${cycleSettings.cycle_start_date || '-'} (auto-resets on day ${cycleSettings.monthly_reset_day}).`
+                          )
+                        : t(
+                            "Aktifkan toggle di atas jika ingin saldo aktif dimulai ulang Rp 0 setiap tanggal tertentu tiap bulan.",
+                            "Enable the toggle above to restart active balance from Rp 0 on a chosen day each month."
+                          )}
+                    </p>
+                  </div>
+
+                  {/* Pilih Tanggal Reset & Tombol Manual */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                    <div className="flex flex-col gap-1.5 text-left relative" ref={resetCalendarRef}>
+                      <label
+                        id="monthly_reset_day_label"
+                        className="text-xs sm:text-sm font-bold text-[#0A192F] dark:text-white"
+                      >
+                        {t("Tanggal Reset Bulanan (1–28)", "Monthly Reset Day (1–28)")}
+                      </label>
+
+                      <button
+                        type="button"
+                        aria-labelledby="monthly_reset_day_label"
+                        aria-haspopup="dialog"
+                        aria-expanded={isResetCalendarOpen}
+                        disabled={isSavingCycle}
+                        onClick={() => setIsResetCalendarOpen((prev) => !prev)}
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#CBD5E1] dark:border-slate-600 bg-white dark:bg-[#0F172A] text-[#0A192F] dark:text-white font-semibold text-sm flex items-center justify-between gap-2 cursor-pointer transition-all hover:border-[#112F58] dark:hover:border-sky-400 focus:outline-none focus:ring-2 focus:ring-[#112F58]"
+                      >
+                        <span className="flex items-center gap-2 min-w-0 truncate">
+                          <Calendar size={16} className="shrink-0 text-[#0A192F] dark:text-[#B9AB8C]" />
+                          <span className="truncate tabular-nums">
+                            {t(`Tanggal ${cycleSettings.monthly_reset_day} setiap bulan`, `Day ${cycleSettings.monthly_reset_day} of every month`)}
+                          </span>
+                        </span>
+                        <ChevronDown
+                          size={16}
+                          className={`shrink-0 text-[#334155] dark:text-[#CBD5E1] transition-transform duration-200 ${
+                            isResetCalendarOpen ? 'rotate-180' : ''
+                          }`}
+                        />
+                      </button>
+
+                      <AnimatePresence>
+                        {isResetCalendarOpen && (
+                          <motion.div
+                            role="dialog"
+                            aria-label={t("Pilih Tanggal Reset 1 sampai 28", "Pick Reset Date 1 to 28")}
+                            initial={{ opacity: 0, y: 6, scale: 0.98 }}
+                            animate={{ opacity: 1, y: 0, scale: 1 }}
+                            exit={{ opacity: 0, y: 6, scale: 0.98 }}
+                            transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                            className="absolute left-0 top-full mt-2 z-50 w-full max-w-[340px] md:w-[356px] md:max-w-none rounded-2xl bg-white dark:bg-slate-800 border border-[#CBD5E1] dark:border-slate-600 shadow-xl p-3.5 md:p-4"
+                          >
+                            <div className="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-[#CBD5E1] dark:border-slate-700">
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <div className="w-8 h-8 md:w-9 md:h-9 rounded-lg bg-[#112F58] text-white flex items-center justify-center shrink-0">
+                                  <Calendar size={16} />
+                                </div>
+                                <div className="min-w-0">
+                                  <div className="text-xs md:text-sm font-extrabold text-[#0A192F] dark:text-white leading-tight truncate">
+                                    {t("Pilih Tanggal Reset", "Select Reset Date")}
+                                  </div>
+                                  <div className="text-[11px] md:text-xs font-semibold text-[#334155] dark:text-[#CBD5E1] leading-tight mt-0.5">
+                                    {t("Tanggal 1 – 28 tiap bulan", "Days 1 – 28 monthly")}
+                                  </div>
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => setIsResetCalendarOpen(false)}
+                                aria-label={t("Tutup kalender", "Close calendar")}
+                                className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-700 text-[#0A192F] dark:text-white border-0 flex items-center justify-center cursor-pointer hover:bg-slate-200 dark:hover:bg-slate-600 p-0 shrink-0"
+                              >
+                                <X size={16} />
+                              </button>
+                            </div>
+
+                            <div className="grid grid-cols-7 gap-1.5 md:gap-2">
+                              {Array.from({ length: 28 }, (_, i) => i + 1).map((dayNum) => {
+                                const isSelected = cycleSettings.monthly_reset_day === dayNum;
+                                const isToday = new Date().getDate() === dayNum;
+                                return (
+                                  <button
+                                    key={dayNum}
+                                    type="button"
+                                    disabled={isSavingCycle}
+                                    onClick={() => {
+                                      setIsResetCalendarOpen(false);
+                                      if (dayNum !== cycleSettings.monthly_reset_day) {
+                                        handleChangeResetDay(dayNum);
+                                      }
+                                    }}
+                                    aria-label={t(`Tanggal ${dayNum}`, `Day ${dayNum}`)}
+                                    aria-pressed={isSelected}
+                                    className={`h-9 md:h-10 w-full rounded-lg text-xs md:text-sm font-semibold tabular-nums flex items-center justify-center cursor-pointer transition-all p-0 ${
+                                      isSelected
+                                        ? 'bg-[#112F58] text-white border-0 shadow-sm'
+                                        : isToday
+                                          ? 'bg-[#B9AB8C] text-[#0A192F] border border-[#0A192F]/30 hover:brightness-95'
+                                          : 'bg-slate-50 dark:bg-[#0F172A] text-[#0A192F] dark:text-white border border-[#CBD5E1] dark:border-slate-700 hover:bg-[#B9AB8C]/40 dark:hover:bg-slate-700'
+                                    }`}
+                                  >
+                                    {dayNum}
+                                  </button>
+                                );
+                              })}
+                            </div>
+
+                            <div className="mt-3 pt-2.5 border-t border-[#CBD5E1] dark:border-slate-700 flex items-center justify-between text-[11px] md:text-xs font-semibold text-[#334155] dark:text-[#CBD5E1]">
+                              <span>
+                                {t("Dipilih:", "Selected:")}{' '}
+                                <strong className="text-[#0A192F] dark:text-white tabular-nums">
+                                  {t(`Tgl ${cycleSettings.monthly_reset_day}`, `Day ${cycleSettings.monthly_reset_day}`)}
+                                </strong>
+                              </span>
+                              <span>{t("Aman semua bulan", "Safe every month")}</span>
+                            </div>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={isSavingCycle}
+                      onClick={() => setIsResetConfirmModalOpen(true)}
+                      className="w-full py-2.5 px-4 rounded-xl bg-[#B9AB8C] hover:bg-[#a99b7b] text-[#0A192F] font-semibold text-sm inline-flex items-center justify-center gap-2 border-0 cursor-pointer transition-colors shadow-sm"
+                    >
+                      <RotateCcw size={16} className="text-[#0A192F]" />
+                      <span>{t("Reset Saldo Bulan Ini", "Reset This Month's Balance")}</span>
+                    </button>
                   </div>
                 </div>
 
-                <h2 className="font-bold text-slate-500 dark:text-slate-400 text-xs sm:text-sm uppercase tracking-wider mb-3 px-2">{t("Keamanan", "Security")}</h2>
-                <div className="w-full card-mooduit overflow-hidden mb-4 p-0 box-border">
+                <h2 className="font-bold text-[#334155] dark:text-[#CBD5E1] text-xs sm:text-sm uppercase tracking-wider mb-3 px-2">{t("Keamanan", "Security")}</h2>
+                <div className="w-full card-mooduit overflow-hidden mb-4 p-0 box-border border border-[#CBD5E1] dark:border-slate-700">
                   <div className="list-group list-group-flush border-0">
                     {/* Keamanan Akun */}
                     <button 
@@ -855,10 +853,10 @@ export default function Settings({ onLogout, onTransactionAdded }: SettingsProps
                       <div className="privacy-left d-flex align-items-center gap-3 flex-grow-1 min-w-0 overflow-hidden" style={{ minWidth: 0 }}>
                         <div className="privacy-icon-wrapper flex-shrink-0"><Lock size={20} /></div>
                         <div className="text-left min-w-0 flex-1">
-                          <span className="privacy-text truncate font-bold text-slate-800 dark:text-slate-100 block text-sm sm:text-base" style={{ margin: 0 }}>
+                          <span className="privacy-text truncate font-bold text-[#0A192F] dark:text-white block text-sm sm:text-base" style={{ margin: 0 }}>
                             {t("Keamanan Akun", "Account Security")}
                           </span>
-                          <span className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 block mt-0.5 truncate">
+                          <span className="text-xs sm:text-sm font-medium text-[#334155] dark:text-[#CBD5E1] block mt-0.5 truncate">
                             {t("Kata sandi, email, dan proteksi akun", "Password, email, and account protection")}
                           </span>
                         </div>
@@ -876,10 +874,10 @@ export default function Settings({ onLogout, onTransactionAdded }: SettingsProps
                       <div className="privacy-left d-flex align-items-center gap-3 flex-grow-1 min-w-0 overflow-hidden" style={{ minWidth: 0 }}>
                         <div className="privacy-icon-wrapper flex-shrink-0"><Shield size={20} /></div>
                         <div className="text-left min-w-0 flex-1">
-                          <span className="privacy-text truncate font-bold text-slate-800 dark:text-slate-100 block text-sm sm:text-base" style={{ margin: 0 }}>
+                          <span className="privacy-text truncate font-bold text-[#0A192F] dark:text-white block text-sm sm:text-base" style={{ margin: 0 }}>
                             {t("Privasi & Keamanan", "Privacy & Security")}
                           </span>
-                          <span className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 block mt-0.5 truncate">
+                          <span className="text-xs sm:text-sm font-medium text-[#334155] dark:text-[#CBD5E1] block mt-0.5 truncate">
                             {t("Aturan & enkripsi perlindungan data", "Data protection rules & encryption")}
                           </span>
                         </div>
@@ -1033,16 +1031,16 @@ export default function Settings({ onLogout, onTransactionAdded }: SettingsProps
                 type="button"
                 onClick={handleTestBirthdayCelebration}
                 disabled={isTestingBirthday}
-                className="w-full py-3.5 px-4 rounded-full font-bold text-sm sm:text-base inline-flex items-center justify-center gap-2 border-2 border-[#B9AB8C] bg-[#B9AB8C]/15 hover:bg-[#B9AB8C]/25 text-[#112F58] dark:text-[#D8C9A7] cursor-pointer transition-all disabled:opacity-60"
+                className="w-full py-3.5 px-4 rounded-full font-semibold text-sm sm:text-base inline-flex items-center justify-center gap-2 border-2 border-[#B9AB8C] bg-[#B9AB8C] hover:bg-[#aa9c7d] text-[#0A192F] cursor-pointer transition-all"
               >
                 {isTestingBirthday ? (
                   <>
-                    <Loader2 size={18} className="animate-spin" />
+                    <Loader2 size={18} className="animate-spin text-[#0A192F]" />
                     <span>{t("Menyiapkan Poster & Email...", "Preparing Poster & Email...")}</span>
                   </>
                 ) : (
                   <>
-                    <Gift size={18} />
+                    <Gift size={18} className="text-[#0A192F]" />
                     <span>{t("Tes Kirim Email & Lihat Poster Ultah", "Test Send Email & View Birthday Poster")}</span>
                   </>
                 )}
@@ -1314,13 +1312,13 @@ export default function Settings({ onLogout, onTransactionAdded }: SettingsProps
                             type={showOld ? "text" : "password"} 
                             value={oldPassword}
                             onChange={(e) => setOldPassword(e.target.value)}
-                            className="w-full px-4 py-3.5 bg-white border border-gray-300 rounded-xl text-gray-900 font-medium placeholder:text-gray-500 placeholder:font-normal focus:outline-none focus:ring-2 focus:ring-[#001F3F] focus:border-transparent transition-all text-sm sm:text-base"
+                            className="w-full px-4 py-3.5 bg-white dark:bg-[#0F172A] border border-[#CBD5E1] dark:border-slate-600 rounded-xl text-[#0A192F] dark:text-white font-medium placeholder:text-[#334155] dark:placeholder:text-[#CBD5E1] placeholder:font-normal focus:outline-none focus:ring-2 focus:ring-[#112F58] focus:border-transparent transition-all text-sm sm:text-base"
                             placeholder={t("Masukkan kata sandi lama", "Enter old password")}
                           />
                           <button 
                             type="button"
                             onClick={() => setShowOld(!showOld)}
-                            className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 cursor-pointer flex items-center justify-center border-0 bg-transparent"
+                            className="absolute right-3 top-1/2 -translate-y-1/2 text-[#334155] dark:text-[#CBD5E1] hover:text-[#0A192F] dark:hover:text-white cursor-pointer flex items-center justify-center border-0 bg-transparent"
                           >
                             {showOld ? <EyeOff size={18} /> : <Eye size={18} />}
                           </button>
@@ -1336,13 +1334,13 @@ export default function Settings({ onLogout, onTransactionAdded }: SettingsProps
                           type={showNew ? "text" : "password"} 
                           value={newPassword}
                           onChange={(e) => setNewPassword(e.target.value)}
-                          className="w-full px-4 py-3.5 bg-white border border-gray-300 rounded-xl text-gray-900 font-medium placeholder:text-gray-500 placeholder:font-normal focus:outline-none focus:ring-2 focus:ring-[#001F3F] focus:border-transparent transition-all text-sm sm:text-base"
+                          className="w-full px-4 py-3.5 bg-white dark:bg-[#0F172A] border border-[#CBD5E1] dark:border-slate-600 rounded-xl text-[#0A192F] dark:text-white font-medium placeholder:text-[#334155] dark:placeholder:text-[#CBD5E1] placeholder:font-normal focus:outline-none focus:ring-2 focus:ring-[#112F58] focus:border-transparent transition-all text-sm sm:text-base"
                           placeholder={t("Masukkan kata sandi baru", "Enter new password")}
                         />
                         <button 
                           type="button"
                           onClick={() => setShowNew(!showNew)}
-                          className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 cursor-pointer flex items-center justify-center border-0 bg-transparent"
+                          className="absolute right-3 top-1/2 -translate-y-1/2 text-[#334155] dark:text-[#CBD5E1] hover:text-[#0A192F] dark:hover:text-white cursor-pointer flex items-center justify-center border-0 bg-transparent"
                         >
                           {showNew ? <EyeOff size={18} /> : <Eye size={18} />}
                         </button>
@@ -1357,13 +1355,13 @@ export default function Settings({ onLogout, onTransactionAdded }: SettingsProps
                           type={showConfirm ? "text" : "password"} 
                           value={confirmPassword}
                           onChange={(e) => setConfirmPassword(e.target.value)}
-                          className="w-full px-4 py-3.5 bg-white border border-gray-300 rounded-xl text-gray-900 font-medium placeholder:text-gray-500 placeholder:font-normal focus:outline-none focus:ring-2 focus:ring-[#001F3F] focus:border-transparent transition-all text-sm sm:text-base"
+                          className="w-full px-4 py-3.5 bg-white dark:bg-[#0F172A] border border-[#CBD5E1] dark:border-slate-600 rounded-xl text-[#0A192F] dark:text-white font-medium placeholder:text-[#334155] dark:placeholder:text-[#CBD5E1] placeholder:font-normal focus:outline-none focus:ring-2 focus:ring-[#112F58] focus:border-transparent transition-all text-sm sm:text-base"
                           placeholder={t("Ulangi kata sandi baru", "Repeat new password")}
                         />
                         <button 
                           type="button"
                           onClick={() => setShowConfirm(!showConfirm)}
-                          className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 cursor-pointer flex items-center justify-center border-0 bg-transparent"
+                          className="absolute right-3 top-1/2 -translate-y-1/2 text-[#334155] dark:text-[#CBD5E1] hover:text-[#0A192F] dark:hover:text-white cursor-pointer flex items-center justify-center border-0 bg-transparent"
                         >
                           {showConfirm ? <EyeOff size={18} /> : <Eye size={18} />}
                         </button>
@@ -1585,6 +1583,80 @@ export default function Settings({ onLogout, onTransactionAdded }: SettingsProps
                   type="button"
                 >
                   {t("Paham, Terima Kasih!", "Got It, Thanks!")}
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+        {/* Modal Konfirmasi Reset Saldo Bulan Ini */}
+        {isResetConfirmModalOpen && (
+          <div className="security-modal-overlay">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="security-modal-backdrop"
+              onClick={() => !isSavingCycle && setIsResetConfirmModalOpen(false)}
+            />
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0, y: 15 }}
+              animate={{ scale: 1, opacity: 1, y: 0 }}
+              exit={{ scale: 0.95, opacity: 0, y: 15 }}
+              transition={{ type: "spring", duration: 0.35, bounce: 0.2 }}
+              className="security-modal-content"
+            >
+              <div className="security-modal-header">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-[#B9AB8C] text-[#0A192F] flex items-center justify-center shrink-0">
+                    <AlertTriangle size={20} />
+                  </div>
+                  <h3 className="security-modal-title text-lg font-bold m-0">
+                    {t("Reset Saldo Bulan Ini?", "Reset This Month's Balance?")}
+                  </h3>
+                </div>
+                <button
+                  onClick={() => !isSavingCycle && setIsResetConfirmModalOpen(false)}
+                  className="security-modal-close"
+                  type="button"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div className="security-modal-body text-left">
+                <p className="text-sm sm:text-base font-medium text-[#0A192F] dark:text-white leading-relaxed mb-3">
+                  {t(
+                    "Saldo Aktif di Beranda akan dihitung ulang mulai Rp 0 sejak saat ini (dan mode Siklus Bulanan akan aktif).",
+                    "Active Balance on Home will restart from Rp 0 starting now (and Monthly Cycle mode will be enabled)."
+                  )}
+                </p>
+                <div className="rounded-xl p-3.5 border border-[#CBD5E1] dark:border-slate-600 bg-slate-50 dark:bg-[#0F172A]">
+                  <p className="text-xs sm:text-sm font-semibold text-[#334155] dark:text-[#CBD5E1] m-0 leading-relaxed">
+                    {t(
+                      "Tenang! Semua transaksi lama kamu TIDAK dihapus — seluruhnya tetap tersimpan aman di menu Riwayat, Analisa, serta tetap terbaca oleh MOODUIT AI.",
+                      "Don't worry! None of your past transactions are deleted — they remain safely available in History, Analysis, and readable by MOODUIT AI."
+                    )}
+                  </p>
+                </div>
+              </div>
+
+              <div className="security-modal-footer flex gap-2.5 justify-end">
+                <button
+                  type="button"
+                  disabled={isSavingCycle}
+                  onClick={() => setIsResetConfirmModalOpen(false)}
+                  className="px-5 py-2.5 rounded-xl border border-[#CBD5E1] dark:border-slate-600 bg-white dark:bg-slate-800 text-[#0A192F] dark:text-white font-bold text-sm cursor-pointer"
+                >
+                  {t("Batal", "Cancel")}
+                </button>
+                <button
+                  type="button"
+                  disabled={isSavingCycle}
+                  onClick={handleConfirmManualReset}
+                  className="px-5 py-2.5 rounded-xl border-0 bg-[#112F58] hover:bg-[#0c2240] text-white font-bold text-sm cursor-pointer inline-flex items-center gap-2"
+                >
+                  {isSavingCycle && <Loader2 size={15} className="animate-spin" />}
+                  <span>{t("Ya, Reset Saldo", "Yes, Reset Balance")}</span>
                 </button>
               </div>
             </motion.div>

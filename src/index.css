@@ -1,12 +1,13 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --color-primary: #112F58;
+  --color-primary: #0A192F;
   --color-accent-cream: #B9AB8C;
-  --color-accent-brown: #382718;
+  --color-accent-brown: #0A192F;
   --color-bg-light: #F8F9FA;
   --color-white: #FFFFFF;
-  --color-text-muted: #6C757D;
+  --color-text-muted: #334155;
   
   --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
 
@@ -37,8 +38,8 @@
   --bg-light: #F8F9FA;
   --primary-dark: #112F58;
   --accent-cream: #B9AB8C;
-  --accent-brown: #382718;
-  --sidebar-width: 260px;
+  --accent-brown: #0A192F;
+  --sidebar-width: 248px;
   --mobile-header-height: 64px;
   --mobile-nav-height: 68px;
   --content-max-width: 1280px;
@@ -207,27 +208,27 @@ canvas {
 
 /* Custom CSS Dark Mode definitions */
 .dark {
-  --color-primary: #F1F5F9;
-  --color-accent-cream: #475569;
-  --color-accent-brown: #F1F5F9;
+  --color-primary: #FFFFFF;
+  --color-accent-cream: #B9AB8C;
+  --color-accent-brown: #0A192F;
   --color-bg-light: #0B1329;
   --color-white: #1C2541;
-  --color-text-muted: #94A3B8;
+  --color-text-muted: #CBD5E1;
 
   --bg-light: #0B1329;
   
   background-color: #0B1329 !important;
-  color: #F1F5F9 !important;
+  color: #FFFFFF !important;
 }
 
 .dark body {
   background-color: #0B1329 !important;
-  color: #F1F5F9 !important;
+  color: #FFFFFF !important;
 }
 
 .dark .card-mooduit {
   background: #1C2541 !important;
-  border-color: rgba(255, 255, 255, 0.08) !important;
+  border-color: #334155 !important;
   box-shadow: 0 4px 20px rgba(0,0,0,0.3) !important;
 }
 
@@ -238,6 +239,7 @@ canvas {
 /* Base text overrides inside elements on dark mode */
 .dark .text-primary-mooduit,
 .dark .text-\[\#112F58\],
+.dark .text-\[\#0A192F\],
 .dark .text-\[\#1E293B\],
 .dark .text-\[\#382718\],
 .dark .text-brown-mooduit,
@@ -247,7 +249,7 @@ canvas {
 .dark .text-gray-900,
 .dark .text-black,
 .dark .text-dark {
-  color: #F8FAFC !important;
+  color: #FFFFFF !important;
 }
 
 .dark .text-muted,
@@ -269,6 +271,11 @@ canvas {
   color: #FCD34D !important; /* bright amber */
 }
 
+.text-success {
+  color: #047857 !important;
+}
+
+.dark .text-success,
 .dark .text-emerald-800,
 .dark .text-green-700 {
   color: #34D399 !important; /* bright emerald */
@@ -279,35 +286,34 @@ canvas {
 .dark .bg-gray-100,
 .dark .bg-slate-100,
 .dark .bg-light {
-  background-color: #242F50 !important;
+  background-color: #1E293B !important;
 }
 
 /* Fix mobile header and other ambient background panels */
 .dark .bg-primary-mooduit {
   background-color: #1C2541 !important;
-  color: #F1F5F9 !important;
+  color: #FFFFFF !important;
 }
 
-/* In empty states and wishlists, borders must look elegant */
+/* In empty states and wishlists, borders must look crisp */
 .dark .border,
 .dark .border-dashed,
 .dark .border-gray-100,
 .dark .border-gray-200 {
-  border-color: rgba(255, 255, 255, 0.1) !important;
+  border-color: #334155 !important;
 }
 
 /* Level details in Dana Darurat */
 .dark .locked-level {
   background-color: #12192C !important;
-  border-color: rgba(255,255,255,0.05) !important;
-  opacity: 0.65;
+  border-color: #334155 !important;
 }
 
 /* Make list items seamless in theme */
 .dark .list-group-item {
   background-color: #1C2541 !important;
-  color: #F1F5F9 !important;
-  border-color: rgba(255, 255, 255, 0.1) !important;
+  color: #FFFFFF !important;
+  border-color: #334155 !important;
 }
 
 .dark .list-group-item:hover {
@@ -317,42 +323,42 @@ canvas {
 
 /* Buttons outline configuration */
 .dark .btn-mooduit-outline {
-  border-color: #F1F5F9 !important;
-  color: #F1F5F9 !important;
+  border-color: #FFFFFF !important;
+  color: #FFFFFF !important;
 }
 
 .dark .btn-mooduit-outline:hover {
-  background-color: #F1F5F9 !important;
-  color: #0B1329 !important;
+  background-color: #FFFFFF !important;
+  color: #0A192F !important;
 }
 
 /* Overriding inputs, dropdowns, and textareas */
 .dark input, .dark select, .dark textarea {
-  background-color: #242F50 !important;
-  color: #F1F5F9 !important;
-  border-color: #3B4B74 !important;
+  background-color: #0F172A !important;
+  color: #FFFFFF !important;
+  border-color: #475569 !important;
 }
 
 .dark input::placeholder, 
 .dark textarea::placeholder {
-  color: #94A3B8 !important;
+  color: #CBD5E1 !important;
 }
 
 .dark .card {
   background-color: #1C2541 !important;
-  color: #F1F5F9 !important;
-  border-color: rgba(255, 255, 255, 0.1) !important;
+  color: #FFFFFF !important;
+  border-color: #334155 !important;
 }
 
 .dark .form-label, 
 .dark label {
-  color: #F1F5F9 !important;
+  color: #FFFFFF !important;
 }
 
 .dark .input-group-text {
-  background-color: #1C2541 !important;
-  color: #F1F5F9 !important;
-  border-color: #3B4B74 !important;
+  background-color: #0F172A !important;
+  color: #FFFFFF !important;
+  border-color: #475569 !important;
 }
 
 .dark .input-group-text svg {
@@ -360,8 +366,8 @@ canvas {
 }
 
 .dark option {
-  background-color: #1C2541 !important;
-  color: #F1F5F9 !important;
+  background-color: #0F172A !important;
+  color: #FFFFFF !important;
 }
 
 /* Floating AI and specific chat component overrides */
@@ -410,12 +416,12 @@ canvas {
   border-radius: clamp(18px, 2vw, 24px);
   padding: clamp(1rem, 2vw, 1.5rem);
   box-shadow: 0 4px 20px rgba(0,0,0,0.02);
-  border: 1px solid rgba(0,0,0,0.04);
+  border: 1px solid #CBD5E1;
 }
 
 .btn-mooduit-primary {
   background-color: #112F58 !important;
-  color: white !important;
+  color: #FFFFFF !important;
   border-radius: 16px;
   min-height: 44px;
   padding: 0.75rem clamp(1rem, 2vw, 1.5625rem);
@@ -430,20 +436,20 @@ canvas {
 
 .btn-mooduit-primary:hover, .btn-mooduit-primary:focus, .btn-mooduit-primary:active {
   background-color: #1c457a !important;
-  color: white !important;
+  color: #FFFFFF !important;
   transform: translateY(-1px);
   box-shadow: 0 4px 12px rgba(17, 47, 88, 0.15) !important;
 }
 
 .dark .btn-mooduit-primary {
-  background-color: #3B82F6 !important;
+  background-color: #112F58 !important;
   color: #FFFFFF !important;
 }
 
 .dark .btn-mooduit-primary:hover, .dark .btn-mooduit-primary:focus, .dark .btn-mooduit-primary:active {
-  background-color: #60A5FA !important;
+  background-color: #1c457a !important;
   color: #FFFFFF !important;
-  box-shadow: 0 4px 12px rgba(59, 130, 246, 0.3) !important;
+  box-shadow: 0 4px 12px rgba(17, 47, 88, 0.35) !important;
 }
 
 /* Floating AI toggle button specifically in dark mode */
@@ -501,8 +507,8 @@ canvas {
 }
 
 .ambient-ai-box {
-  background-color: var(--color-accent-cream);
-  color: var(--color-accent-brown);
+  background-color: #B9AB8C;
+  color: #0A192F;
   padding: clamp(1rem, 2vw, 1.25rem);
   border-radius: clamp(16px, 2vw, 20px);
   font-size: var(--text-sm);
@@ -511,7 +517,7 @@ canvas {
   display: flex;
   align-items: flex-start;
   gap: 12px;
-  border: 1px solid rgba(0,0,0,0.05);
+  border: 1px solid #9E8F6E;
 }
 
 .progress-container-mooduit {
@@ -606,13 +612,14 @@ canvas {
 }
 
 .locked-level {
-  opacity: 0.5;
-  background: var(--color-bg-light);
+  background: #F1F5F9;
+  color: #334155;
+  border-color: #CBD5E1;
 }
 
 .sidebar-mooduit {
-  background-color: var(--color-primary);
-  color: white;
+  background-color: #112F58;
+  color: #FFFFFF;
   width: var(--sidebar-width);
   min-height: 100dvh;
   padding: 0;
@@ -625,23 +632,23 @@ canvas {
   border-radius: 12px;
   margin-bottom: 8px;
   font-size: 14px;
-  font-weight: 500;
+  font-weight: 600;
   cursor: pointer;
   display: flex;
   align-items: center;
   gap: 12px;
   transition: all 0.2s;
-  color: rgba(255, 255, 255, 0.7);
+  color: #CBD5E1;
 }
 
 .nav-item-sidebar:hover {
-  background-color: rgba(255, 255, 255, 0.05);
-  color: white;
+  background-color: rgba(255, 255, 255, 0.12);
+  color: #FFFFFF;
 }
 
 .nav-item-sidebar.active {
-  background-color: rgba(255, 255, 255, 0.1);
-  color: white;
+  background-color: rgba(255, 255, 255, 0.18);
+  color: #FFFFFF;
 }
 
 /* --- Application shell and responsive layout --- */
@@ -653,11 +660,13 @@ canvas {
 .app-sidebar {
   width: var(--sidebar-width);
   overscroll-behavior: contain;
+  transition: width 0.25s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .app-content {
   min-width: 0;
   margin-left: 0 !important;
+  transition: width 0.25s cubic-bezier(0.16, 1, 0.3, 1), margin-left 0.25s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .app-content-container {
@@ -670,7 +679,7 @@ canvas {
   width: 100%;
   min-width: 0;
   padding: 0;
-  padding-bottom: calc(var(--mobile-nav-height) + env(safe-area-inset-bottom, 0px) + 1.25rem);
+  padding-bottom: calc(var(--mobile-nav-height) + env(safe-area-inset-bottom, 0px) + 2.25rem);
 }
 
 .app-main :where(.container, .container-fluid) {
@@ -689,26 +698,133 @@ canvas {
   padding-bottom: 0.75rem !important;
 }
 
-.app-bottom-nav {
-  height: calc(var(--mobile-nav-height) + env(safe-area-inset-bottom, 0px));
-  padding-bottom: env(safe-area-inset-bottom, 0px) !important;
+.app-sidebar-header {
+  border: 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
 }
 
-.app-bottom-nav button {
-  min-width: 0;
-  min-height: 44px;
+.app-sidebar-footer {
+  border: 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.app-sidebar-collapse-btn {
+  border-radius: 8px !important;
+  border: 0 !important;
+}
+
+.app-sidebar-item {
+  border-radius: 9999px !important;
+  border: 0 !important;
+}
+
+.app-shell.sidebar-collapsed .app-sidebar-item {
+  border-radius: 12px !important;
+}
+
+.app-sidebar-scan {
+  border-radius: 9999px !important;
+  border: 0 !important;
+  background-color: #B9AB8C !important;
+  color: #0A192F !important;
+}
+
+.app-shell.sidebar-collapsed .app-sidebar-scan {
+  border-radius: 12px !important;
+}
+
+.app-sidebar-scan svg,
+.app-sidebar-scan span {
+  color: #0A192F !important;
+}
+
+.app-bottom-pill {
+  border-radius: 9999px !important;
+  background-color: rgba(255, 255, 255, 0.55) !important;
+  border: 1px solid rgba(255, 255, 255, 0.7) !important;
+  backdrop-filter: blur(24px) saturate(160%);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+}
+
+.dark .app-bottom-pill {
+  background-color: rgba(10, 25, 47, 0.55) !important;
+  border: 1px solid rgba(255, 255, 255, 0.15) !important;
+}
+
+.app-bottom-pill-item,
+.app-bottom-pill-item:hover,
+.app-bottom-pill-item:focus,
+.app-bottom-pill-item:active,
+.app-bottom-pill-item.is-active {
+  background-color: transparent !important;
+  box-shadow: none !important;
+  border: 0 !important;
+  outline: none !important;
+}
+
+.app-bottom-pill-item:not(.is-active):not(:active),
+.app-bottom-pill-item:not(.is-active):not(:active) svg,
+.app-bottom-pill-item:not(.is-active):not(:active) span {
+  color: #64748B !important;
+}
+
+.dark .app-bottom-pill-item:not(.is-active):not(:active),
+.dark .app-bottom-pill-item:not(.is-active):not(:active) svg,
+.dark .app-bottom-pill-item:not(.is-active):not(:active) span {
+  color: #94A3B8 !important;
+}
+
+.app-bottom-pill-item.is-active,
+.app-bottom-pill-item:active,
+.app-bottom-pill-item.is-active svg,
+.app-bottom-pill-item.is-active span,
+.app-bottom-pill-item:active svg,
+.app-bottom-pill-item:active span {
+  color: #112F58 !important;
+}
+
+.dark .app-bottom-pill-item.is-active,
+.dark .app-bottom-pill-item:active,
+.dark .app-bottom-pill-item.is-active svg,
+.dark .app-bottom-pill-item.is-active span,
+.dark .app-bottom-pill-item:active svg,
+.dark .app-bottom-pill-item:active span {
+  color: #FFFFFF !important;
+}
+
+.app-bottom-pill-scan,
+.app-bottom-pill-scan:hover,
+.app-bottom-pill-scan:focus,
+.app-bottom-pill-scan:active {
+  border-radius: 9999px !important;
+  background-color: #B9AB8C !important;
+  color: #0A192F !important;
+  border: 0 !important;
+  outline: none !important;
+}
+
+.app-bottom-pill-scan svg,
+.app-bottom-pill-scan span {
+  color: #0A192F !important;
+}
+
+.app-bottom-pill-scan.is-active,
+.app-bottom-pill-scan:active {
+  box-shadow: 0 0 0 2px #112F58, 0 8px 20px -4px rgba(17, 47, 88, 0.45) !important;
+}
+
+.dark .app-bottom-pill-scan.is-active,
+.dark .app-bottom-pill-scan:active {
+  box-shadow: 0 0 0 2px #FFFFFF, 0 8px 20px -4px rgba(0, 0, 0, 0.65) !important;
 }
 
 .app-bottom-nav-label {
   display: block;
-  max-width: clamp(48px, 16vw, 72px);
-  margin-top: 0.2rem;
-  overflow: hidden;
-  font-size: clamp(0.625rem, 0.57rem + 0.25vw, 0.6875rem);
-  font-weight: 650;
-  line-height: 1.15;
+  margin-top: 0.125rem;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
   text-align: center;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -881,6 +997,10 @@ canvas {
 
 /* Bootstrap's lg breakpoint is 992px; use the same point for the sidebar. */
 @media (min-width: 992px) {
+  .app-shell.sidebar-collapsed {
+    --sidebar-width: 76px;
+  }
+
   .app-content {
     width: calc(100% - var(--sidebar-width)) !important;
     margin-left: var(--sidebar-width) !important;

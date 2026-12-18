@@ -88,31 +88,31 @@ export default function ResetPassword({ token, onClose }: ResetPasswordProps) {
         <div className="p-4 sm:p-5">
           {/* Header */}
           <div className="text-center mb-4">
-            <div className="mx-auto mb-3 flex items-center justify-center w-12 h-12 rounded-full bg-teal-50 dark:bg-teal-950/30 text-teal-600 dark:text-teal-400">
+            <div className="mx-auto mb-3 flex items-center justify-center w-12 h-12 rounded-full bg-[#B9AB8C] text-[#0A192F]">
               <Shield size={24} />
             </div>
-            <h3 className="auth-title text-2xl font-bold text-slate-900 dark:text-white mb-2">
+            <h3 className="auth-title text-2xl font-bold text-[#0A192F] dark:text-white mb-2">
               {t('Atur Ulang Kata Sandi', 'Reset Password')}
             </h3>
-            <p className="small text-slate-500 dark:text-slate-400">
+            <p className="small text-[#334155] dark:text-[#CBD5E1] font-medium">
               {t('Masukkan kata sandi baru Anda di bawah untuk memulihkan akses akun Anda.', 'Enter your new password below to regain access to your account.')}
             </p>
           </div>
 
           {status === 'success' ? (
             <div className="text-center py-4">
-              <div className="mx-auto mb-3 flex items-center justify-center w-12 h-12 rounded-full bg-emerald-50 dark:bg-emerald-950/30 text-emerald-500">
+              <div className="mx-auto mb-3 flex items-center justify-center w-12 h-12 rounded-full bg-emerald-100 dark:bg-emerald-950/50 text-[#047857] dark:text-[#34D399]">
                 <CheckCircle size={28} />
               </div>
-              <h5 className="fw-bold text-slate-900 dark:text-white mb-2">
+              <h5 className="fw-bold text-[#0A192F] dark:text-white mb-2">
                 {t('Berhasil Diperbarui!', 'Successfully Updated!')}
               </h5>
-              <p className="small text-slate-500 dark:text-slate-400 mb-4">
+              <p className="small text-[#334155] dark:text-[#CBD5E1] font-medium mb-4">
                 {t('Kata sandi baru Anda telah berhasil disimpan. Anda sekarang dapat masuk kembali ke MOODUIT.', 'Your new password has been successfully saved. You can now log back into MOODUIT.')}
               </p>
               <button 
                 onClick={onClose}
-                className="btn-auth-submit w-full py-2.5 bg-teal-600 hover:bg-teal-700 text-white font-semibold rounded-lg shadow-sm transition-colors duration-200"
+                className="btn-auth-submit w-full py-2.5 bg-[#112F58] hover:bg-[#1a427a] text-white font-semibold rounded-lg border-0 shadow-sm transition-colors duration-200"
               >
                 {t('Masuk Sekarang', 'Log In Now')}
               </button>
@@ -120,23 +120,23 @@ export default function ResetPassword({ token, onClose }: ResetPasswordProps) {
           ) : (
             <form onSubmit={handleSubmit}>
               {errorMessage && (
-                <div className="mb-3 p-3 text-xs bg-rose-50 dark:bg-rose-950/30 text-rose-600 dark:text-rose-400 rounded-lg font-medium">
+                <div className="mb-3 p-3 text-xs bg-rose-50 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-700 text-[#B91C1C] dark:text-[#F87171] rounded-lg font-semibold">
                   {errorMessage}
                 </div>
               )}
 
               {/* Password Baru */}
               <div className="mb-3">
-                <label className="auth-input-label block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                <label className="auth-input-label block text-xs font-bold text-[#0A192F] dark:text-white mb-1">
                   {t('Kata Sandi Baru', 'New Password')}
                 </label>
-                <div className="auth-input-group relative flex items-center border border-slate-200 dark:border-slate-800 rounded-lg bg-slate-50 dark:bg-slate-950">
-                  <span className="auth-input-addon px-3 text-slate-400">
+                <div className="auth-input-group relative flex items-center border border-[#CBD5E1] dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-[#0F172A]">
+                  <span className="auth-input-addon px-3 text-[#334155] dark:text-[#CBD5E1]">
                     <Lock size={18} />
                   </span>
                   <input 
                     type={showPassword ? 'text' : 'password'} 
-                    className="auth-input-field w-full py-2.5 bg-transparent border-0 focus:outline-none focus:ring-0 text-slate-900 dark:text-white pr-10" 
+                    className="auth-input-field w-full py-2.5 bg-transparent border-0 focus:outline-none focus:ring-0 text-[#0A192F] dark:text-white pr-10 font-semibold" 
                     placeholder={t('Kata sandi baru...', 'New password...')} 
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
@@ -144,7 +144,7 @@ export default function ResetPassword({ token, onClose }: ResetPasswordProps) {
                   />
                   <button
                     type="button"
-                    className="auth-eye-btn absolute right-3 text-slate-400 hover:text-slate-600"
+                    className="auth-eye-btn absolute right-3 text-[#334155] dark:text-[#CBD5E1] hover:text-[#0A192F] dark:hover:text-white"
                     onClick={() => setShowPassword(!showPassword)}
                   >
                     {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
@@ -154,16 +154,16 @@ export default function ResetPassword({ token, onClose }: ResetPasswordProps) {
 
               {/* Konfirmasi Password */}
               <div className="mb-4">
-                <label className="auth-input-label block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                <label className="auth-input-label block text-xs font-bold text-[#0A192F] dark:text-white mb-1">
                   {t('Konfirmasi Kata Sandi Baru', 'Confirm New Password')}
                 </label>
-                <div className="auth-input-group relative flex items-center border border-slate-200 dark:border-slate-800 rounded-lg bg-slate-50 dark:bg-slate-950">
-                  <span className="auth-input-addon px-3 text-slate-400">
+                <div className="auth-input-group relative flex items-center border border-[#CBD5E1] dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-[#0F172A]">
+                  <span className="auth-input-addon px-3 text-[#334155] dark:text-[#CBD5E1]">
                     <Lock size={18} />
                   </span>
                   <input 
                     type={showConfirm ? 'text' : 'password'} 
-                    className="auth-input-field w-full py-2.5 bg-transparent border-0 focus:outline-none focus:ring-0 text-slate-900 dark:text-white pr-10" 
+                    className="auth-input-field w-full py-2.5 bg-transparent border-0 focus:outline-none focus:ring-0 text-[#0A192F] dark:text-white pr-10 font-semibold" 
                     placeholder={t('Ulangi kata sandi baru...', 'Repeat new password...')} 
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
@@ -171,7 +171,7 @@ export default function ResetPassword({ token, onClose }: ResetPasswordProps) {
                   />
                   <button
                     type="button"
-                    className="auth-eye-btn absolute right-3 text-slate-400 hover:text-slate-600"
+                    className="auth-eye-btn absolute right-3 text-[#334155] dark:text-[#CBD5E1] hover:text-[#0A192F] dark:hover:text-white"
                     onClick={() => setShowConfirm(!showConfirm)}
                   >
                     {showConfirm ? <EyeOff size={18} /> : <Eye size={18} />}
@@ -183,7 +183,7 @@ export default function ResetPassword({ token, onClose }: ResetPasswordProps) {
               <button 
                 type="submit" 
                 disabled={status === 'submitting'}
-                className="btn-auth-submit w-full py-2.5 bg-teal-600 hover:bg-teal-700 text-white font-semibold rounded-lg shadow-sm transition-colors duration-200 mb-3"
+                className="btn-auth-submit w-full py-2.5 bg-[#112F58] hover:bg-[#1a427a] text-white font-semibold rounded-lg border-0 shadow-sm transition-colors duration-200 mb-3"
               >
                 {status === 'submitting' 
                   ? t('Memperbarui...', 'Updating...') 
@@ -194,7 +194,7 @@ export default function ResetPassword({ token, onClose }: ResetPasswordProps) {
               <button
                 type="button"
                 onClick={onClose}
-                className="w-full py-2 bg-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 text-xs flex items-center justify-center gap-1 transition-colors duration-200"
+                className="w-full py-2 bg-transparent border-0 text-[#334155] dark:text-[#CBD5E1] hover:text-[#0A192F] dark:hover:text-white text-xs font-semibold flex items-center justify-center gap-1 transition-colors duration-200 cursor-pointer"
               >
                 <ArrowLeft size={14} />
                 {t('Kembali ke Halaman Utama', 'Back to Main Page')}

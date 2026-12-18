@@ -221,7 +221,7 @@ export const BirthdayModal: React.FC<BirthdayModalProps> = ({
                 {isGenerating || !posterUrl ? (
                   <div className="flex flex-col items-center justify-center gap-3 text-center px-6">
                     <Loader2 size={32} className="animate-spin text-[#B9AB8C]" />
-                    <p className="text-sm font-semibold text-white/90 m-0">
+                    <p className="text-sm font-semibold text-white m-0">
                       {t('Merangkai poster & doa AI spesialmu...', 'Crafting your special AI birthday poster...')}
                     </p>
                   </div>
@@ -238,7 +238,7 @@ export const BirthdayModal: React.FC<BirthdayModalProps> = ({
                 <button
                   onClick={handleDownloadPoster}
                   disabled={isGenerating}
-                  className="flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-xl border-0 bg-[#B9AB8C] px-4 py-2.5 text-sm font-extrabold text-[#112F58] shadow-md transition hover:bg-[#cbbd9f] disabled:cursor-wait disabled:opacity-60"
+                  className="flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-xl border-0 bg-[#B9AB8C] px-4 py-2.5 text-sm font-bold text-[#0A192F] shadow-md transition hover:bg-[#cbbd9f] disabled:cursor-wait disabled:bg-slate-400 disabled:text-[#0A192F]"
                   type="button"
                 >
                   <Download size={18} />
@@ -247,7 +247,7 @@ export const BirthdayModal: React.FC<BirthdayModalProps> = ({
                 <button
                   onClick={handleShare}
                   disabled={isGenerating}
-                  className="flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-xl border border-[#B9AB8C]/50 bg-[#112F58] px-4 py-2.5 text-sm font-extrabold text-white shadow-md transition hover:bg-[#1a447d] disabled:cursor-wait disabled:opacity-60"
+                  className="flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-xl border border-[#B9AB8C] bg-[#112F58] px-4 py-2.5 text-sm font-bold text-white shadow-md transition hover:bg-[#1a447d] disabled:cursor-wait disabled:bg-slate-700 disabled:text-white"
                   type="button"
                 >
                   <Share2 size={18} />

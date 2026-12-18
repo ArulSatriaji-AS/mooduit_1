@@ -23,9 +23,24 @@ import {
   VolumeX,
   Gift,
   Loader2,
+  RotateCcw,
+  CheckCircle2,
+  AlertTriangle,
+  Pencil,
 } from "lucide-react";
 import { useThemeLanguage } from "../context/ThemeLanguageContext";
-import { fetchUserStreak, restoreStreak, fetchAiStreakMotivation } from "../utils/api";
+import {
+  fetchUserStreak,
+  restoreStreak,
+  fetchAiStreakMotivation,
+  updateTransactionDB,
+  deleteTransactionDB,
+} from "../utils/api";
+import {
+  MonthlyResetSettings,
+  filterTransactionsByCycle,
+  getDeviceLocalDate,
+} from "../utils/monthlyCycle";
 import { BirthdayModal, isUserBirthdayToday } from "./BirthdayModal";
 import { generateBirthdayPoster } from "../utils/birthdayPoster";
 import {
@@ -37,11 +52,35 @@ import {
 } from "../utils/birthdayEmail";
 import "./Dashboard.css";
 
+interface ExecutedActionItem {
+  action: "add" | "edit";
+  transaction: any;
+  previousData?: any;
+  streakInfo?: { streakCount?: number; streakIncreasedToday?: boolean };
+  undone?: boolean;
+  isUndoing?: boolean;
+}
+
+interface PendingDeleteItem {
+  transaction: any;
+  status: "pending" | "confirmed" | "cancelled";
+  isProcessing?: boolean;
+}
+
+interface ChatMessage {
+  text: string;
+  isAi: boolean;
+  executedActions?: ExecutedActionItem[];
+  pendingDeletes?: PendingDeleteItem[];
+}
+
 interface DashboardProps {
   onNavigate: (page: string) => void;
   saldoDanaDarurat: number;
   transactions?: any[];
   setTransactions?: React.Dispatch<React.SetStateAction<any[]>>;
+  onRefreshTransactions?: () => Promise<void> | void;
+  monthlyResetSettings?: MonthlyResetSettings;
   isLoading?: boolean;
 }
 
@@ -137,6 +176,8 @@ export default function Dashboard({
   saldoDanaDarurat,
   transactions: propsTransactions,
   setTransactions: propsSetTransactions,
+  onRefreshTransactions,
+  monthlyResetSettings,
   isLoading = false,
 }: DashboardProps) {
   const { t, language, theme } = useThemeLanguage();
@@ -360,7 +401,7 @@ export default function Dashboard({
         });
 
         // KUNCI ANTI-SPAM POPUP
-        const todayDate = new Date().toISOString().split('T')[0];
+        const todayDate = getDeviceLocalDate();
         const lastPopupDate = localStorage.getItem("mooduit_last_streak_popup");
 
         if (lastPopupDate !== todayDate) {
@@ -473,19 +514,7 @@ export default function Dashboard({
   );
   const [isChatOpen, setIsChatOpen] = React.useState(false);
   const [chatInput, setChatInput] = React.useState("");
-  const [messages, setMessages] = React.useState<
-    { 
-      text: string; 
-      isAi: boolean; 
-      isTransactionSuccess?: boolean; 
-      transactionDetails?: { 
-        type: string; 
-        amount: number; 
-        category: string; 
-        notes: string; 
-      };
-    }[]
-  >([]);
+  const [messages, setMessages] = React.useState<ChatMessage[]>([]);
   const [isTyping, setIsTyping] = React.useState(false);
 
   const [isListening, setIsListening] = React.useState(false);
@@ -496,11 +525,11 @@ export default function Dashboard({
   React.useEffect(() => {
     if (isChatOpen && messages.length === 0) {
       const welcome = language === "id"
-        ? "Halo Sobat Cuan! 👋 Aku Asisten AI MOODUIT. Kamu bisa tanya tips keuangan, konsultasikan rencana belanja, atau langsung ucapkan transaksi untuk dicatat (misal: 'Beli kopi 25rb tadi siang')! 🎙️"
-        : "Hello Sobat Cuan! 👋 I'm MOODUIT AI Advisor. Ask financial tips, consult shopping plans, or speak transactions to log them (e.g., 'Spent 25k on coffee')! 🎙️";
+        ? `Halo ${userName}! 👋 Aku Asisten AI MOODUIT. Kamu bisa tanya kondisi keuangan, minta edit/hapus catatan, atau langsung catat beberapa transaksi sekaligus (misal: 'Beli kopi 25rb & bensin 30rb tadi siang')! 🎙️`
+        : `Hello ${userName}! 👋 I'm MOODUIT AI Advisor. Ask about your finances, edit/delete entries, or log multiple transactions at once (e.g., 'Coffee 25k and gas 30k today')! 🎙️`;
       setMessages([{ text: welcome, isAi: true }]);
     }
-  }, [isChatOpen, messages.length, language]);
+  }, [isChatOpen, messages.length, language, userName]);
 
   const toggleListening = () => {
     if (isListening) {
@@ -648,6 +677,26 @@ export default function Dashboard({
       ? propsSetTransactions
       : setLocalTransactions;
 
+  const cycleTransactions = React.useMemo(
+    () => filterTransactionsByCycle(transactions, monthlyResetSettings),
+    [transactions, monthlyResetSettings],
+  );
+  const totalPemasukan = React.useMemo(
+    () =>
+      cycleTransactions
+        .filter((tx) => tx.jenis === "pemasukan")
+        .reduce((acc, tx) => acc + (Number(tx.nominal) || 0), 0),
+    [cycleTransactions],
+  );
+  const totalPengeluaran = React.useMemo(
+    () =>
+      cycleTransactions
+        .filter((tx) => tx.jenis === "pengeluaran")
+        .reduce((acc, tx) => acc + (Number(tx.nominal) || 0), 0),
+    [cycleTransactions],
+  );
+  const totalSaldo = totalPemasukan - totalPengeluaran;
+
   React.useEffect(() => {
     if (isCelebrationOpen || selectedTargetForCelebration) return;
 
@@ -752,7 +801,7 @@ export default function Dashboard({
       jenis: "pengeluaran" as const,
       kategori: "Target Impian",
       catatan: `Cicilan Impian: ${targetName}`,
-      tanggal: new Date().toISOString().split('T')[0],
+      tanggal: getDeviceLocalDate(),
       icon: "🎯"
     };
 
@@ -893,7 +942,7 @@ export default function Dashboard({
       jenis: "pengeluaran" as const,
       kategori: 'Tabungan',
       catatan: deskripsi,
-      tanggal: new Date().toISOString().split('T')[0]
+      tanggal: getDeviceLocalDate()
     };
 
     try {
@@ -983,22 +1032,21 @@ export default function Dashboard({
               className="overflow-hidden mt-2"
             >
               <div className="input-group input-group-sm">
-                <span className="input-group-text bg-light text-primary-mooduit border border-end-0 text-xs sm:text-sm font-bold" style={{ background: "#f8f9fa", border: "1px solid #ced4da" }}>Rp</span>
+                <span className="input-group-text bg-slate-100 dark:bg-slate-800 text-[#0A192F] dark:text-white border border-[#CBD5E1] dark:border-slate-600 text-xs sm:text-sm font-bold">Rp</span>
                 <input
                   type="text"
-                  className="form-control text-xs sm:text-sm"
+                  className="form-control text-xs sm:text-sm bg-white dark:bg-[#0F172A] text-[#0A192F] dark:text-white border border-[#CBD5E1] dark:border-slate-600 font-semibold"
                   placeholder={t("Nominal", "Amount")}
                   value={inputValue}
                   onChange={(e) => {
                     const formatted = formatInput(e.target.value);
                     setPocketInputs(prev => ({ ...prev, [key]: formatted }));
                   }}
-                  style={{ border: "1px solid #ced4da" }}
                 />
                 <button
                   type="submit"
-                  className="btn btn-sm text-white text-xs sm:text-sm font-bold px-3"
-                  style={{ border: "none", backgroundColor: "#112F58", borderRadius: "0 8px 8px 0" }}
+                  className="btn btn-sm bg-[#112F58] text-white text-xs sm:text-sm font-bold px-3 border-0"
+                  style={{ borderRadius: "0 8px 8px 0" }}
                 >
                   {t("Kirim", "Send")}
                 </button>
@@ -1286,20 +1334,6 @@ export default function Dashboard({
     return () => clearInterval(streakInterval);
   }, []);
 
-  React.useEffect(() => {
-    if (userName) {
-      setMessages([
-        {
-          text: t(
-            `Halo ${userName}! Ada yang mau didiskusikan soal keuanganmu hari ini?`,
-            `Hello ${userName}! Is there anything you'd like to discuss about your finances today?`,
-          ),
-          isAi: true,
-        },
-      ]);
-    }
-  }, [userName, language]);
-
   const renderMarkdown = (text: string) => {
     if (!text) return { __html: "" };
     let escaped = text
@@ -1313,14 +1347,188 @@ export default function Dashboard({
     return { __html: escaped };
   };
 
+  const syncAfterAiMutation = React.useCallback(async () => {
+    if (onRefreshTransactions) {
+      await onRefreshTransactions();
+    }
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("budgetsUpdated"));
+    }
+  }, [onRefreshTransactions]);
+
+  const handleUndoExecutedAction = async (msgIdx: number, actionIdx: number) => {
+    const targetMsg = messages[msgIdx];
+    const targetAction = targetMsg?.executedActions?.[actionIdx];
+    if (!targetAction || targetAction.undone || targetAction.isUndoing) return;
+
+    const userEmail = localStorage.getItem("userEmail") || "";
+    if (!userEmail) {
+      toast.error(t("Silakan login ulang untuk melakukan Undo.", "Please re-login to undo."));
+      return;
+    }
+
+    setMessages((prev) =>
+      prev.map((m, mi) =>
+        mi !== msgIdx || !m.executedActions
+          ? m
+          : {
+              ...m,
+              executedActions: m.executedActions.map((act, ai) =>
+                ai === actionIdx ? { ...act, isUndoing: true } : act,
+              ),
+            },
+      ),
+    );
+
+    try {
+      if (targetAction.action === "add") {
+        const ok = await deleteTransactionDB(targetAction.transaction.id, userEmail);
+        if (!ok) {
+          throw new Error(t("Gagal membatalkan transaksi", "Failed to undo transaction"));
+        }
+        setTransactions((prev) =>
+          prev.filter((tx) => String(tx.id) !== String(targetAction.transaction.id)),
+        );
+        await syncAfterAiMutation();
+        toast.success(t("Transaksi baru berhasil dibatalkan (Undo).", "New transaction undone."));
+      } else if (targetAction.action === "edit" && targetAction.previousData) {
+        const restored = await updateTransactionDB(
+          targetAction.transaction.id,
+          targetAction.previousData,
+          userEmail,
+        );
+        setTransactions((prev) =>
+          prev.map((tx) =>
+            String(tx.id) === String(targetAction.transaction.id) ? restored : tx,
+          ),
+        );
+        await syncAfterAiMutation();
+        toast.success(t("Perubahan transaksi dikembalikan (Undo).", "Transaction edit reverted."));
+      }
+
+      setMessages((prev) =>
+        prev.map((m, mi) =>
+          mi !== msgIdx || !m.executedActions
+            ? m
+            : {
+                ...m,
+                executedActions: m.executedActions.map((act, ai) =>
+                  ai === actionIdx ? { ...act, isUndoing: false, undone: true } : act,
+                ),
+              },
+        ),
+      );
+    } catch (err: any) {
+      toast.error(err?.message || t("Gagal melakukan Undo.", "Undo failed."));
+      setMessages((prev) =>
+        prev.map((m, mi) =>
+          mi !== msgIdx || !m.executedActions
+            ? m
+            : {
+                ...m,
+                executedActions: m.executedActions.map((act, ai) =>
+                  ai === actionIdx ? { ...act, isUndoing: false } : act,
+                ),
+              },
+        ),
+      );
+    }
+  };
+
+  const handleConfirmDeleteAction = async (
+    msgIdx: number,
+    delIdx: number,
+    confirm: boolean,
+  ) => {
+    const targetMsg = messages[msgIdx];
+    const targetDel = targetMsg?.pendingDeletes?.[delIdx];
+    if (!targetDel || targetDel.status !== "pending" || targetDel.isProcessing) return;
+
+    if (!confirm) {
+      setMessages((prev) =>
+        prev.map((m, mi) =>
+          mi !== msgIdx || !m.pendingDeletes
+            ? m
+            : {
+                ...m,
+                pendingDeletes: m.pendingDeletes.map((d, di) =>
+                  di === delIdx ? { ...d, status: "cancelled" } : d,
+                ),
+              },
+        ),
+      );
+      toast(t("Penghapusan transaksi dibatalkan.", "Transaction deletion cancelled."));
+      return;
+    }
+
+    const userEmail = localStorage.getItem("userEmail") || "";
+    if (!userEmail) {
+      toast.error(t("Silakan login ulang untuk menghapus transaksi.", "Please re-login to delete transaction."));
+      return;
+    }
+
+    setMessages((prev) =>
+      prev.map((m, mi) =>
+        mi !== msgIdx || !m.pendingDeletes
+          ? m
+          : {
+              ...m,
+              pendingDeletes: m.pendingDeletes.map((d, di) =>
+                di === delIdx ? { ...d, isProcessing: true } : d,
+              ),
+            },
+      ),
+    );
+
+    try {
+      const ok = await deleteTransactionDB(targetDel.transaction.id, userEmail);
+      if (!ok) {
+        throw new Error(t("Gagal menghapus transaksi dari database.", "Failed to delete transaction from database."));
+      }
+
+      setTransactions((prev) =>
+        prev.filter((tx) => String(tx.id) !== String(targetDel.transaction.id)),
+      );
+      await syncAfterAiMutation();
+
+      setMessages((prev) =>
+        prev.map((m, mi) =>
+          mi !== msgIdx || !m.pendingDeletes
+            ? m
+            : {
+                ...m,
+                pendingDeletes: m.pendingDeletes.map((d, di) =>
+                  di === delIdx ? { ...d, isProcessing: false, status: "confirmed" } : d,
+                ),
+              },
+        ),
+      );
+      toast.success(t("Transaksi berhasil dihapus permanen.", "Transaction deleted permanently."));
+    } catch (err: any) {
+      toast.error(err?.message || t("Gagal menghapus transaksi.", "Failed to delete transaction."));
+      setMessages((prev) =>
+        prev.map((m, mi) =>
+          mi !== msgIdx || !m.pendingDeletes
+            ? m
+            : {
+                ...m,
+                pendingDeletes: m.pendingDeletes.map((d, di) =>
+                  di === delIdx ? { ...d, isProcessing: false } : d,
+                ),
+              },
+        ),
+      );
+    }
+  };
+
   const handleSendMessage = async () => {
-    if (!chatInput.trim()) return;
+    if (!chatInput.trim() || isTyping) return;
 
     const wasVoiceInput = isVoiceInteraction;
-    setIsVoiceInteraction(false); 
+    setIsVoiceInteraction(false);
 
     const userMessage = chatInput.trim();
-    const updatedMessages = [...messages, { text: userMessage, isAi: false }];
+    const updatedMessages: ChatMessage[] = [...messages, { text: userMessage, isAi: false }];
     setMessages(updatedMessages);
     setChatInput("");
     setIsTyping(true);
@@ -1332,303 +1540,173 @@ export default function Dashboard({
     }, 50);
 
     const user_email = localStorage.getItem("userEmail") || "";
-
-    const financialContext = {
-      totalBalance: totalSaldo,
-      totalIncome: totalPemasukan,
-      totalExpense: totalPengeluaran,
-      currency: "IDR",
-      summary: { 
-        balance: totalSaldo, 
-        totalIncome: totalPemasukan, 
-        totalExpense: totalPengeluaran 
-      },
-      smartBudget: budgetsData || [],
-      recentTransactions: transactions.slice(0, 10).map((t: any) => ({
-        id: t.id,
-        amount: Number(t.nominal || t.amount) || 0,
-        type: t.jenis === 'pemasukan' ? 'pemasukan' : 'pengeluaran',
-        category: t.kategori,
-        description: t.catatan || t.description,
-        date: t.tanggal
-      })),
-      savingsGoals: wishlist.map((g: any) => ({
-        id: g.id,
-        name: g.nama || g.name || "Impian",
-        price: Number(g.harga || g.price) || 0
-      }))
-    };
-
     const tempGeminiKey = localStorage.getItem("TEMP_GEMINI_KEY") || "";
 
     let attempts = 0;
-    const maxAttempts = 3; 
+    const maxAttempts = 3;
     let success = false;
-    let dataText = "";
-    let serverActionPayload: any = null;
+    let replyText = "";
+    let executedActions: ExecutedActionItem[] = [];
+    let pendingDeletes: PendingDeleteItem[] = [];
     let lastError = "";
 
     while (attempts < maxAttempts) {
       try {
         const res = await fetch("/api/chat", {
           method: "POST",
+          credentials: "include",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ 
+          body: JSON.stringify({
             message: userMessage,
-            messages: updatedMessages.map(m => ({ text: m.text, isAi: m.isAi })), 
-            language, 
+            messages: updatedMessages.map((m) => ({ text: m.text, isAi: m.isAi })),
+            language,
             user_email,
-            financialContext,
-            targetImpian: targetImpian && targetImpian.length > 0 ? targetImpian : wishlist,
-            tempGeminiKey
+            clientLocalDate: getDeviceLocalDate(),
+            tempGeminiKey,
           }),
         });
 
         const status = res.status;
-        const contentType = res.headers.get("content-type") || "";
+        const data = await res.json().catch(() => ({}));
 
-        if (!res.ok || status === 503) {
-          const errData = contentType.includes("application/json") 
-            ? await res.json().catch(() => ({})) 
-            : {};
-          
-          const errStr = String(errData.error || errData.text || errData.reply || `Server error ${status}`).toLowerCase();
-          lastError = errData.error || errData.text || errData.reply || `Server error ${status}`;
-          
-          const isRetryable = status === 503 || 
-                              errStr.includes("503") || 
-                              errStr.includes("high demand") || 
-                              errStr.includes("overloaded") || 
-                              errStr.includes("resource exhausted") ||
-                              errStr.includes("rate limit") ||
-                              errStr.includes("unavailable");
+        if (!res.ok) {
+          const errStr = String(data?.error || data?.text || data?.reply || `Server error ${status}`);
+          lastError = errStr;
+          const errLower = errStr.toLowerCase();
+          const isRetryable =
+            status === 503 ||
+            status === 429 ||
+            errLower.includes("503") ||
+            errLower.includes("high demand") ||
+            errLower.includes("overloaded") ||
+            errLower.includes("resource exhausted") ||
+            errLower.includes("rate limit") ||
+            errLower.includes("unavailable");
 
-          if (isRetryable && (attempts + 1) < maxAttempts) {
+          if (isRetryable && attempts + 1 < maxAttempts) {
             attempts++;
-            console.log(`[AI Chat Frontend] Attempt ${attempts} did not succeed. Retrying in 1.5s...`);
-            await new Promise((resolve) => setTimeout(resolve, 1500));
+            await new Promise((resolve) => setTimeout(resolve, 1400));
             continue;
-          } else {
-            throw new Error(errData.error || errData.text || `Server returned status ${status}`);
           }
+          throw new Error(errStr);
         }
 
-        const data = await res.json();
-        const replyMsg = data.reply || data.text || "";
-        const actionPayload = data.actionPayload || null;
+        replyText = String(data?.reply || data?.text || "").trim();
+        executedActions = Array.isArray(data?.executedActions)
+          ? data.executedActions.map((act: any) => ({
+              action: act.action === "edit" ? "edit" : "add",
+              transaction: act.transaction,
+              previousData: act.previousData,
+              streakInfo: act.streakInfo,
+              undone: false,
+              isUndoing: false,
+            }))
+          : [];
+        pendingDeletes = Array.isArray(data?.pendingDeletes)
+          ? data.pendingDeletes.map((tx: any) => ({
+              transaction: tx,
+              status: "pending" as const,
+              isProcessing: false,
+            }))
+          : [];
 
-        if (data && (replyMsg || actionPayload)) {
-          dataText = replyMsg;
-          serverActionPayload = actionPayload;
-          success = true;
-          break;
-        } else if (data && data.error) {
-          throw new Error(data.error);
-        } else {
-          throw new Error("No response text received from server");
-        }
+        success = true;
+        break;
       } catch (error: any) {
         attempts++;
-        const errMsg = String(error.message || error).toLowerCase();
-        lastError = error.message || String(error);
-        
-        const isRetryable = errMsg.includes("503") || 
-                            errMsg.includes("high demand") || 
-                            errMsg.includes("overloaded") || 
-                            errMsg.includes("resource exhausted") ||
-                            errMsg.includes("rate limit") || 
-                            errMsg.includes("unavailable");
+        lastError = error?.message || String(error);
+        const errLower = lastError.toLowerCase();
+        const isRetryable =
+          errLower.includes("503") ||
+          errLower.includes("429") ||
+          errLower.includes("overloaded") ||
+          errLower.includes("rate limit") ||
+          errLower.includes("unavailable");
 
         if (isRetryable && attempts < maxAttempts) {
-          console.log(`[AI Chat Frontend] Catch attempt ${attempts} did not succeed. Retrying in 1.5s...`);
-          await new Promise((resolve) => setTimeout(resolve, 1500));
+          await new Promise((resolve) => setTimeout(resolve, 1400));
         } else {
           break;
         }
       }
     }
 
-    if (success && (dataText || serverActionPayload)) {
-      let cleanText = dataText;
-      let transactionData: any = serverActionPayload;
+    if (success) {
+      if (executedActions.length > 0) {
+        await syncAfterAiMutation();
 
-      if (!transactionData && dataText) {
-        try {
-          const markdownMatch = dataText.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
-          if (markdownMatch && markdownMatch[1]) {
-            const parsed = JSON.parse(markdownMatch[1].trim());
-            if (parsed && (parsed.action === "ADD_TRANSACTION" || parsed.amount || parsed.type)) {
-              transactionData = parsed;
-              cleanText = dataText.replace(markdownMatch[0], "").trim();
-            }
-          }
-        } catch (e) {
-          console.warn("Strategy 1 (Markdown JSON) parse attempt:", e);
-        }
+        const addedActions = executedActions.filter((a) => a.action === "add");
+        const editedActions = executedActions.filter((a) => a.action === "edit");
 
-        if (!transactionData) {
-          try {
-            const rawMatch = dataText.match(/\{\s*"action"\s*:\s*"ADD_TRANSACTION"[\s\S]*?\}/i) ||
-                             dataText.match(/\{\s*"type"\s*:[\s\S]*?"amount"\s*:[\s\S]*?\}/i);
-            if (rawMatch) {
-              const parsed = JSON.parse(rawMatch[0]);
-              if (parsed && (parsed.action === "ADD_TRANSACTION" || parsed.amount || parsed.type)) {
-                transactionData = parsed;
-                cleanText = dataText.replace(rawMatch[0], "").trim();
-              }
-            }
-          } catch (e) {
-            console.warn("Strategy 2 (Raw JSON) parse attempt:", e);
+        if (addedActions.length > 0) {
+          const lastAdded = addedActions[addedActions.length - 1];
+          if (typeof window !== "undefined" && (window as any).triggerTransactionSuccess) {
+            (window as any).triggerTransactionSuccess(
+              lastAdded.streakInfo?.streakCount,
+              lastAdded.streakInfo?.streakIncreasedToday,
+              {
+                type: lastAdded.transaction.jenis === "pemasukan" ? "income" : "expense",
+                amount: lastAdded.transaction.nominal,
+                category: lastAdded.transaction.kategori,
+              },
+            );
           }
+          toast.success(
+            addedActions.length === 1
+              ? t(
+                  `Tercatat: ${lastAdded.transaction.catatan} (Rp ${Number(lastAdded.transaction.nominal).toLocaleString("id-ID")})`,
+                  `Recorded: ${lastAdded.transaction.catatan} (Rp ${Number(lastAdded.transaction.nominal).toLocaleString("id-ID")})`,
+                )
+              : t(
+                  `${addedActions.length} transaksi berhasil dicatat ke database!`,
+                  `${addedActions.length} transactions recorded to database!`,
+                ),
+          );
+        } else if (editedActions.length > 0) {
+          toast.success(
+            editedActions.length === 1
+              ? t("Transaksi berhasil diperbarui!", "Transaction updated!")
+              : t(`${editedActions.length} transaksi berhasil diperbarui!`, `${editedActions.length} transactions updated!`),
+          );
         }
       }
 
-      cleanText = cleanText.replace(/```json\s*/gi, "").replace(/```\s*/gi, "").trim();
+      const finalText =
+        replyText ||
+        (pendingDeletes.length > 0
+          ? t("Silakan konfirmasi penghapusan transaksi di kartu berikut:", "Please confirm transaction deletion below:")
+          : t("Perintah berhasil diproses.", "Request processed."));
 
-      if (transactionData) {
-        let rawAmount = transactionData.amount;
-        let nominalValue = 0;
-        if (typeof rawAmount === "number") {
-          nominalValue = Math.abs(rawAmount);
-        } else if (typeof rawAmount === "string") {
-          const digitsOnly = rawAmount.replace(/[^0-9]/g, "");
-          nominalValue = Number(digitsOnly) || 0;
+      setMessages((prev) => {
+        const next: ChatMessage[] = [
+          ...prev,
+          {
+            text: finalText,
+            isAi: true,
+            executedActions,
+            pendingDeletes,
+          },
+        ];
+        if (wasVoiceInput) {
+          const aiIdx = next.length - 1;
+          setTimeout(() => {
+            speakMessage(finalText, aiIdx);
+          }, 100);
         }
-
-        const typeStr = String(transactionData.type || "expense").toLowerCase();
-        const typeValue = (typeStr === "income" || typeStr === "pemasukan") ? "pemasukan" : "pengeluaran";
-        const categoryValue = transactionData.category || transactionData.kategori || "Lainnya";
-        let rawNotes = transactionData.notes || transactionData.title || transactionData.catatan || transactionData.category || "Transaksi";
-        rawNotes = String(rawNotes)
-          .replace(/^(?:catat|tolong catat|input|rekam|tambah)\s+(?:pengeluaran|pemasukan)?\s*/i, "")
-          .trim();
-        const notesValue = rawNotes || categoryValue;
-
-        const categoryIcons: Record<string, string> = {
-          "Kebutuhan Pokok": "🛒", 
-          "Transportasi": "🚗", 
-          "Hiburan": "🎬", 
-          "Makan & Minum": "🍜", 
-          "Makanan & Minuman": "🍜",
-          "Kesehatan": "💊", 
-          "Pendidikan": "📚", 
-          "Tagihan": "📄", 
-          "Belanja": "👕", 
-          "Gaji": "💰",
-          "Investasi": "📈",
-          "Lainnya": "📦"
-        };
-        const iconValue = categoryIcons[categoryValue] || "🧾";
-
-        const newTx = {
-          id: "ai_tx_" + Date.now() + "_" + Math.floor(Math.random() * 1000),
-          nominal: nominalValue,
-          jenis: typeValue,
-          kategori: categoryValue,
-          catatan: notesValue,
-          tanggal: new Date().toISOString().split('T')[0],
-          icon: iconValue
-        };
-
-        const saveTransactionToState = async () => {
-          try {
-            if (propsSetTransactions && typeof propsSetTransactions === "function") {
-              const { insertTransaction } = await import("../utils/api");
-              const user_email = localStorage.getItem("userEmail") || "";
-              const insertedTx = await insertTransaction(newTx, user_email);
-              propsSetTransactions(prev => [insertedTx, ...prev]);
-              if (typeof window !== "undefined" && (window as any).triggerTransactionSuccess) {
-                (window as any).triggerTransactionSuccess(insertedTx.currentStreak, insertedTx.streakIncreasedToday, {
-                  type: typeValue,
-                  amount: nominalValue,
-                  category: categoryValue
-                });
-              }
-            } else {
-              setLocalTransactions(prev => [newTx, ...prev]);
-              if (typeof window !== "undefined" && (window as any).triggerTransactionSuccess) {
-                (window as any).triggerTransactionSuccess(undefined, undefined, {
-                  type: typeValue,
-                  amount: nominalValue,
-                  category: categoryValue
-                });
-              }
-            }
-          } catch (err) {
-            console.error("Failed to insert AI transaction:", err);
-            setLocalTransactions(prev => [newTx, ...prev]);
-          }
-        };
-
-        saveTransactionToState();
-
-        toast.success(
-          language === "id"
-            ? `Berhasil mencatat transaksi: ${notesValue} (Rp ${nominalValue.toLocaleString("id-ID")})`
-            : `Successfully recorded transaction: ${notesValue} (Rp ${nominalValue.toLocaleString("id-ID")})`
-        );
-
-        if (!cleanText) {
-          cleanText = language === "id" 
-            ? `Sip! Transaksi ${notesValue} sebesar Rp ${nominalValue.toLocaleString("id-ID")} telah berhasil dicatat ya! ✅` 
-            : `Got it! Transaction ${notesValue} worth Rp ${nominalValue.toLocaleString("id-ID")} has been recorded! ✅`;
-        }
-
-        setMessages((prev) => {
-          const next = [
-            ...prev,
-            { 
-              text: cleanText, 
-              isAi: true, 
-              isTransactionSuccess: true, 
-              transactionDetails: { 
-                type: transactionData.type, 
-                amount: nominalValue, 
-                category: categoryValue, 
-                notes: notesValue 
-              } 
-            }
-          ];
-          if (wasVoiceInput) {
-            const aiIdx = next.length - 1;
-            setTimeout(() => {
-              speakMessage(cleanText, aiIdx);
-            }, 100);
-          }
-          return next;
-        });
-      } else {
-        setMessages((prev) => {
-          const next = [...prev, { text: cleanText, isAi: true }];
-          if (wasVoiceInput) {
-            const aiIdx = next.length - 1;
-            setTimeout(() => {
-              speakMessage(cleanText, aiIdx);
-            }, 100);
-          }
-          return next;
-        });
-      }
+        return next;
+      });
     } else {
-      const lastErrorLower = lastError.toLowerCase();
-      if (
-        lastErrorLower.includes("api_key") || 
-        lastErrorLower.includes("403") || 
-        lastErrorLower.includes("401") || 
-        lastErrorLower.includes("forbidden") || 
-        lastErrorLower.includes("unauthorized") || 
-        lastErrorLower.includes("key not valid") || 
-        lastErrorLower.includes("invalid key") || 
-        lastErrorLower.includes("key belum dipasang")
-      ) {
-        const keyMsg = "🔑 API Key Gemini belum terpasang atau tidak valid! Silakan klik tombol Kunci 🔑 di atas untuk memasukkan API Key Anda agar AI bisa menjawab.";
-        setMessages((prev) => [...prev, { text: keyMsg, isAi: true }]);
-      } else {
-        const friendlyMsg = "Maaf, AI sedang memproses data. Coba tanyakan lagi ya! 🙏";
-        setMessages((prev) => [...prev, { text: friendlyMsg, isAi: true }]);
-      }
+      const errorBubble = lastError || t("Gagal menghubungi AI Advisor. Silakan coba lagi.", "Failed to reach AI Advisor. Please try again.");
+      toast.error(errorBubble);
+      setMessages((prev) => [...prev, { text: `⚠️ ${errorBubble}`, isAi: true }]);
     }
+
     setIsTyping(false);
+    setTimeout(() => {
+      if (chatScrollRef.current) {
+        chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
+      }
+    }, 60);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -1640,7 +1718,7 @@ export default function Dashboard({
 
   React.useEffect(() => {
     const generateInsight = async () => {
-      await new Promise((resolve) => setTimeout(resolve, 800));
+      await new Promise((resolve) => setTimeout(resolve, 400));
       setAiInsight(
         t(
           `Halo! Aku AI Advisor-mu. Saldomu masih kosong nih, yuk atur Smart Budget pertamamu!`,
@@ -1650,14 +1728,6 @@ export default function Dashboard({
     };
     generateInsight();
   }, [saldoDanaDarurat, userName, language]);
-
-  const totalPemasukan = transactions
-    .filter((t) => t.jenis === "pemasukan")
-    .reduce((acc, t) => acc + (Number(t.nominal) || 0), 0);
-  const totalPengeluaran = transactions
-    .filter((t) => t.jenis === "pengeluaran")
-    .reduce((acc, t) => acc + (Number(t.nominal) || 0), 0);
-  const totalSaldo = totalPemasukan - totalPengeluaran;
 
   // Pesan lokal ini berubah otomatis setiap hari dan tidak menunggu layanan AI.
   const dailyWelcomeMessage = getDailyWelcomeMessage(language, userName);
@@ -1705,7 +1775,7 @@ export default function Dashboard({
     <div className="container py-4 pb-5 mb-5">
       <header className="mb-4">
         <div className="d-flex align-items-center flex-wrap gap-3 mb-1">
-          <h1 className="fw-800 text-primary-mooduit text-2xl sm:text-3xl mb-0">
+          <h1 className="fw-800 text-[#0A192F] dark:text-white text-2xl sm:text-3xl mb-0">
             {t(`${currentGreeting.id}, ${userName}! 👋`, `${currentGreeting.en}, ${userName}! 👋`)}
           </h1>
           <div className="streak-badge-container flex items-center gap-2">
@@ -1726,7 +1796,7 @@ export default function Dashboard({
               animate={{ scale: 1, opacity: 1 }}
               type="button"
               onClick={() => setShowBirthdayModal(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-gradient-to-r from-pink-500 via-purple-500 to-indigo-500 text-white font-black text-xs sm:text-sm shadow-md shadow-pink-500/25 animate-pulse border-0 cursor-pointer hover:scale-105 active:scale-95 transition-all"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-gradient-to-r from-pink-600 via-purple-600 to-indigo-600 text-white font-black text-xs sm:text-sm shadow-md shadow-pink-500/25 border-0 cursor-pointer hover:scale-105 active:scale-95 transition-all"
               style={{ borderRadius: '9999px' }}
               title={t("Kado Ulang Tahun Kamu! 🎉 Klik untuk membuka modal kado", "Your Birthday Gift! 🎉 Click to open surprise modal")}
             >
@@ -1738,7 +1808,7 @@ export default function Dashboard({
         {isLoading ? (
           <div className="h-5 w-48 bg-slate-200 dark:bg-slate-700 animate-pulse rounded my-1" />
         ) : totalSaldo <= 50000 ? (
-          <p className="mb-0 text-amber-600 dark:text-amber-400 font-semibold flex items-center gap-1.5 text-sm sm:text-base">
+          <p className="mb-0 text-amber-800 dark:text-amber-300 font-semibold flex items-center gap-1.5 text-sm sm:text-base">
             <span>⚠️</span>
             <span>
               {t(
@@ -1748,7 +1818,7 @@ export default function Dashboard({
             </span>
           </p>
         ) : (
-          <p className="text-muted text-sm sm:text-base mb-0">
+          <p className="text-[#334155] dark:text-[#CBD5E1] font-medium text-sm sm:text-base mb-0">
             {t(
               "Status dompetmu lagi terpantau sehat hari ini.",
               "Your wallet status is looking healthy today.",
@@ -1759,22 +1829,22 @@ export default function Dashboard({
 
       {/* Pesan harian lokal: langsung tampil tanpa request AI */}
       <motion.div
-        className="p-4 bg-cream-mooduit rounded-2xl shadow-sm border-0 d-flex gap-4 align-items-center mb-4 mooduit-ambient-ai-banner"
+        className="p-4 bg-[#B9AB8C] rounded-2xl shadow-sm border border-[#A59675] d-flex gap-4 align-items-center mb-4 mooduit-ambient-ai-banner"
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ delay: 0.1 }}
       >
-        <div className="bg-white p-3 rounded-xl text-brown-mooduit shadow-sm shrink-0 mooduit-ambient-ai-icon">
+        <div className="bg-white p-3 rounded-xl text-[#0A192F] shadow-sm shrink-0 mooduit-ambient-ai-icon">
           <MessageSquareText size={24} />
         </div>
         <div className="w-full">
           <div
-            className="text-xs sm:text-sm font-extrabold text-brown-mooduit opacity-80 uppercase tracking-wider mb-1 mooduit-ambient-ai-title"
+            className="text-xs sm:text-sm font-bold text-[#0A192F] uppercase tracking-wider mb-1 mooduit-ambient-ai-title"
           >
             {t("Pesan Hari Ini", "Today's Message")}
           </div>
           <p
-            className="mb-0 font-bold text-brown-mooduit text-left text-sm sm:text-base leading-relaxed mooduit-ambient-ai-desc"
+            className="mb-0 font-semibold text-[#0A192F] text-left text-sm sm:text-base leading-relaxed mooduit-ambient-ai-desc"
           >
             {dailyWelcomeMessage}
           </p>
@@ -1784,11 +1854,11 @@ export default function Dashboard({
       {/* Summary Cards Grid */}
       <div className="w-full flex flex-col gap-3 sm:gap-4 mb-5">
         {/* KARTU 1: Total Saldo (Full Width Compact) */}
-        <div className="w-full bg-white dark:bg-slate-800 rounded-2xl p-4 sm:p-5 shadow-sm border border-slate-100 dark:border-slate-700">
-          <div className="flex items-center justify-between mb-2">
-            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-slate-50 dark:bg-slate-700 flex items-center justify-center">
+        <div className="w-full bg-white dark:bg-slate-800 rounded-2xl p-4 sm:p-5 shadow-sm border border-[#CBD5E1] dark:border-slate-700">
+          <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
+            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-slate-100 dark:bg-slate-700 flex items-center justify-center">
               <svg
-                className="w-4 h-4 sm:w-5 sm:h-5 text-[#112F58] dark:text-white"
+                className="w-4 h-4 sm:w-5 sm:h-5 text-[#0A192F] dark:text-white"
                 fill="none"
                 stroke="currentColor"
                 viewBox="0 0 24 24"
@@ -1801,11 +1871,19 @@ export default function Dashboard({
                 ></path>
               </svg>
             </div>
+            {monthlyResetSettings?.monthly_reset_enabled && (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#B9AB8C] text-[#0A192F] text-xs font-semibold">
+                {t(
+                  `Siklus mulai ${monthlyResetSettings.cycle_start_date || `tgl ${monthlyResetSettings.monthly_reset_day}`}`,
+                  `Cycle from ${monthlyResetSettings.cycle_start_date || `day ${monthlyResetSettings.monthly_reset_day}`}`,
+                )}
+              </span>
+            )}
           </div>
           
           {/* TEXT HEADER & TOGGLE MATA (INLINE & CLEAN) */}
           <div className="flex items-center gap-2 mb-1">
-            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 font-semibold m-0 p-0 leading-none">
+            <p className="text-xs sm:text-sm text-[#334155] dark:text-[#CBD5E1] font-bold m-0 p-0 leading-none">
               {t("Total Saldo", "Total Balance")}
             </p>
             <div className="mooduit-tooltip-wrapper">
@@ -1815,7 +1893,7 @@ export default function Dashboard({
                   setShowBalance(nextVal);
                   localStorage.setItem("mooduit_balance_visibility", String(nextVal));
                 }}
-                className="btn-eye-toggle"
+                className="btn-eye-toggle text-[#0A192F] dark:text-white"
                 type="button"
                 aria-label={showBalance ? t("Sembunyikan Saldo", "Hide Balance") : t("Tampilkan Saldo", "Show Balance")}
               >
@@ -1834,7 +1912,7 @@ export default function Dashboard({
           {isLoading ? (
             <div className="h-8 w-44 bg-slate-200 dark:bg-slate-700 rounded-lg animate-pulse my-0.5" />
           ) : (
-            <h2 className="text-xl sm:text-2xl md:text-3xl font-extrabold text-[#112F58] dark:text-white leading-tight mb-0">
+            <h2 className="text-xl sm:text-2xl md:text-3xl font-extrabold text-[#0A192F] dark:text-white leading-tight mb-0">
               {showBalance ? `Rp ${totalSaldo.toLocaleString("id-ID")}` : "Rp ••••••••"}
             </h2>
           )}
@@ -1844,42 +1922,42 @@ export default function Dashboard({
         <div className="grid grid-cols-2 gap-2.5 sm:gap-4 w-full">
           
           {/* Kartu Pemasukan */}
-          <div className="w-full min-h-[92px] bg-white dark:bg-slate-800 rounded-2xl p-3 sm:p-4 border border-slate-200 dark:border-slate-700 shadow-sm overflow-hidden flex flex-col justify-between">
+          <div className="w-full min-h-[92px] bg-white dark:bg-slate-800 rounded-2xl p-3 sm:p-4 border border-[#CBD5E1] dark:border-slate-700 shadow-sm overflow-hidden flex flex-col justify-between">
             <div className="flex items-center gap-1.5 sm:gap-2 mb-2">
-              <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-full bg-emerald-100 dark:bg-emerald-900/40 flex items-center justify-center text-emerald-600 dark:text-emerald-400 shrink-0">
+              <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-full bg-emerald-100 dark:bg-emerald-950 flex items-center justify-center text-[#047857] dark:text-[#34D399] shrink-0">
                 <svg className="w-3.5 h-3.5 sm:w-4 sm:h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M19 14l-7 7m0 0l-7-7m7 7V3"></path>
                 </svg>
               </div>
-              <span className="text-xs sm:text-sm font-bold text-slate-500 dark:text-slate-400 whitespace-nowrap truncate">
+              <span className="text-xs sm:text-sm font-bold text-[#334155] dark:text-[#CBD5E1] whitespace-nowrap truncate">
                 {t("Pemasukan", "Income")}
               </span>
             </div>
             {isLoading ? (
               <div className="h-5 w-24 bg-slate-200 dark:bg-slate-700 rounded-md animate-pulse mt-1" />
             ) : (
-              <h3 className="summary-amount-secondary font-extrabold tracking-tight m-0 text-[#112F58] dark:text-white leading-tight">
+              <h3 className="summary-amount-secondary font-extrabold tracking-tight m-0 text-[#047857] dark:text-[#34D399] leading-tight">
                 {showBalance ? `Rp ${totalPemasukan.toLocaleString("id-ID")}` : "Rp ••••••••"}
               </h3>
             )}
           </div>
 
           {/* Kartu Pengeluaran */}
-          <div className="w-full min-h-[92px] bg-white dark:bg-slate-800 rounded-2xl p-3 sm:p-4 border border-slate-200 dark:border-slate-700 shadow-sm overflow-hidden flex flex-col justify-between">
+          <div className="w-full min-h-[92px] bg-white dark:bg-slate-800 rounded-2xl p-3 sm:p-4 border border-[#CBD5E1] dark:border-slate-700 shadow-sm overflow-hidden flex flex-col justify-between">
             <div className="flex items-center gap-1.5 sm:gap-2 mb-2">
-              <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-full bg-rose-100 dark:bg-rose-900/40 flex items-center justify-center text-rose-600 dark:text-rose-400 shrink-0">
+              <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-full bg-red-100 dark:bg-red-950 flex items-center justify-center text-[#B91C1C] dark:text-[#F87171] shrink-0">
                 <svg className="w-3.5 h-3.5 sm:w-4 sm:h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M5 10l7-7m0 0l7 7m-7-7v18"></path>
                 </svg>
               </div>
-              <span className="text-xs sm:text-sm font-bold text-slate-500 dark:text-slate-400 whitespace-nowrap truncate">
+              <span className="text-xs sm:text-sm font-bold text-[#334155] dark:text-[#CBD5E1] whitespace-nowrap truncate">
                 {t("Pengeluaran", "Expenses")}
               </span>
             </div>
             {isLoading ? (
               <div className="h-5 w-24 bg-slate-200 dark:bg-slate-700 rounded-md animate-pulse mt-1" />
             ) : (
-              <h3 className="summary-amount-secondary font-extrabold tracking-tight m-0 text-[#112F58] dark:text-white leading-tight">
+              <h3 className="summary-amount-secondary font-extrabold tracking-tight m-0 text-[#B91C1C] dark:text-[#F87171] leading-tight">
                 {showBalance ? `Rp ${totalPengeluaran.toLocaleString("id-ID")}` : "Rp ••••••••"}
               </h3>
             )}
@@ -1890,9 +1968,9 @@ export default function Dashboard({
 
       {/* SECTION TARGET IMPIAN (REORDERED: DIRECTLY BELOW PEMASUKAN & PENGELUARAN) */}
       <div className="mb-6">
-        <div className="card-mooduit h-100 shadow-sm p-4 d-flex flex-column bg-white dark:bg-slate-800 border border-slate-100 dark:border-slate-700 rounded-2xl">
+        <div className="card-mooduit h-100 shadow-sm p-4 d-flex flex-column bg-white dark:bg-slate-800 border border-[#CBD5E1] dark:border-slate-700 rounded-2xl">
           <div className="d-flex justify-content-between align-items-center mb-4 gap-2">
-            <h2 className="fw-800 text-[#112F58] dark:text-white whitespace-nowrap truncate m-0 d-flex align-items-center gap-1.5" style={{ fontSize: '16px' }}>
+            <h2 className="fw-800 text-[#0A192F] dark:text-white whitespace-nowrap truncate m-0 d-flex align-items-center gap-1.5" style={{ fontSize: '16px' }}>
               🎯 {t("Target Impian", "Dream Target")}
             </h2>
             <button
@@ -1906,8 +1984,8 @@ export default function Dashboard({
           <div className="flex-grow-1 d-flex flex-column py-1">
             <div className="space-y-3">
               {targetImpian.length === 0 ? (
-                <div className="text-center p-6 text-gray-400 text-sm border-2 border-dashed border-gray-200 dark:border-slate-700 rounded-xl d-flex flex-column align-items-center justify-content-center h-100 py-5">
-                  <p className="mb-3 text-sm sm:text-base leading-relaxed">
+                <div className="text-center p-6 text-[#334155] dark:text-[#CBD5E1] font-medium text-sm border-2 border-dashed border-[#CBD5E1] dark:border-slate-600 rounded-xl d-flex flex-column align-items-center justify-content-center h-100 py-5">
+                  <p className="mb-3 text-sm sm:text-base leading-relaxed font-semibold text-[#0A192F] dark:text-white">
                     {t(
                       "Belum ada target impian. Yuk, tambah target pertamamu!",
                       "No dream targets yet. Let's add your first target!",
@@ -1934,14 +2012,14 @@ export default function Dashboard({
                     return (
                       <div
                         key={target.id}
-                        className="border border-gray-100 dark:border-slate-700 rounded-2xl p-4 flex flex-col relative group bg-light dark:bg-slate-700/50 hover:bg-gray-50 dark:hover:bg-slate-700 transition-all cursor-pointer"
+                        className="border border-[#CBD5E1] dark:border-slate-600 rounded-2xl p-4 flex flex-col relative group bg-slate-50 dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 transition-all cursor-pointer"
                         onClick={() => handleEditItem(target)}
                       >
                         {/* Bagian Atas: Nama, Harga, dan Tombol Nyicil */}
                         <div className="flex justify-between items-center w-full mb-3">
                           <div className="min-w-0 flex-1 pr-2">
-                            <h3 className="font-bold text-[#112F58] dark:text-white capitalize mb-0.5 truncate" style={{ fontSize: '14px' }}>{targetName}</h3>
-                            <p className="text-xs sm:text-sm font-semibold text-slate-400 dark:text-slate-400 mb-0">Rp {hargaTarget.toLocaleString("id-ID")}</p>
+                            <h3 className="font-bold text-[#0A192F] dark:text-white capitalize mb-0.5 truncate" style={{ fontSize: '14px' }}>{targetName}</h3>
+                            <p className="text-xs sm:text-sm font-semibold text-[#334155] dark:text-[#CBD5E1] mb-0">Rp {hargaTarget.toLocaleString("id-ID")}</p>
                           </div>
                           
                           <button
@@ -1960,16 +2038,16 @@ export default function Dashboard({
                         {/* Bagian Bawah: Progress Bar & Keterangan Terkumpul */}
                         <div className="w-full mt-3">
                           <div className="flex justify-between items-end mb-1.5">
-                            <span className="text-xs font-extrabold transition-colors" style={{ color: darkMode ? '#ffffff' : '#112F58' }}>
+                            <span className="text-xs font-extrabold transition-colors text-[#0A192F] dark:text-white">
                               Terkumpul: Rp {terkumpul.toLocaleString("id-ID")}
                             </span>
-                            <span className="text-sm font-black transition-colors" style={{ color: darkMode ? '#ffffff' : '#112F58' }}>
+                            <span className="text-sm font-black transition-colors text-[#0A192F] dark:text-white">
                               {persentase}%
                             </span>
                           </div>
                           
                           {/* Track Putih (Belum Terkumpul) */}
-                          <div className="w-full rounded-full h-2.5 overflow-hidden shadow-sm" style={{ backgroundColor: '#ffffff', border: '1px solid #cbd5e1' }}>
+                          <div className="w-full rounded-full h-2.5 overflow-hidden shadow-sm bg-white border border-[#CBD5E1]">
                             {/* Fill Mutlak Navy */}
                             <div 
                               className="h-full rounded-full transition-all duration-1000 ease-out" 
@@ -1990,10 +2068,10 @@ export default function Dashboard({
       {/* SECTION KANTONG MASA DEPAN */}
       <div className="mb-6">
         <div className="d-flex flex-column mb-3">
-          <h2 className="fw-800 text-primary-mooduit text-xl sm:text-2xl mb-1 d-flex align-items-center gap-2">
+          <h2 className="fw-800 text-[#0A192F] dark:text-white text-xl sm:text-2xl mb-1 d-flex align-items-center gap-2">
             💼 {t("Kantong Masa Depan", "Future Pockets")}
           </h2>
-          <p className="text-muted text-sm sm:text-base leading-relaxed mb-0">
+          <p className="text-[#334155] dark:text-[#CBD5E1] font-medium text-sm sm:text-base leading-relaxed mb-0">
             {t(
               "Alokasikan sisa saldo aktifmu ke pos tabungan khusus (secara logis mengurangi saldo aktif utama).",
               "Allocate your remaining active balance to target savings pockets (automatically deducts active cash)."
@@ -2004,12 +2082,12 @@ export default function Dashboard({
         <div className="flex overflow-x-auto gap-3 pb-4 snap-x hide-scrollbar" style={{ scrollSnapType: 'x mandatory' }}>
           {/* Kantong 1: Dana Darurat */}
           <div className="min-w-[85%] sm:min-w-[45%] md:min-w-0 md:flex-1 snap-center">
-            <div className="card-mooduit h-100 p-4 border shadow-sm transition-all" style={{ minHeight: '180px' }}>
+            <div className="card-mooduit h-100 p-4 border border-[#CBD5E1] dark:border-slate-700 shadow-sm transition-all" style={{ minHeight: '180px' }}>
               <div className="d-flex justify-content-between align-items-center mb-3">
-                <span className="font-bold text-muted text-xs sm:text-sm">{t("Dana Darurat", "Emergency Fund")}</span>
+                <span className="font-bold text-[#334155] dark:text-[#CBD5E1] text-xs sm:text-sm">{t("Dana Darurat", "Emergency Fund")}</span>
                 <span className="fs-4">🚨</span>
               </div>
-              <h3 className="fw-800 text-primary-mooduit text-xl sm:text-2xl mb-3">
+              <h3 className="fw-800 text-[#0A192F] dark:text-white text-xl sm:text-2xl mb-3">
                 Rp {savingsPockets.darurat.toLocaleString("id-ID")}
               </h3>
               {renderQuickAllocate("darurat")}
@@ -2018,12 +2096,12 @@ export default function Dashboard({
 
           {/* Kantong 2: Investasi */}
           <div className="min-w-[85%] sm:min-w-[45%] md:min-w-0 md:flex-1 snap-center">
-            <div className="card-mooduit h-100 p-4 border shadow-sm transition-all" style={{ minHeight: '180px' }}>
+            <div className="card-mooduit h-100 p-4 border border-[#CBD5E1] dark:border-slate-700 shadow-sm transition-all" style={{ minHeight: '180px' }}>
               <div className="d-flex justify-content-between align-items-center mb-3">
-                <span className="font-bold text-muted text-xs sm:text-sm">{t("Investasi", "Investments")}</span>
+                <span className="font-bold text-[#334155] dark:text-[#CBD5E1] text-xs sm:text-sm">{t("Investasi", "Investments")}</span>
                 <span className="fs-4">📈</span>
               </div>
-              <h3 className="fw-800 text-primary-mooduit text-xl sm:text-2xl mb-3">
+              <h3 className="fw-800 text-[#0A192F] dark:text-white text-xl sm:text-2xl mb-3">
                 Rp {savingsPockets.investasi.toLocaleString("id-ID")}
               </h3>
               {renderQuickAllocate("investasi")}
@@ -2032,12 +2110,12 @@ export default function Dashboard({
 
           {/* Kantong 3: Tabungan */}
           <div className="min-w-[85%] sm:min-w-[45%] md:min-w-0 md:flex-1 snap-center">
-            <div className="card-mooduit h-100 p-4 border shadow-sm transition-all" style={{ minHeight: '180px' }}>
+            <div className="card-mooduit h-100 p-4 border border-[#CBD5E1] dark:border-slate-700 shadow-sm transition-all" style={{ minHeight: '180px' }}>
               <div className="d-flex justify-content-between align-items-center mb-3">
-                <span className="font-bold text-muted text-xs sm:text-sm">{t("Tabungan", "Goal Savings")}</span>
+                <span className="font-bold text-[#334155] dark:text-[#CBD5E1] text-xs sm:text-sm">{t("Tabungan", "Goal Savings")}</span>
                 <span className="fs-4">🏦</span>
               </div>
-              <h3 className="fw-800 text-primary-mooduit text-xl sm:text-2xl mb-3">
+              <h3 className="fw-800 text-[#0A192F] dark:text-white text-xl sm:text-2xl mb-3">
                 Rp {savingsPockets.tabungan.toLocaleString("id-ID")}
               </h3>
               {renderQuickAllocate("tabungan")}
@@ -2048,15 +2126,15 @@ export default function Dashboard({
 
       {/* SECTION TRANSAKSI TERAKHIR (RIWAYAT) */}
       <div className="mb-6">
-        <div className="card-mooduit p-4 shadow-sm bg-white dark:bg-slate-800 border border-slate-100 dark:border-slate-700 rounded-2xl">
+        <div className="card-mooduit p-4 shadow-sm bg-white dark:bg-slate-800 border border-[#CBD5E1] dark:border-slate-700 rounded-2xl">
           <div className="d-flex justify-content-between align-items-center mb-4">
             <h2
-              className="fw-800 text-primary-mooduit dark:text-white text-lg sm:text-xl mb-0"
+              className="fw-800 text-[#0A192F] dark:text-white text-lg sm:text-xl mb-0"
             >
               {t("Transaksi Terakhir", "Recent Transactions")}
             </h2>
             <button
-              className="btn btn-link text-primary-mooduit dark:text-sky-400 fw-bold text-decoration-none text-xs sm:text-sm p-0 border-0 bg-transparent"
+              className="btn btn-link text-[#112F58] dark:text-[#34D399] fw-bold text-decoration-none text-xs sm:text-sm p-0 border-0 bg-transparent"
               onClick={() => onNavigate("history")}
             >
               {t("Lihat Semua", "See All")}
@@ -2066,7 +2144,7 @@ export default function Dashboard({
           {isLoading ? (
             <div className="d-flex flex-column gap-3">
               {[1, 2, 3].map((i) => (
-                <div key={i} className="d-flex justify-content-between align-items-center p-3 rounded-2xl bg-gray-50 border border-gray-100 animate-pulse">
+                <div key={i} className="d-flex justify-content-between align-items-center p-3 rounded-2xl bg-slate-50 dark:bg-slate-900 border border-[#CBD5E1] dark:border-slate-700 animate-pulse">
                   <div className="d-flex align-items-center gap-3">
                     <div className="w-10 h-10 rounded-xl bg-slate-200 dark:bg-slate-700" />
                     <div className="space-y-1">
@@ -2083,39 +2161,43 @@ export default function Dashboard({
               className="d-flex flex-column gap-3 overflow-y-auto"
               style={{ maxHeight: "400px" }}
             >
-              {transactions.slice(0, 3).map((t, idx) => (
+              {transactions.slice(0, 3).map((tx, idx) => (
                 <div
-                  key={t.id || idx}
-                  className="d-flex justify-content-between align-items-center p-3 rounded-2xl bg-white border border-gray-100 shadow-sm dark:bg-slate-800 dark:border-slate-700"
+                  key={tx.id || idx}
+                  className="d-flex justify-content-between align-items-center p-3 rounded-2xl bg-white border border-[#CBD5E1] shadow-sm dark:bg-slate-900 dark:border-slate-700"
                 >
                   <div className="d-flex align-items-center gap-3 flex-1 min-w-0 pr-2">
-                    <div className="bg-slate-50 dark:bg-slate-700 p-2.5 rounded-xl shadow-xs text-lg shrink-0">
-                      {t.icon || "🧾"}
+                    <div className="bg-slate-100 dark:bg-slate-800 p-2.5 rounded-xl shadow-xs text-lg shrink-0">
+                      {tx.icon || "🧾"}
                     </div>
                     <div className="flex-1 min-w-0 pr-2">
-                      <div className="fw-800 text-slate-800 dark:text-white text-sm sm:text-base leading-tight mb-0.5 truncate line-clamp-1">
-                        {t.catatan || t.kategori}
+                      <div className="fw-800 text-[#0A192F] dark:text-white text-sm sm:text-base leading-tight mb-0.5 truncate line-clamp-1">
+                        {tx.catatan || tx.kategori}
                       </div>
-                      <div className="text-slate-500 dark:text-slate-400 text-xs sm:text-sm font-medium truncate">
-                        {t.tanggal}
+                      <div className="text-[#334155] dark:text-[#CBD5E1] text-xs sm:text-sm font-medium truncate">
+                        {tx.tanggal}
                       </div>
                     </div>
                   </div>
                   <div
-                    className={`fw-800 text-sm sm:text-base shrink-0 whitespace-nowrap ${t.jenis === "pemasukan" ? "text-success" : "text-[#382718] dark:text-rose-400"}`}
+                    className={`fw-800 text-sm sm:text-base shrink-0 whitespace-nowrap ${
+                      tx.jenis === "pemasukan"
+                        ? "text-[#047857] dark:text-[#34D399]"
+                        : "text-[#B91C1C] dark:text-[#F87171]"
+                    }`}
                   >
-                    {t.jenis === "pemasukan" ? "+" : "-"} Rp{" "}
-                    {Number(t.nominal).toLocaleString("id-ID")}
+                    {tx.jenis === "pemasukan" ? "+" : "-"} Rp{" "}
+                    {Number(tx.nominal).toLocaleString("id-ID")}
                   </div>
                 </div>
               ))}
             </div>
           ) : (
             <div className="d-flex flex-column align-items-center justify-content-center py-5">
-              <div className="bg-light dark:bg-slate-800 p-3 rounded-circle mb-3">
-                <ArrowUpRight size={24} className="text-muted opacity-50" />
+              <div className="bg-slate-100 dark:bg-slate-900 p-3 rounded-circle mb-3 border border-[#CBD5E1] dark:border-slate-700">
+                <ArrowUpRight size={24} className="text-[#334155] dark:text-[#CBD5E1]" />
               </div>
-              <p className="text-muted text-sm sm:text-base text-center mb-3 leading-relaxed">
+              <p className="text-[#334155] dark:text-[#CBD5E1] font-medium text-sm sm:text-base text-center mb-3 leading-relaxed">
                 {t(
                   "Belum ada transaksi. Yuk mulai catat pengeluaran pertamamu!",
                   "No transactions yet. Let's start tracking your first expense!",
@@ -2140,12 +2222,12 @@ export default function Dashboard({
             animate={{ y: 0, opacity: 1, scale: 1 }}
             exit={isMobile ? { y: "100%" } : { opacity: 0, scale: 0.9, y: 50 }}
             transition={{ type: "spring", damping: 25, stiffness: 220 }}
-            className="fixed inset-0 md:fixed md:inset-auto md:bottom-20 md:right-8 md:w-[400px] md:h-[600px] bg-white dark:bg-slate-900 md:rounded-3xl shadow-2xl md:border border-slate-200 dark:border-slate-800 z-[99999] flex flex-col resize overflow-hidden min-w-[320px] min-h-[400px] max-w-[600px] max-h-[800px]"
+            className="fixed inset-0 md:fixed md:inset-auto md:bottom-20 md:right-8 md:w-[420px] md:h-[620px] bg-white dark:bg-slate-900 md:rounded-3xl shadow-2xl md:border border-[#CBD5E1] dark:border-slate-700 z-[99999] flex flex-col resize overflow-hidden min-w-[320px] min-h-[400px] max-w-[600px] max-h-[820px]"
           >
             {/* HEADER CHAT */}
             <div className="bg-[#112F58] p-4 flex justify-between items-center text-white shrink-0 mooduit-chat-header">
               <div className="flex items-center gap-2">
-                <h3 className="font-bold flex items-center gap-2 mb-0 text-base sm:text-lg">✨ MOODUIT AI Advisor</h3>
+                <h3 className="font-bold flex items-center gap-2 mb-0 text-base sm:text-lg text-white">✨ MOODUIT AI Advisor</h3>
               </div>
               <button 
                 type="button"
@@ -2165,7 +2247,7 @@ export default function Dashboard({
             {/* AREA OBROLAN */}
             <div 
               ref={chatScrollRef}
-              className="flex-1 overflow-y-auto p-4 flex flex-col gap-3 bg-slate-50 dark:bg-slate-800/50"
+              className="flex-1 overflow-y-auto p-4 flex flex-col gap-3 bg-slate-100 dark:bg-slate-950"
             >
               {messages.map((msg, i) => (
                 <motion.div
@@ -2174,43 +2256,144 @@ export default function Dashboard({
                   animate={{ opacity: 1, x: 0 }}
                   className={`p-3.5 rounded-2xl shadow-sm ${
                     msg.isAi
-                      ? (darkMode ? "bg-slate-800 border border-slate-700 text-white rounded-tl-none align-self-start" : "bg-white rounded-tl-none text-primary-mooduit align-self-start")
-                      : "bg-primary-mooduit rounded-tr-none text-white align-self-end"
+                      ? (darkMode ? "bg-slate-800 border border-slate-700 text-white rounded-tl-none align-self-start" : "bg-white border border-[#CBD5E1] rounded-tl-none text-[#0A192F] align-self-start")
+                      : "bg-[#112F58] rounded-tr-none text-white align-self-end"
                   }`}
-                  style={{ maxWidth: "85%" }}
+                  style={{ maxWidth: "88%" }}
                 >
                   <div 
                     className="text-sm sm:text-base mb-0 font-medium leading-relaxed font-sans"
                     dangerouslySetInnerHTML={renderMarkdown(msg.text)}
                   />
-                  {msg.isTransactionSuccess && msg.transactionDetails && (
-                    <div className="bg-[#112F58] border border-[#244c7d] text-white rounded-lg p-3 md:p-4 my-2 shadow-md flex items-start gap-3 font-sans animate-fade-in">
-                      <span className="text-emerald-400 text-xl shrink-0 mt-0.5">✅</span>
-                      <div className="text-left flex-1 min-w-0">
-                        <div className="font-semibold text-white text-sm sm:text-base mb-1">
-                          {language === "id" ? "Transaksi Berhasil Dicatat!" : "Transaction Successfully Recorded!"}
-                        </div>
-                        <div className="text-slate-200 text-xs sm:text-sm font-medium">
-                          {msg.transactionDetails.type === "income" ? (language === "id" ? "Pemasukan" : "Income") : (language === "id" ? "Pengeluaran" : "Expense")} • Rp {msg.transactionDetails.amount.toLocaleString("id-ID")} ({msg.transactionDetails.category})
-                        </div>
-                        {msg.transactionDetails.notes && (
-                          <div className="text-slate-300 text-xs mt-0.5 italic">
-                            "{msg.transactionDetails.notes}"
+
+                  {/* KARTU AKSI TRANSAKSI (TAMBAH / EDIT + TOMBOL UNDO) */}
+                  {msg.executedActions && msg.executedActions.length > 0 && (
+                    <div className="mt-2.5 flex flex-col gap-2">
+                      {msg.executedActions.map((act, actIdx) => {
+                        const tx = act.transaction;
+                        const isIncome = tx?.jenis === "pemasukan";
+                        return (
+                          <div
+                            key={`${tx?.id || actIdx}_${actIdx}`}
+                            className={`rounded-xl p-3 border font-sans ${
+                              act.undone
+                                ? "bg-slate-100 dark:bg-slate-900 border-[#CBD5E1] dark:border-slate-700 text-[#334155] dark:text-[#CBD5E1]"
+                                : "bg-[#112F58] border-[#1E4885] text-white"
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="flex items-start gap-2 min-w-0">
+                                {act.action === "edit" ? (
+                                  <Pencil size={16} className={`shrink-0 mt-0.5 ${act.undone ? "text-[#334155] dark:text-[#CBD5E1]" : "text-[#B9AB8C]"}`} />
+                                ) : (
+                                  <CheckCircle2 size={16} className={`shrink-0 mt-0.5 ${act.undone ? "text-[#334155] dark:text-[#CBD5E1]" : "text-[#34D399]"}`} />
+                                )}
+                                <div className="min-w-0">
+                                  <div className="font-bold text-xs sm:text-sm leading-snug">
+                                    {act.undone
+                                      ? t("Dibatalkan (Undo)", "Undone")
+                                      : act.action === "edit"
+                                      ? t("Transaksi Diperbarui", "Transaction Updated")
+                                      : t("Transaksi Tercatat", "Transaction Recorded")}
+                                  </div>
+                                  <div className={`text-xs sm:text-sm font-semibold mt-0.5 ${act.undone ? "line-through text-[#334155] dark:text-[#CBD5E1]" : isIncome ? "text-[#34D399]" : "text-[#B9AB8C]"}`}>
+                                    {isIncome ? "+" : "-"} Rp {Number(tx?.nominal || 0).toLocaleString("id-ID")} • {tx?.kategori}
+                                  </div>
+                                  <div className={`text-xs mt-0.5 font-medium ${act.undone ? "text-[#334155] dark:text-[#CBD5E1]" : "text-[#CBD5E1]"}`}>
+                                    {tx?.catatan} ({tx?.tanggal})
+                                  </div>
+                                </div>
+                              </div>
+
+                              {!act.undone && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleUndoExecutedAction(i, actIdx)}
+                                  disabled={act.isUndoing}
+                                  className="px-2.5 py-1 rounded-lg bg-[#B9AB8C] hover:bg-[#A69776] text-[#0A192F] font-semibold text-xs border-0 cursor-pointer inline-flex items-center gap-1 shrink-0"
+                                >
+                                  <RotateCcw size={12} />
+                                  {act.isUndoing ? t("Proses...", "Undoing...") : "Undo"}
+                                </button>
+                              )}
+                            </div>
                           </div>
-                        )}
-                      </div>
+                        );
+                      })}
                     </div>
                   )}
+
+                  {/* KARTU KONFIRMASI HAPUS TRANSAKSI */}
+                  {msg.pendingDeletes && msg.pendingDeletes.length > 0 && (
+                    <div className="mt-2.5 flex flex-col gap-2">
+                      {msg.pendingDeletes.map((delItem, delIdx) => {
+                        const tx = delItem.transaction;
+                        const isIncome = tx?.jenis === "pemasukan";
+                        return (
+                          <div
+                            key={`${tx?.id || delIdx}_${delIdx}`}
+                            className="rounded-xl p-3 border-2 border-[#B91C1C] dark:border-[#F87171] bg-red-50 dark:bg-[#0F172A] text-[#0A192F] dark:text-white font-sans"
+                          >
+                            <div className="flex items-start gap-2 mb-2">
+                              <AlertTriangle size={17} className="text-[#B91C1C] dark:text-[#F87171] shrink-0 mt-0.5" />
+                              <div className="min-w-0 flex-1">
+                                <div className="font-bold text-xs sm:text-sm text-[#B91C1C] dark:text-[#F87171]">
+                                  {delItem.status === "confirmed"
+                                    ? t("Transaksi Dihapus", "Transaction Deleted")
+                                    : delItem.status === "cancelled"
+                                    ? t("Penghapusan Dibatalkan", "Deletion Cancelled")
+                                    : t("Konfirmasi Hapus Transaksi?", "Confirm Delete Transaction?")}
+                                </div>
+                                <div className="text-xs sm:text-sm font-bold text-[#0A192F] dark:text-white mt-0.5">
+                                  {tx?.catatan || tx?.kategori} •{" "}
+                                  <span className={isIncome ? "text-[#047857] dark:text-[#34D399]" : "text-[#B91C1C] dark:text-[#F87171]"}>
+                                    {isIncome ? "+" : "-"} Rp {Number(tx?.nominal || 0).toLocaleString("id-ID")}
+                                  </span>
+                                </div>
+                                <div className="text-xs font-medium text-[#334155] dark:text-[#CBD5E1] mt-0.5">
+                                  {tx?.kategori} • {tx?.tanggal}
+                                </div>
+                              </div>
+                            </div>
+
+                            {delItem.status === "pending" && (
+                              <div className="flex gap-2 mt-2">
+                                <button
+                                  type="button"
+                                  disabled={delItem.isProcessing}
+                                  onClick={() => handleConfirmDeleteAction(i, delIdx, true)}
+                                  className="flex-1 py-1.5 px-3 rounded-lg bg-[#B91C1C] hover:bg-red-800 text-white font-semibold text-xs border-0 cursor-pointer"
+                                >
+                                  {delItem.isProcessing
+                                    ? t("Menghapus...", "Deleting...")
+                                    : t("Konfirmasi Hapus", "Confirm Delete")}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={delItem.isProcessing}
+                                  onClick={() => handleConfirmDeleteAction(i, delIdx, false)}
+                                  className="flex-1 py-1.5 px-3 rounded-lg bg-white dark:bg-slate-800 text-[#0A192F] dark:text-white border border-[#CBD5E1] dark:border-slate-600 font-semibold text-xs cursor-pointer"
+                                >
+                                  {t("Batal", "Cancel")}
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
                   {msg.isAi && (
-                    <div className="flex justify-between items-center mt-2.5 pt-2 border-t border-slate-200/50 dark:border-slate-700/50 bg-transparent dark:bg-transparent">
-                      <span className="text-xs text-slate-400 font-sans font-semibold">MOODUIT AI</span>
+                    <div className="flex justify-between items-center mt-2.5 pt-2 border-t border-[#CBD5E1] dark:border-slate-700 bg-transparent">
+                      <span className="text-xs text-[#334155] dark:text-[#CBD5E1] font-sans font-bold">MOODUIT AI</span>
                       <button
                         type="button"
                         onClick={() => speakMessage(msg.text, i)}
-                        className={`p-1 px-2 rounded-full transition-all flex items-center gap-1 border-0 cursor-pointer bg-transparent dark:bg-transparent ${
+                        className={`p-1 px-2 rounded-full transition-all flex items-center gap-1 border-0 cursor-pointer bg-transparent ${
                           speakingMsgIndex === i 
-                            ? "text-rose-500 animate-pulse font-bold" 
-                            : "text-slate-600 dark:text-slate-300 hover:opacity-80"
+                            ? "text-[#B91C1C] dark:text-[#F87171] font-bold" 
+                            : "text-[#0A192F] dark:text-[#CBD5E1]"
                         }`}
                         title={speakingMsgIndex === i ? t("Hentikan Suara", "Stop Voice") : t("Dengarkan Suara AI", "Listen to AI Voice")}
                         style={{ outline: "none" }}
@@ -2225,47 +2408,45 @@ export default function Dashboard({
                 </motion.div>
               ))}
               {isTyping && (
-                <div className={`p-2.5 px-3.5 rounded-2xl rounded-tl-none shadow-sm align-self-start ${darkMode ? "bg-slate-800 text-slate-300" : "bg-white text-[#112F58]"}`}>
-                  <div className="text-xs sm:text-sm text-muted font-bold">
-                    Bentar, lagi mikir nih... ✨
+                <div className={`p-2.5 px-3.5 rounded-2xl rounded-tl-none shadow-sm align-self-start border ${darkMode ? "bg-slate-800 border-slate-700 text-white" : "bg-white border-[#CBD5E1] text-[#0A192F]"}`}>
+                  <div className="text-xs sm:text-sm font-bold">
+                    {t("Sedang memproses dengan AI Agent...", "Processing with AI Agent...")} ✨
                   </div>
                 </div>
               )}
             </div>
 
             {/* INPUT AREA */}
-            <div className={`p-3 border-t shrink-0 ${darkMode ? "bg-slate-900 border-slate-800" : "bg-white border-slate-200"}`}>
+            <div className={`p-3 border-t shrink-0 ${darkMode ? "bg-slate-900 border-slate-700" : "bg-white border-[#CBD5E1]"}`}>
               {isListening && (
-                <div className="mb-2 px-3 py-1.5 rounded-xl bg-rose-500/10 border border-rose-500/30 flex items-center gap-2 text-rose-500 text-xs sm:text-sm font-semibold animate-pulse">
-                  <div className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-ping shrink-0" />
+                <div className="mb-2 px-3 py-1.5 rounded-xl bg-red-100 dark:bg-red-950 border border-[#B91C1C] dark:border-[#F87171] flex items-center gap-2 text-[#B91C1C] dark:text-[#F87171] text-xs sm:text-sm font-semibold">
+                  <div className="w-2.5 h-2.5 rounded-full bg-[#B91C1C] dark:bg-[#F87171] animate-ping shrink-0" />
                   <span>{t("🎙️ Bicara sekarang... MOODUIT sedang mendengarkan", "🎙️ Speak now... MOODUIT is listening")}</span>
                 </div>
               )}
-              <div className="flex items-center gap-2 mooduit-chat-input-wrapper">
+              <div className="flex items-center gap-2 mooduit-chat-input-wrapper bg-slate-100 dark:bg-[#0F172A] border border-[#CBD5E1] dark:border-slate-600 rounded-2xl px-2.5 py-1.5">
                 <textarea
                   rows={2}
                   value={chatInput}
                   onChange={(e) => setChatInput(e.target.value)}
                   onKeyDown={handleKeyDown}
-                  className="w-full border-none bg-transparent dark:bg-transparent !bg-transparent p-1 shadow-none resize-none flex-1 outline-none focus:ring-0 text-slate-800 dark:text-slate-100 text-sm sm:text-base leading-normal"
-                  placeholder={isListening ? t("Mendengarkan suara kamu...", "Listening to your voice...") : t("Tanya AI atau ucapkan transaksi...", "Ask AI or speak transaction...")}
+                  className="w-full border-none bg-transparent p-1 shadow-none resize-none flex-1 outline-none focus:ring-0 text-[#0A192F] dark:text-white placeholder:text-[#334155] dark:placeholder:text-[#CBD5E1] text-sm sm:text-base font-medium leading-normal"
+                  placeholder={isListening ? t("Mendengarkan suara kamu...", "Listening to your voice...") : t("Catat, edit, hapus, atau tanya saldo...", "Log, edit, delete, or check balance...")}
                   style={{
                     minHeight: "44px",
                     maxHeight: "120px",
                     outline: "none",
                     border: "none",
                     boxShadow: "none",
-                    backgroundColor: "transparent",
-                    color: darkMode ? "#f8fafc" : "#0f172a"
                   }}
                 />
                 <button
                   type="button"
                   onClick={toggleListening}
-                  className={`p-2 rounded-full border-0 transition-all flex items-center justify-center shrink-0 cursor-pointer bg-transparent dark:bg-transparent ${
+                  className={`p-2 rounded-full border-0 transition-all flex items-center justify-center shrink-0 cursor-pointer bg-transparent ${
                     isListening
-                      ? "text-rose-500 animate-bounce"
-                      : "text-primary-mooduit dark:text-sky-400 hover:opacity-80"
+                      ? "text-[#B91C1C] dark:text-[#F87171]"
+                      : "text-[#0A192F] dark:text-white"
                   }`}
                   title={isListening ? t("Hentikan Merekam", "Stop Recording") : t("Kirim Pesan Suara (Voice Note)", "Voice Input")}
                   style={{ width: "38px", height: "38px" }}
@@ -2275,11 +2456,11 @@ export default function Dashboard({
                 <button
                   type="button"
                   onClick={handleSendMessage}
-                  disabled={!chatInput.trim()}
-                  className={`p-2 rounded-full border-0 transition-all flex items-center justify-center shrink-0 cursor-pointer bg-transparent dark:bg-transparent ${
-                    chatInput.trim()
-                      ? "text-primary-mooduit dark:text-sky-400 hover:opacity-80"
-                      : "text-slate-400 dark:text-slate-500 cursor-not-allowed"
+                  disabled={!chatInput.trim() || isTyping}
+                  className={`p-2 rounded-xl border-0 transition-all flex items-center justify-center shrink-0 cursor-pointer ${
+                    chatInput.trim() && !isTyping
+                      ? "bg-[#112F58] text-white"
+                      : "bg-slate-200 dark:bg-slate-700 text-[#334155] dark:text-[#CBD5E1] cursor-not-allowed"
                   }`}
                   style={{ width: "38px", height: "38px" }}
                   title={t("Kirim Pesan", "Send Message")}
@@ -2375,12 +2556,12 @@ export default function Dashboard({
 
               <div className="space-y-3 mb-4">
                 <div>
-                  <label className="text-xs sm:text-sm text-muted font-bold mb-1 block">
+                  <label className="text-xs sm:text-sm text-[#334155] dark:text-[#CBD5E1] font-bold mb-1 block">
                     {t("Nama Target Impian", "Target Name")}
                   </label>
                   <input
                     type="text"
-                    className="form-control rounded-xl text-sm sm:text-base dark:bg-slate-700 dark:border-slate-600 dark:text-white"
+                    className="form-control rounded-xl text-sm sm:text-base bg-white dark:bg-[#0F172A] border-[#CBD5E1] dark:border-slate-600 text-[#0A192F] dark:text-white font-semibold"
                     value={editNama}
                     onChange={(e) => setEditNama(e.target.value)}
                     placeholder="Contoh: Beli Laptop Baru"
@@ -2388,12 +2569,12 @@ export default function Dashboard({
                 </div>
 
                 <div>
-                  <label className="text-xs sm:text-sm text-muted font-bold mb-1 block">
+                  <label className="text-xs sm:text-sm text-[#334155] dark:text-[#CBD5E1] font-bold mb-1 block">
                     {t("Target Harga (Rp)", "Target Price (IDR)")}
                   </label>
                   <input
                     type="text"
-                    className="form-control rounded-xl text-sm sm:text-base dark:bg-slate-700 dark:border-slate-600 dark:text-white"
+                    className="form-control rounded-xl text-sm sm:text-base bg-white dark:bg-[#0F172A] border-[#CBD5E1] dark:border-slate-600 text-[#0A192F] dark:text-white font-semibold"
                     value={editHarga}
                     onChange={(e) => setEditHarga(formatInput(e.target.value))}
                     placeholder="Contoh: 15.000.000"
@@ -2405,13 +2586,10 @@ export default function Dashboard({
                 {editTargetId !== null && (
                   <button
                     type="button"
-                    className="rounded-xl px-3 py-2 d-flex align-items-center justify-content-center gap-2 text-xs sm:text-sm font-bold"
+                    className="rounded-xl px-3 py-2 d-flex align-items-center justify-content-center gap-2 text-xs sm:text-sm font-bold bg-[#B91C1C] text-white border-0"
                     style={{
                       flex: 1,
                       minHeight: "44px",
-                      backgroundColor: "#fff1f2",
-                      color: "#dc2626",
-                      border: "1px solid #fda4af",
                     }}
                     title={t("Hapus", "Delete")}
                     aria-label={t("Hapus target impian", "Delete dream target")}
@@ -2423,13 +2601,10 @@ export default function Dashboard({
                 )}
                 <button
                   type="button"
-                  className="rounded-xl px-4 py-2 text-xs sm:text-sm font-bold"
+                  className="rounded-xl px-4 py-2 text-xs sm:text-sm font-bold bg-[#112F58] text-white border-0"
                   style={{
                     flex: 1,
                     minHeight: "44px",
-                    backgroundColor: "#112F58",
-                    color: "#ffffff",
-                    border: "1px solid #112F58",
                   }}
                   onClick={handleUpdateItem}
                 >
@@ -2448,7 +2623,7 @@ export default function Dashboard({
             className="position-fixed top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center px-3"
             style={{
               zIndex: 2000,
-              backgroundColor: "rgba(0,0,0,0.4)",
+              backgroundColor: "rgba(0,0,0,0.5)",
               backdropFilter: "blur(4px)",
             }}
           >
@@ -2456,11 +2631,11 @@ export default function Dashboard({
               initial={{ scale: 0.95, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.95, opacity: 0 }}
-              className="bg-white dark:bg-slate-800 p-5 rounded-3xl shadow-xl w-100 border border-slate-200 dark:border-slate-700"
+              className="bg-white dark:bg-slate-800 p-5 rounded-3xl shadow-xl w-100 border border-[#CBD5E1] dark:border-slate-700"
               style={{ maxWidth: "440px" }}
             >
               <div className="d-flex justify-content-between align-items-center mb-3">
-                <h3 className="fw-800 text-primary-mooduit dark:text-white text-xl sm:text-2xl mb-0">
+                <h3 className="fw-800 text-[#0A192F] dark:text-white text-xl sm:text-2xl mb-0">
                   {t("Tambah Target Impian Baru", "Add New Dream Target")}
                 </h3>
                 <button
@@ -2472,12 +2647,12 @@ export default function Dashboard({
 
               <div className="space-y-3 mb-4">
                 <div>
-                  <label className="text-xs sm:text-sm text-muted font-bold mb-1 block">
+                  <label className="text-xs sm:text-sm text-[#334155] dark:text-[#CBD5E1] font-bold mb-1 block">
                     {t("Nama Impian", "Dream Target Name")}
                   </label>
                   <input
                     type="text"
-                    className="form-control rounded-xl text-sm sm:text-base dark:bg-slate-700 dark:border-slate-600 dark:text-white"
+                    className="form-control rounded-xl text-sm sm:text-base bg-white dark:bg-[#0F172A] border-[#CBD5E1] dark:border-slate-600 text-[#0A192F] dark:text-white font-semibold"
                     value={newTargetName}
                     onChange={(e) => setNewTargetName(e.target.value)}
                     placeholder="Contoh: Beli Sepeda Lipat"
@@ -2485,12 +2660,12 @@ export default function Dashboard({
                 </div>
 
                 <div>
-                  <label className="text-xs sm:text-sm text-muted font-bold mb-1 block">
+                  <label className="text-xs sm:text-sm text-[#334155] dark:text-[#CBD5E1] font-bold mb-1 block">
                     {t("Target Harga (Rp)", "Target Price (IDR)")}
                   </label>
                   <input
                     type="text"
-                    className="form-control rounded-xl text-sm sm:text-base dark:bg-slate-700 dark:border-slate-600 dark:text-white"
+                    className="form-control rounded-xl text-sm sm:text-base bg-white dark:bg-[#0F172A] border-[#CBD5E1] dark:border-slate-600 text-[#0A192F] dark:text-white font-semibold"
                     value={newTargetPrice}
                     onChange={(e) => setNewTargetPrice(formatInput(e.target.value))}
                     placeholder="Contoh: 5.000.000"
@@ -2501,7 +2676,7 @@ export default function Dashboard({
               <div className="d-flex justify-content-end gap-2">
                 <button
                   type="button"
-                  className="btn btn-light dark:bg-slate-700 dark:text-slate-200 rounded-xl px-4 py-2 text-xs sm:text-sm font-bold"
+                  className="btn bg-slate-100 dark:bg-slate-700 text-[#0A192F] dark:text-white border border-[#CBD5E1] dark:border-slate-600 rounded-xl px-4 py-2 text-xs sm:text-sm font-bold"
                   onClick={() => setIsTargetModalOpen(false)}
                 >
                   {t("Batal", "Cancel")}
@@ -2509,8 +2684,7 @@ export default function Dashboard({
                 <button
                   type="button"
                   disabled={!newTargetName || !newTargetPrice}
-                  className="btn rounded-xl px-4 py-2 text-xs sm:text-sm font-bold disabled:opacity-50 shadow-sm"
-                  style={{ backgroundColor: "#112F58", color: "#ffffff", border: "1px solid #112F58" }}
+                  className="btn rounded-xl px-4 py-2 text-xs sm:text-sm font-bold bg-[#112F58] text-white border-0 shadow-sm disabled:bg-slate-300 disabled:text-slate-600 dark:disabled:bg-slate-700 dark:disabled:text-slate-300"
                   onClick={handleAddTarget}
                 >
                   {t("Tambah Target", "Add Target")}
@@ -2536,14 +2710,14 @@ export default function Dashboard({
               initial={{ scale: 0.85, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.85, opacity: 0 }}
-              className="bg-white dark:bg-slate-800 p-5 rounded-3xl shadow-2xl w-100 text-center border border-slate-200 dark:border-slate-700"
+              className="bg-white dark:bg-slate-800 p-5 rounded-3xl shadow-2xl w-100 text-center border border-[#CBD5E1] dark:border-slate-700"
               style={{ maxWidth: "440px" }}
             >
               <div className="text-5xl mb-3 animate-bounce">🎉</div>
-              <h3 className="fw-800 text-primary-mooduit dark:text-white text-xl sm:text-2xl mb-2">
+              <h3 className="fw-800 text-[#0A192F] dark:text-white text-xl sm:text-2xl mb-2">
                 {t("Selamat, Impianmu Tercapai!", "Congratulations, You Reached Your Dream!")}
               </h3>
-              <p className="text-muted text-sm sm:text-base leading-relaxed mb-4">
+              <p className="text-[#334155] dark:text-[#CBD5E1] font-medium text-sm sm:text-base leading-relaxed mb-4">
                 {t(
                   `Hebat! Dana untuk "${getDreamTargetName(selectedTargetForCelebration)}" sudah terkumpul 100%. Semoga pembeliannya bermanfaat dan menjadi awal tercapainya impian-impian berikutnya.`,
                   `Amazing! The funds for "${getDreamTargetName(selectedTargetForCelebration)}" are now 100% complete. May your purchase be useful and mark the beginning of many more dreams achieved.`
@@ -2554,8 +2728,7 @@ export default function Dashboard({
                 <button
                   type="button"
                   disabled={isCompletingTarget}
-                  className="btn rounded-xl px-5 py-2.5 text-xs sm:text-sm font-bold disabled:opacity-60"
-                  style={{ backgroundColor: "#112F58", color: "#ffffff", border: "1px solid #112F58" }}
+                  className="btn rounded-xl px-5 py-2.5 text-xs sm:text-sm font-bold bg-[#112F58] text-white border-0"
                   onClick={handleCompleteTarget}
                 >
                   {isCompletingTarget
@@ -2594,7 +2767,7 @@ export default function Dashboard({
               initial={{ scale: 0.9, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.9, opacity: 0 }}
-              className="bg-white dark:bg-slate-800 p-5 rounded-3xl shadow-2xl w-100 border border-slate-200 dark:border-slate-700"
+              className="bg-white dark:bg-slate-800 p-5 rounded-3xl shadow-2xl w-100 border border-[#CBD5E1] dark:border-slate-700"
               style={{ maxWidth: "420px" }}
               role="dialog"
               aria-modal="true"
@@ -2602,13 +2775,13 @@ export default function Dashboard({
               onClick={(event) => event.stopPropagation()}
             >
               <div className="d-flex justify-content-between align-items-center mb-3">
-                <h3 id="installment-dream-target-title" className="fw-800 text-primary-mooduit dark:text-white text-lg sm:text-xl mb-0">
+                <h3 id="installment-dream-target-title" className="fw-800 text-[#0A192F] dark:text-white text-lg sm:text-xl mb-0">
                   {t("Nyicil", "Installment")}
                 </h3>
                 <button
                   type="button"
-                  className="border-0 bg-transparent d-flex align-items-center justify-content-center p-2"
-                  style={{ color: darkMode ? "#ffffff" : "#112F58", borderRadius: "9999px" }}
+                  className="border-0 bg-transparent d-flex align-items-center justify-content-center p-2 text-[#0A192F] dark:text-white"
+                  style={{ borderRadius: "9999px" }}
                   aria-label={t("Tutup popup cicilan", "Close installment popup")}
                   onClick={() => {
                     if (!isSavingInstallment) setIsNyicilModalOpen(false);
@@ -2620,12 +2793,12 @@ export default function Dashboard({
               </div>
 
               <div className="mb-4">
-                <label className="text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-300 mb-1 block">
+                <label className="text-xs sm:text-sm font-bold text-[#334155] dark:text-[#CBD5E1] mb-1 block">
                   {t("Nominal Cicilan (Rp)", "Installment Amount (IDR)")}
                 </label>
                 <input
                   type="text"
-                  className="form-control rounded-xl text-base dark:bg-slate-700 dark:border-slate-600 dark:text-white font-bold"
+                  className="form-control rounded-xl text-base bg-white dark:bg-[#0F172A] border-[#CBD5E1] dark:border-slate-600 text-[#0A192F] dark:text-white font-bold"
                   placeholder="Contoh: 100.000"
                   value={nyicilNominal}
                   onChange={(e) => setNyicilNominal(formatInput(e.target.value))}
@@ -2637,7 +2810,7 @@ export default function Dashboard({
                 <button
                   type="button"
                   disabled={!nyicilNominal || isSavingInstallment}
-                  className="w-100 px-4 py-2.5 bg-[#112F58] text-white rounded-xl font-bold text-xs sm:text-sm hover:bg-[#1a447d] transition-all border-0 cursor-pointer disabled:opacity-50"
+                  className="w-100 px-4 py-2.5 bg-[#112F58] text-white rounded-xl font-bold text-xs sm:text-sm hover:bg-[#1a447d] transition-all border-0 cursor-pointer disabled:bg-slate-300 disabled:text-slate-600 dark:disabled:bg-slate-700 dark:disabled:text-slate-300"
                   onClick={handleSetorNyicil}
                   aria-busy={isSavingInstallment}
                 >
@@ -2667,7 +2840,7 @@ export default function Dashboard({
               initial={{ scale: 0.8, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.8, opacity: 0 }}
-              className="bg-white dark:bg-slate-800 p-5 rounded-3xl shadow-2xl w-100 text-center border border-slate-200 dark:border-slate-700"
+              className="bg-white dark:bg-slate-800 p-5 rounded-3xl shadow-2xl w-100 text-center border border-[#CBD5E1] dark:border-slate-700"
               style={{ maxWidth: "420px" }}
             >
               <div className="position-relative d-flex align-items-center justify-content-center mb-3" style={{ height: "82px" }}>
@@ -2686,14 +2859,14 @@ export default function Dashboard({
                   🔥
                 </motion.div>
               </div>
-              <h3 className="fw-800 text-[#112F58] dark:text-white text-2xl mb-1">
+              <h3 className="fw-800 text-[#0A192F] dark:text-white text-2xl mb-1">
                 {streakIncreasedToday ? t("Streak Bertambah! 🔥", "Streak Increased! 🔥") : t("Streak Menyala! 🔥", "Streak is Glowing! 🔥")}
               </h3>
               <div
                 className="inline-block px-4 py-1.5 font-extrabold rounded-full text-sm mb-3"
                 style={{
                   backgroundColor: streakCount === 1 ? "#ffffff" : (darkMode ? "#431407" : "#ffedd5"),
-                  color: streakCount === 1 ? "#ea580c" : (darkMode ? "#fb923c" : "#ea580c"),
+                  color: streakCount === 1 ? "#ea580c" : (darkMode ? "#fb923c" : "#c2410c"),
                   border: streakCount === 1 ? "1px solid #fed7aa" : "1px solid transparent",
                   boxShadow: streakCount === 1 ? "0 5px 14px rgba(234,88,12,0.12)" : "none",
                 }}
@@ -2704,10 +2877,10 @@ export default function Dashboard({
               </div>
               <p 
                 className="text-sm sm:text-base font-bold mb-0 leading-relaxed italic transition-colors"
-                style={{ color: darkMode ? '#ffffff' : '#112F58' }}
+                style={{ color: darkMode ? '#ffffff' : '#0A192F' }}
               >
                 {isMotivationLoading ? (
-                  <span className="italic animate-pulse" style={{ color: darkMode ? '#94a3b8' : '#64748b' }}>
+                  <span className="italic animate-pulse" style={{ color: darkMode ? '#CBD5E1' : '#334155' }}>
                     {t("Menyiapkan motivasi khusus dari AI...", "Preparing AI motivation...")}
                   </span>
                 ) : aiMotivationText ? (

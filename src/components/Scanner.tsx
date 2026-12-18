@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Camera, Image as ImageIcon, Check, X, Loader2, Save, AlertCircle, RefreshCw } from 'lucide-react';
 import { insertTransaction } from '../utils/api';
+import { getDeviceLocalDate } from '../utils/monthlyCycle';
 import { toast } from 'react-hot-toast';
 
 interface ScannerProps {
@@ -171,7 +172,7 @@ export default function Scanner({ onNavigate, transactions, setTransactions }: S
       
       setHasilOcr({
         totalHarga: data.totalAmount || 0,
-        tanggal: data.date || new Date().toISOString().split('T')[0],
+        tanggal: data.date || getDeviceLocalDate(),
         kategori: data.category || data.suggestedCategory || "Lainnya",
         nama: data.merchantName && data.merchantName.trim() !== "" ? data.merchantName : "Merchant Tidak Terdeteksi",
         uangBayar: data.cashPaid || data.totalAmount || 0,
@@ -189,7 +190,7 @@ export default function Scanner({ onNavigate, transactions, setTransactions }: S
       console.error("Gagal membaca struk secara fisik:", error);
       setHasilOcr({
         totalHarga: 0,
-        tanggal: new Date().toISOString().split('T')[0],
+        tanggal: getDeviceLocalDate(),
         kategori: "Lainnya",
         nama: "Merchant Tidak Terdeteksi",
         uangBayar: 0,
@@ -287,8 +288,8 @@ export default function Scanner({ onNavigate, transactions, setTransactions }: S
             style={{ maxWidth: '420px' }}
           >
             <div className="d-flex align-items-center justify-content-between mb-4 w-100 px-2">
-              <button className="btn btn-light rounded-circle shadow-sm p-2" onClick={() => onNavigate('dashboard')}><X size={20}/></button>
-              <h4 className="fw-800 text-primary-mooduit mb-0">Scan Transaksi</h4>
+              <button className="btn bg-white dark:bg-slate-800 border border-[#CBD5E1] dark:border-slate-700 text-[#0A192F] dark:text-white rounded-circle shadow-sm p-2" onClick={() => onNavigate('dashboard')}><X size={20}/></button>
+              <h4 className="fw-800 text-[#0A192F] dark:text-white mb-0">Scan Transaksi</h4>
               <div style={{ width: '36px' }}></div>
             </div>
 
@@ -314,30 +315,30 @@ export default function Scanner({ onNavigate, transactions, setTransactions }: S
 
             <div className="d-flex align-items-center justify-content-center gap-4">
               <button 
-                className="d-flex flex-column align-items-center gap-1 btn border-0 p-0 text-muted hover:text-primary-mooduit transition-all"
+                className="d-flex flex-column align-items-center gap-1 btn border-0 p-0 text-[#334155] dark:text-[#CBD5E1] hover:text-[#0A192F] dark:hover:text-white transition-all"
                 onClick={() => fileInputRef.current?.click()}
               >
-                <div className="bg-light rounded-circle p-3 shadow-sm mb-1">
+                <div className="bg-white dark:bg-slate-800 border border-[#CBD5E1] dark:border-slate-700 text-[#0A192F] dark:text-white rounded-circle p-3 shadow-sm mb-1">
                   <ImageIcon size={22} />
                 </div>
                 <span className="fw-bold x-small">Upload</span>
               </button>
 
               <button 
-                className="btn bg-white rounded-circle p-1 shadow-lg border-2 border-primary-mooduit transition-all hover:scale-105" 
+                className="btn bg-white rounded-circle p-1 shadow-lg border-2 border-[#112F58] transition-all hover:scale-105" 
                 style={{ width: '82px', height: '82px' }}
                 onClick={captureImage}
               >
-                <div className="bg-primary-mooduit rounded-circle w-100 h-100 d-flex align-items-center justify-content-center text-white">
+                <div className="bg-[#112F58] rounded-circle w-100 h-100 d-flex align-items-center justify-content-center text-white">
                   <Camera size={28} />
                 </div>
               </button>
 
               <button 
-                className="d-flex flex-column align-items-center gap-1 btn border-0 p-0 text-muted hover:text-primary-mooduit transition-all"
+                className="d-flex flex-column align-items-center gap-1 btn border-0 p-0 text-[#334155] dark:text-[#CBD5E1] hover:text-[#0A192F] dark:hover:text-white transition-all"
                 onClick={toggleCamera}
               >
-                <div className="bg-light rounded-circle p-3 shadow-sm mb-1">
+                <div className="bg-white dark:bg-slate-800 border border-[#CBD5E1] dark:border-slate-700 text-[#0A192F] dark:text-white rounded-circle p-3 shadow-sm mb-1">
                   <RefreshCw size={22} />
                 </div>
                 <span className="fw-bold x-small">Tukar</span>
@@ -358,18 +359,18 @@ export default function Scanner({ onNavigate, transactions, setTransactions }: S
             initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
             className="min-h-screen d-flex flex-column align-items-center justify-center text-center p-4"
           >
-            <div className="p-5 bg-white shadow-sm rounded-xl w-100" style={{ maxWidth: '400px' }}>
+            <div className="p-5 bg-white dark:bg-slate-800 border border-[#CBD5E1] dark:border-slate-700 shadow-sm rounded-xl w-100" style={{ maxWidth: '400px' }}>
               <motion.div 
                 animate={{ rotate: 360 }}
                 transition={{ duration: 1, repeat: Infinity, ease: 'linear' }}
-                className="mb-4 d-inline-block text-primary-mooduit"
+                className="mb-4 d-inline-block text-[#0A192F] dark:text-white"
               >
                 <Loader2 size={48} />
               </motion.div>
-              <h5 className="fw-bold mb-3">Menganalisis Struk...</h5>
+              <h5 className="fw-bold mb-3 text-[#0A192F] dark:text-white">Menganalisis Struk...</h5>
               <div className="skeleton-loader h-2 rounded-full mb-2 w-100"></div>
               <div className="skeleton-loader h-2 rounded-full mb-4 w-75 mx-auto"></div>
-              <p className="text-muted small">✨ AI sedang menganalisa strukmu...</p>
+              <p className="text-[#334155] dark:text-[#CBD5E1] small font-medium">✨ AI sedang menganalisa strukmu...</p>
             </div>
           </motion.div>
         )}
@@ -384,29 +385,29 @@ export default function Scanner({ onNavigate, transactions, setTransactions }: S
             style={{ maxWidth: '440px' }}
           >
             <div className="text-center mb-5">
-              <div className="bg-white rounded-circle shadow-lg d-inline-flex align-items-center justify-content-center mb-4" style={{ width: '80px', height: '80px', fontSize: '32px' }}>
+              <div className="bg-white dark:bg-slate-800 border border-[#CBD5E1] dark:border-slate-700 rounded-circle shadow-lg d-inline-flex align-items-center justify-content-center mb-4" style={{ width: '80px', height: '80px', fontSize: '32px' }}>
                 {hasilOcr.icon}
               </div>
-              <h3 className="fw-800 text-[#112F58] mb-1">{hasilOcr.nama}</h3>
-              <p className="text-muted small fw-bold tracking-widest uppercase">✨ Analisa AI MOODUIT (Cek & Edit Hasil)</p>
+              <h3 className="fw-800 text-[#0A192F] dark:text-white mb-1">{hasilOcr.nama}</h3>
+              <p className="text-[#334155] dark:text-[#CBD5E1] small fw-bold tracking-widest uppercase">✨ Analisa AI MOODUIT (Cek & Edit Hasil)</p>
             </div>
 
-            <div className="bg-white rounded-[2.5rem] p-6 shadow-2xl border border-gray-100 mb-6 relative overflow-hidden">
+            <div className="bg-white dark:bg-slate-800 rounded-[2.5rem] p-6 shadow-2xl border border-[#CBD5E1] dark:border-slate-700 mb-6 relative overflow-hidden">
               <div className="absolute top-0 right-0 p-4">
-                <div className="bg-emerald-50 border border-emerald-200 text-emerald-600 px-3 py-1 rounded-full text-[10px] font-bold flex items-center gap-1.5 shadow-sm">
-                  <span className="flex h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                <div className="bg-emerald-100 dark:bg-emerald-950/60 border border-emerald-300 dark:border-emerald-700 text-[#047857] dark:text-[#34D399] px-3 py-1 rounded-full text-[10px] font-bold flex items-center gap-1.5 shadow-sm">
+                  <span className="flex h-1.5 w-1.5 rounded-full bg-[#047857] dark:bg-[#34D399] animate-pulse"></span>
                   AKURAT
                 </div>
               </div>
 
               <div className="space-y-6 pt-4">
                 <div>
-                  <label className="text-gray-400 x-small fw-bold uppercase tracking-widest mb-2 block">Total Belanja (Dicatat)</label>
-                  <div className="flex items-baseline gap-2 bg-gray-50 p-3 rounded-2xl border border-gray-100">
-                    <span className="text-2xl font-bold text-[#112F58]">Rp</span>
+                  <label className="text-[#334155] dark:text-[#CBD5E1] x-small fw-bold uppercase tracking-widest mb-2 block">Total Belanja (Dicatat)</label>
+                  <div className="flex items-center gap-2 bg-slate-50 dark:bg-[#0F172A] p-3 rounded-2xl border border-[#CBD5E1] dark:border-slate-600">
+                    <span className="text-2xl font-bold text-[#0A192F] dark:text-white whitespace-nowrap shrink-0">Rp</span>
                     <input 
                       type="text" 
-                      className="bg-transparent border-0 text-4xl font-extrabold text-[#112F58] focus:outline-none w-full" 
+                      className="bg-transparent border-0 text-4xl font-extrabold text-[#0A192F] dark:text-white focus:outline-none w-full" 
                       value={hasilOcr.totalHarga.toLocaleString('id-ID')}
                       onChange={(e) => {
                         const rawValue = e.target.value.replace(/\D/g, "");
@@ -418,23 +419,23 @@ export default function Scanner({ onNavigate, transactions, setTransactions }: S
 
                 <div className="space-y-4">
                   <div>
-                    <label className="text-gray-400 x-small fw-bold uppercase tracking-widest mb-1 block">Merchant</label>
+                    <label className="text-[#334155] dark:text-[#CBD5E1] x-small fw-bold uppercase tracking-widest mb-1 block">Merchant</label>
                     <input 
                       type="text" 
-                      className="w-full bg-gray-50 border border-gray-100 rounded-xl p-3 text-sm font-bold text-[#112F58] focus:border-[#112F58] focus:outline-none" 
+                      className="w-full bg-slate-50 dark:bg-[#0F172A] border border-[#CBD5E1] dark:border-slate-600 rounded-xl p-3 text-sm font-bold text-[#0A192F] dark:text-white focus:border-[#112F58] focus:outline-none" 
                       value={hasilOcr.nama}
                       onChange={(e) => setHasilOcr(prev => ({ ...prev, nama: e.target.value }))}
                     />
                   </div>
 
                   {hasilOcr.items && hasilOcr.items.length > 0 && (
-                    <div className="bg-gray-50 border border-gray-100 rounded-xl p-3">
-                      <label className="text-gray-400 text-[10px] fw-bold uppercase tracking-widest mb-2 block">Daftar Barang Belanja (Itemized)</label>
+                    <div className="bg-slate-50 dark:bg-[#0F172A] border border-[#CBD5E1] dark:border-slate-600 rounded-xl p-3">
+                      <label className="text-[#334155] dark:text-[#CBD5E1] text-[10px] fw-bold uppercase tracking-widest mb-2 block">Daftar Barang Belanja (Itemized)</label>
                       <div className="space-y-1.5" style={{ maxHeight: '120px', overflowY: 'auto' }}>
                         {hasilOcr.items.map((it, idx) => (
                           <div key={idx} className="d-flex justify-content-between align-items-center text-xs">
-                            <span className="text-gray-600 font-medium">{it.namaItem}</span>
-                            <span className="text-[#112F58] font-bold">Rp {it.harga.toLocaleString('id-ID')}</span>
+                            <span className="text-[#334155] dark:text-[#CBD5E1] font-medium">{it.namaItem}</span>
+                            <span className="text-[#0A192F] dark:text-white font-bold">Rp {it.harga.toLocaleString('id-ID')}</span>
                           </div>
                         ))}
                       </div>
@@ -443,18 +444,18 @@ export default function Scanner({ onNavigate, transactions, setTransactions }: S
 
                   <div className="flex flex-col sm:flex-row gap-4 w-full">
                     <div className="flex-1 w-full">
-                      <label className="text-gray-400 x-small fw-800 uppercase block mb-1">Tanggal</label>
+                      <label className="text-[#334155] dark:text-[#CBD5E1] x-small fw-800 uppercase block mb-1">Tanggal</label>
                       <input 
                         type="date" 
-                        className="w-full bg-gray-50 border border-gray-100 rounded-xl p-3 text-xs font-bold text-[#112F58] focus:border-[#112F58] focus:outline-none" 
+                        className="w-full bg-slate-50 dark:bg-[#0F172A] border border-[#CBD5E1] dark:border-slate-600 rounded-xl p-3 text-xs font-bold text-[#0A192F] dark:text-white focus:border-[#112F58] focus:outline-none" 
                         value={hasilOcr.tanggal}
                         onChange={(e) => setHasilOcr(prev => ({ ...prev, tanggal: e.target.value }))}
                       />
                     </div>
                     <div className="flex-1 w-full">
-                      <label className="text-gray-400 x-small fw-800 uppercase block mb-1">Kategori</label>
+                      <label className="text-[#334155] dark:text-[#CBD5E1] x-small fw-800 uppercase block mb-1">Kategori</label>
                       <select 
-                        className="w-full bg-gray-50 border border-gray-100 rounded-xl p-3 text-xs font-bold text-[#112F58] focus:border-[#112F58] focus:outline-none appearance-none"
+                        className="w-full bg-slate-50 dark:bg-[#0F172A] border border-[#CBD5E1] dark:border-slate-600 rounded-xl p-3 text-xs font-bold text-[#0A192F] dark:text-white focus:border-[#112F58] focus:outline-none appearance-none"
                         value={hasilOcr.kategori}
                         onChange={(e) => {
                           const selectedKat = daftarKategori.find(k => k.id === e.target.value);
@@ -473,7 +474,7 @@ export default function Scanner({ onNavigate, transactions, setTransactions }: S
 
             <div className="space-y-3">
               <button 
-                className="w-100 py-4 rounded-[1.5rem] bg-[#112F58] text-white font-bold text-lg shadow-xl hover:scale-[0.98] active:scale-95 transition-all flex items-center justify-center gap-2"
+                className="w-100 py-4 rounded-[1.5rem] bg-[#112F58] border-0 text-white font-bold text-lg shadow-xl hover:scale-[0.98] active:scale-95 transition-all flex items-center justify-center gap-2 cursor-pointer"
                 onClick={saveTransaction}
               >
                 <Save size={24} />
@@ -481,7 +482,7 @@ export default function Scanner({ onNavigate, transactions, setTransactions }: S
               </button>
               
               <button 
-                className="w-100 py-3 rounded-xl text-muted text-sm font-bold hover:text-[#112F58] transition-colors"
+                className="w-100 py-3 rounded-xl bg-transparent border-0 text-[#334155] dark:text-[#CBD5E1] text-sm font-bold hover:text-[#0A192F] dark:hover:text-white transition-colors cursor-pointer"
                 onClick={() => setStep('capture')}
               >
                 Ulangi Scan Struk

@@ -144,7 +144,7 @@ export default function Analysis({ transactions: propsTransactions }: AnalysisPr
       {
         data: categoriesList.map(c => c.value),
         backgroundColor: categoriesList.map(c => c.color),
-        borderColor: '#f8fafc',
+        borderColor: darkMode ? '#1e293b' : '#ffffff',
         borderWidth: 2,
         hoverOffset: 8,
         cutout: '75%'
@@ -286,7 +286,7 @@ export default function Analysis({ transactions: propsTransactions }: AnalysisPr
       {
         data: incomeCategoriesList.map(c => c.value),
         backgroundColor: incomeCategoriesList.map(c => c.color),
-        borderColor: '#f8fafc',
+        borderColor: darkMode ? '#1e293b' : '#ffffff',
         borderWidth: 2,
         hoverOffset: 8,
         cutout: '75%'
@@ -434,12 +434,12 @@ export default function Analysis({ transactions: propsTransactions }: AnalysisPr
             </div>
             <h1 
               className="analysis-page-title fw-800 font-bold mb-0" 
-              style={{ color: darkMode ? '#ffffff' : '#112F58' }}
+              style={{ color: darkMode ? '#ffffff' : '#0A192F' }}
             >
               {t('Analisa Keuangan Cerdas', 'Smart Financial Analysis')}
             </h1>
           </div>
-          <p className="analysis-page-subtitle text-gray-600 dark:text-gray-400 text-sm md:text-base leading-relaxed mb-0">
+          <p className="analysis-page-subtitle text-[#334155] dark:text-[#CBD5E1] font-medium text-sm md:text-base leading-relaxed mb-0">
             {t('Alat alokasi real-time perbandingan pengeluaran & pemasukan dengan Target Alokasi 50/30/20.', 'Real-time tool comparing your spending & earnings against the 50/30/20 Ideal Budget allocation.')}
           </p>
         </div>
@@ -457,7 +457,7 @@ export default function Analysis({ transactions: propsTransactions }: AnalysisPr
               backgroundColor: darkMode ? '#1e293b' : '#ffffff', 
               borderRadius: '20px', 
               padding: 'clamp(14px, 4vw, 20px)', 
-              border: darkMode ? '1px solid #334155' : '1px solid #e2e8f0',
+              border: darkMode ? '1px solid #334155' : '1px solid #CBD5E1',
               boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.05)',
             }}
             initial={{ opacity: 0, y: 10 }}
@@ -471,25 +471,25 @@ export default function Analysis({ transactions: propsTransactions }: AnalysisPr
             >
               <div className="analysis-advisor-title d-flex align-items-center gap-2 min-w-0">
                 <span className="text-lg shrink-0">🤖</span>
-                <h2 className="font-bold text-base sm:text-lg md:text-xl m-0 leading-tight" style={{ color: darkMode ? '#ffffff' : '#112F58' }}>
+                <h2 className="font-bold text-base sm:text-lg md:text-xl m-0 leading-tight" style={{ color: darkMode ? '#ffffff' : '#0A192F' }}>
                   {language === 'id' ? 'Saran AI Advisor' : 'AI Advisor Suggestion'}
                 </h2>
               </div>
               <div className="d-flex align-items-center gap-1.5 shrink-0 ms-2">
-                <span className="whitespace-nowrap text-[10px] sm:text-xs font-bold tracking-wide uppercase bg-amber-500/90 text-[#112F58] px-2.5 py-1 rounded-full">
+                <span className="whitespace-nowrap text-[10px] sm:text-xs font-bold tracking-wide uppercase bg-[#B9AB8C] text-[#0A192F] px-2.5 py-1 rounded-full">
                   {t('LIVE', 'LIVE')}
                 </span>
-                <div className="text-slate-500 dark:text-slate-400">
+                <div className="text-[#334155] dark:text-[#CBD5E1]">
                   {isAiAdviceExpanded ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
                 </div>
               </div>
             </div>
 
             {isAiAdviceExpanded && (
-              <div className="mt-4 border-t border-slate-100 dark:border-slate-700 pt-4">
+              <div className="mt-4 border-t border-[#CBD5E1] dark:border-slate-700 pt-4">
                 <p 
-                  className="text-sm md:text-base leading-relaxed mb-4 whitespace-pre-wrap"
-                  style={{ color: darkMode ? '#f8fafc' : '#334155' }} 
+                  className="text-sm md:text-base leading-relaxed mb-4 whitespace-pre-wrap font-medium"
+                  style={{ color: darkMode ? '#ffffff' : '#0A192F' }} 
                 >
                   {!isEmpty ? (
                     activeTab === 'pengeluaran' 
@@ -504,25 +504,25 @@ export default function Analysis({ transactions: propsTransactions }: AnalysisPr
                   <div 
                     className="p-3.5 rounded-xl mt-auto"
                     style={{ 
-                      backgroundColor: darkMode ? 'rgba(255,255,255,0.05)' : 'rgba(17,47,88,0.03)',
-                      border: darkMode ? '1px solid rgba(255,255,255,0.1)' : '1px solid rgba(17,47,88,0.1)' 
+                      backgroundColor: darkMode ? '#0F172A' : '#F8FAFC',
+                      border: darkMode ? '1px solid #334155' : '1px solid #CBD5E1' 
                     }}
                   >
                     <div 
                       className="text-xs font-bold tracking-wider uppercase mb-1"
-                      style={{ color: darkMode ? '#94a3b8' : '#64748b' }} 
+                      style={{ color: darkMode ? '#CBD5E1' : '#334155' }} 
                     >
                       {activeTab === 'pengeluaran' ? t('DETEKSI & POIN UTAMA', 'HIGHLIGHTS') : t('PILAR UTAMA', 'MAIN PILLAR')}
                     </div>
                     <div 
                       className="font-extrabold text-sm sm:text-base mb-1"
-                      style={{ color: darkMode ? '#ffffff' : '#112F58' }} 
+                      style={{ color: darkMode ? '#ffffff' : '#0A192F' }} 
                     >
                       {activeTab === 'pengeluaran' ? insight.highlightName : incomeInsight.highlightName}
                     </div>
                     <p 
-                      className="text-xs sm:text-sm m-0 leading-relaxed"
-                      style={{ color: darkMode ? '#cbd5e1' : '#475569' }} 
+                      className="text-xs sm:text-sm m-0 leading-relaxed font-medium"
+                      style={{ color: darkMode ? '#CBD5E1' : '#334155' }} 
                     >
                       {activeTab === 'pengeluaran' ? insight.highlightDesc : incomeInsight.highlightDesc}
                     </p>
@@ -537,7 +537,7 @@ export default function Analysis({ transactions: propsTransactions }: AnalysisPr
             className="p-1.5 rounded-2xl flex shadow-sm w-full mt-1"
             style={{ 
               backgroundColor: darkMode ? '#1e293b' : '#f1f5f9',
-              border: darkMode ? '1px solid #334155' : '1px solid #e2e8f0' 
+              border: darkMode ? '1px solid #334155' : '1px solid #CBD5E1' 
             }}
           >
             <button
@@ -545,7 +545,7 @@ export default function Analysis({ transactions: propsTransactions }: AnalysisPr
               className="flex-1 py-2.5 rounded-xl font-bold text-sm sm:text-base flex items-center justify-center transition-all border-0 cursor-pointer"
               style={{
                 backgroundColor: activeTab === 'pengeluaran' ? '#112F58' : 'transparent',
-                color: activeTab === 'pengeluaran' ? '#ffffff' : (darkMode ? '#94a3b8' : '#64748b'),
+                color: activeTab === 'pengeluaran' ? '#ffffff' : (darkMode ? '#CBD5E1' : '#334155'),
                 boxShadow: activeTab === 'pengeluaran' ? '0 4px 6px -1px rgba(0, 0, 0, 0.1)' : 'none'
               }}
             >
@@ -556,7 +556,7 @@ export default function Analysis({ transactions: propsTransactions }: AnalysisPr
               className="flex-1 py-2.5 rounded-xl font-bold text-sm sm:text-base flex items-center justify-center transition-all border-0 cursor-pointer"
               style={{
                 backgroundColor: activeTab === 'pemasukan' ? '#112F58' : 'transparent',
-                color: activeTab === 'pemasukan' ? '#ffffff' : (darkMode ? '#94a3b8' : '#64748b'),
+                color: activeTab === 'pemasukan' ? '#ffffff' : (darkMode ? '#CBD5E1' : '#334155'),
                 boxShadow: activeTab === 'pemasukan' ? '0 4px 6px -1px rgba(0, 0, 0, 0.1)' : 'none'
               }}
             >
@@ -572,22 +572,22 @@ export default function Analysis({ transactions: propsTransactions }: AnalysisPr
           {isEmpty ? (
             <div className="text-center py-10 px-4 w-full h-full flex items-center justify-center">
               <motion.div 
-                className="bg-white rounded-3xl border-2 border-dashed border-gray-200 p-8 shadow-sm w-full"
+                className="bg-white dark:bg-slate-800 rounded-3xl border-2 border-dashed border-[#CBD5E1] dark:border-slate-700 p-8 shadow-sm w-full"
                 initial={{ opacity: 0, scale: 0.95 }}
                 animate={{ opacity: 1, scale: 1 }}
               >
-                <div className="bg-orange-50 border border-orange-100 p-4 rounded-full inline-flex items-center justify-center mb-4">
-                  <AlertCircle size={48} className="text-amber-500" />
+                <div className="bg-amber-100 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-800 p-4 rounded-full inline-flex items-center justify-center mb-4">
+                  <AlertCircle size={48} className="text-amber-700 dark:text-amber-300" />
                 </div>
                 <h2 
                   className="font-extrabold text-xl md:text-2xl mb-2"
-                  style={{ color: darkMode ? '#ffffff' : '#112F58' }}
+                  style={{ color: darkMode ? '#ffffff' : '#0A192F' }}
                 >
                   {t('Data Masih Kosong', 'Data is Empty')}
                 </h2>
                 <p 
-                  className="text-sm md:text-base max-w-sm mx-auto leading-relaxed"
-                  style={{ color: darkMode ? '#94a3b8' : '#64748b' }}
+                  className="text-sm md:text-base max-w-sm mx-auto leading-relaxed font-medium"
+                  style={{ color: darkMode ? '#CBD5E1' : '#334155' }}
                 >
                   {t('Laporan visual ini akan langsung terisi begitu kamu mencatat transaksi pertamamu.', 'This visual report will load instantly once you record your first transaction.')}
                 </p>
@@ -597,19 +597,18 @@ export default function Analysis({ transactions: propsTransactions }: AnalysisPr
             <>
               {/* KARTU GRAFIK RINCIAN */}
               <motion.div 
-                className="bg-white rounded-[20px] p-4 sm:p-6 shadow-sm border border-slate-200"
-                style={{ backgroundColor: '#f8fafc', borderColor: '#cbd5e1' }}
+                className="bg-white dark:bg-slate-800 rounded-[20px] p-4 sm:p-6 shadow-sm border border-[#CBD5E1] dark:border-slate-700"
                 initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
               >
-                <div className="analysis-card-heading d-flex justify-content-between align-items-start gap-3 mb-4 sm:mb-5 border-b border-slate-200 pb-3">
+                <div className="analysis-card-heading d-flex justify-content-between align-items-start gap-3 mb-4 sm:mb-5 border-b border-[#CBD5E1] dark:border-slate-700 pb-3">
                    <h2 
                      className="fw-extrabold font-bold text-lg sm:text-2xl mb-0 leading-tight min-w-0"
-                     style={{ color: darkMode ? '#ffffff' : '#112F58' }}
+                     style={{ color: darkMode ? '#ffffff' : '#0A192F' }}
                    >
                      {activeTab === 'pengeluaran' ? t('Rincian Pengeluaran', 'Spending Details') : t('Rincian Pemasukan', 'Income Details')}
                    </h2>
-                   <div className={`d-flex align-items-center gap-1 font-bold whitespace-nowrap shrink-0 text-[10px] sm:text-sm px-2.5 sm:px-3 py-1 rounded-full ${activeTab === 'pengeluaran' ? 'text-red-600 bg-red-50' : 'text-emerald-600 bg-emerald-50'}`}>
+                   <div className={`d-flex align-items-center gap-1 font-bold whitespace-nowrap shrink-0 text-[10px] sm:text-sm px-2.5 sm:px-3 py-1 rounded-full ${activeTab === 'pengeluaran' ? 'text-[#B91C1C] dark:text-[#F87171] bg-red-100 dark:bg-red-950/60' : 'text-[#047857] dark:text-[#34D399] bg-emerald-100 dark:bg-emerald-950/60'}`}>
                      {activeTab === 'pengeluaran' ? <TrendingDown size={14} /> : <TrendingUp size={14} />}
                      <span>{t('Real-time', 'Real-time')}</span>
                    </div>
@@ -622,7 +621,7 @@ export default function Analysis({ transactions: propsTransactions }: AnalysisPr
                     <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-center w-full">
                       <div 
                         className="font-black text-base sm:text-lg leading-tight"
-                        style={{ color: darkMode ? '#ffffff' : '#112F58' }} 
+                        style={{ color: darkMode ? '#ffffff' : '#0A192F' }} 
                       >
                         Rp<br/>{(activeTab === 'pengeluaran' ? totalSemua : totalPemasukanSemua).toLocaleString('id-ID')}
                       </div>
@@ -654,24 +653,18 @@ export default function Analysis({ transactions: propsTransactions }: AnalysisPr
                           <div key={i} className="flex flex-col">
                             <div className="flex items-center justify-between mb-1.5 font-sans">
                               <div className="flex items-center gap-2">
-                                <span className="px-2 py-0.5 rounded text-xs font-bold shrink-0" style={{ backgroundColor: item.bg, color: item.color }}>
+                                <span className="px-2 py-0.5 rounded text-xs font-bold shrink-0 bg-slate-100 dark:bg-slate-700 text-[#0A192F] dark:text-white border border-[#CBD5E1] dark:border-slate-600">
                                   {item.percent}
                                </span>
-                               <span 
-                                 className="text-xs sm:text-sm font-bold truncate max-w-[120px] sm:max-w-[180px]"
-                                 style={{ color: '#1e293b' }} 
-                               >
+                               <span className="text-xs sm:text-sm font-bold truncate max-w-[120px] sm:max-w-[180px] text-[#0A192F] dark:text-white">
                                   {item.icon} {labelTranslations[item.name] || item.name}
                                 </span>
                               </div>
-                              <span 
-                                className="text-xs sm:text-sm font-bold shrink-0"
-                                style={{ color: item.color }}
-                              >
+                              <span className="text-xs sm:text-sm font-bold shrink-0 text-[#0A192F] dark:text-[#CBD5E1]">
                                 Rp {item.value.toLocaleString('id-ID')}
                               </span>
                             </div>
-                            <div className="w-full bg-[#E4E8EF] h-1.5 rounded-full overflow-hidden">
+                            <div className="w-full bg-[#CBD5E1] dark:bg-slate-700 h-1.5 rounded-full overflow-hidden">
                               <div className="h-full rounded-full transition-all duration-500" style={{ width: item.percent, backgroundColor: item.color }}></div>
                             </div>
                           </div>
@@ -684,28 +677,25 @@ export default function Analysis({ transactions: propsTransactions }: AnalysisPr
 
               {/* CAROUSEL KARTU PROGRESS */}
               <motion.div
-                className="bg-white dark:bg-slate-800 rounded-[20px] p-4 sm:p-6 shadow-sm border border-slate-100 dark:border-slate-700"
+                className="bg-white dark:bg-slate-800 rounded-[20px] p-4 sm:p-6 shadow-sm border border-[#CBD5E1] dark:border-slate-700"
                 initial={{ opacity: 0, y: 15 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: 0.1 }}
               >
-                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-4 border-b border-gray-100 dark:border-slate-700 pb-3 gap-2">
+                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-4 border-b border-[#CBD5E1] dark:border-slate-700 pb-3 gap-2">
                   <div>
                     <h2 
                       className="fw-extrabold font-bold text-xl sm:text-2xl mb-1"
-                      style={{ color: darkMode ? '#ffffff' : '#112F58' }}
+                      style={{ color: darkMode ? '#ffffff' : '#0A192F' }}
                     >
                       {activeTab === 'pengeluaran' ? t('Alokasi Budget 50/30/20', '50/30/20 Budgeting') : t('Rencana Target 50/30/20', '50/30/20 Income Target')}
                     </h2>
-                    <p className="text-xs sm:text-sm text-gray-500 dark:text-gray-400 m-0">
+                    <p className="text-xs sm:text-sm text-[#334155] dark:text-[#CBD5E1] font-medium m-0">
                       {t("Total Pendapatan Terhitung: Rp ", "Calculated Income Base: Rp ")}
                       {income.toLocaleString('id-ID')}
                     </p>
                   </div>
-                  <div 
-                    className="text-xs font-bold bg-slate-100 px-3 py-1 rounded-full shrink-0"
-                    style={{ color: '#112F58' }}
-                  >
+                  <div className="text-xs font-bold bg-[#B9AB8C] text-[#0A192F] px-3 py-1 rounded-full shrink-0">
                     {t('Target Ideal', 'Ideal Target')}
                   </div>
                 </div>
@@ -714,52 +704,43 @@ export default function Analysis({ transactions: propsTransactions }: AnalysisPr
                 <div className="flex flex-nowrap md:grid md:grid-cols-3 gap-3 sm:gap-4 overflow-x-auto pb-4 pt-1 snap-x snap-mandatory no-scrollbar -mx-4 px-4 md:mx-0 md:px-0">
                   
                   {/* Kartu 1: Kebutuhan (Needs) */}
-                  <div className="w-[85%] sm:w-auto shrink-0 snap-center p-4 bg-[#112F58]/5 border border-[#112F58]/10 rounded-2xl flex flex-col justify-between">
+                  <div className="w-[85%] sm:w-auto shrink-0 snap-center p-4 bg-slate-50 dark:bg-[#0F172A] border border-[#CBD5E1] dark:border-slate-700 rounded-2xl flex flex-col justify-between">
                     <div>
-                      <span 
-                        className="text-xs sm:text-sm font-extrabold block mb-1"
-                        style={{ color: darkMode ? '#93c5fd' : '#112F58' }}
-                      >
+                      <span className="text-xs sm:text-sm font-extrabold block mb-1 text-[#0A192F] dark:text-sky-300">
                         🛒 {t('KEBUTUHAN (50%)', 'NEEDS (50%)')}
                       </span>
-                      <p className="text-xs text-gray-500 leading-relaxed mb-3">
+                      <p className="text-xs text-[#334155] dark:text-[#CBD5E1] font-medium leading-relaxed mb-3">
                         {t('Pokok, Transport, Kesehatan, Pendidikan, Tagihan', 'Groceries, Transport, Health, Education, Bills')}
                       </p>
                     </div>
                     {activeTab === 'pengeluaran' ? (
                       <div className="mt-auto">
                         <div className="text-end mb-1">
-                          <span 
-                            className="text-sm sm:text-base font-bold block leading-none"
-                            style={{ color: darkMode ? '#ffffff' : '#112F58' }}
-                          >
+                          <span className="text-sm sm:text-base font-bold block leading-none text-[#0A192F] dark:text-white">
                             Rp {actualSpendingNeeds.toLocaleString('id-ID')}
                           </span>
-                          <span className="text-xs text-gray-500 block mt-1">Batas: Rp {budgetLimitNeeds.toLocaleString('id-ID')}</span>
+                          <span className="text-xs text-[#334155] dark:text-[#CBD5E1] font-medium block mt-1">Batas: Rp {budgetLimitNeeds.toLocaleString('id-ID')}</span>
                         </div>
-                        <div className="w-full bg-slate-200 h-2 rounded-full overflow-hidden mb-1.5 mt-2">
+                        <div className="w-full bg-[#CBD5E1] dark:bg-slate-700 h-2 rounded-full overflow-hidden mb-1.5 mt-2">
                           <div 
                             className="h-full rounded-full transition-all duration-500" 
                             style={{ 
                               width: `${Math.min(percentNeedsUsed, 100)}%`,
-                              backgroundColor: percentNeedsUsed > 100 ? '#dc2626' : '#112F58'
+                              backgroundColor: percentNeedsUsed > 100 ? (darkMode ? '#F87171' : '#B91C1C') : (darkMode ? '#38bdf8' : '#112F58')
                             }}
                           ></div>
                         </div>
                         <div className="flex justify-between text-xs font-bold">
-                          <span className="text-gray-500">Penyerapan</span>
-                          <span style={{ color: percentNeedsUsed > 100 ? '#dc2626' : (darkMode ? '#93c5fd' : '#112F58') }}>
+                          <span className="text-[#334155] dark:text-[#CBD5E1]">Penyerapan</span>
+                          <span className={percentNeedsUsed > 100 ? 'text-[#B91C1C] dark:text-[#F87171]' : 'text-[#0A192F] dark:text-sky-300'}>
                             {percentNeedsUsed.toFixed(0)}%
                           </span>
                         </div>
                       </div>
                     ) : (
-                      <div className="p-2 bg-white rounded-xl text-center mt-auto border border-gray-100">
-                        <span className="text-xs text-gray-400 block">Target Alokasi</span>
-                        <span 
-                          className="text-sm sm:text-base font-extrabold"
-                          style={{ color: darkMode ? '#ffffff' : '#112F58' }}
-                        >
+                      <div className="p-2 bg-white dark:bg-slate-800 rounded-xl text-center mt-auto border border-[#CBD5E1] dark:border-slate-700">
+                        <span className="text-xs text-[#334155] dark:text-[#CBD5E1] font-semibold block">Target Alokasi</span>
+                        <span className="text-sm sm:text-base font-extrabold text-[#0A192F] dark:text-white">
                           Rp {budgetLimitNeeds.toLocaleString('id-ID')}
                         </span>
                       </div>
@@ -767,61 +748,61 @@ export default function Analysis({ transactions: propsTransactions }: AnalysisPr
                   </div>
 
                   {/* Kartu 2: Keinginan (Wants) */}
-                  <div className="w-[85%] sm:w-auto shrink-0 snap-center p-4 bg-amber-500/5 border border-amber-500/10 rounded-2xl flex flex-col justify-between">
+                  <div className="w-[85%] sm:w-auto shrink-0 snap-center p-4 bg-amber-50/70 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 rounded-2xl flex flex-col justify-between">
                     <div>
-                      <span className="text-xs sm:text-sm font-extrabold text-amber-800 block mb-1">🎬 {t('KEINGINAN (30%)', 'WANTS (30%)')}</span>
-                      <p className="text-xs text-gray-500 leading-relaxed mb-3">
+                      <span className="text-xs sm:text-sm font-extrabold text-amber-900 dark:text-amber-300 block mb-1">🎬 {t('KEINGINAN (30%)', 'WANTS (30%)')}</span>
+                      <p className="text-xs text-[#334155] dark:text-[#CBD5E1] font-medium leading-relaxed mb-3">
                         {t('Makan jajan, Hiburan, Belanja, Gaya hidup', 'Dining out, Entertainment, Shopping, Lifestyle')}
                       </p>
                     </div>
                     {activeTab === 'pengeluaran' ? (
                       <div className="mt-auto">
                         <div className="text-end mb-1">
-                          <span className="text-sm sm:text-base font-bold text-amber-800 block leading-none">Rp {actualSpendingWants.toLocaleString('id-ID')}</span>
-                          <span className="text-xs text-gray-500 block mt-1">Batas: Rp {budgetLimitWants.toLocaleString('id-ID')}</span>
+                          <span className="text-sm sm:text-base font-bold text-amber-900 dark:text-amber-300 block leading-none">Rp {actualSpendingWants.toLocaleString('id-ID')}</span>
+                          <span className="text-xs text-[#334155] dark:text-[#CBD5E1] font-medium block mt-1">Batas: Rp {budgetLimitWants.toLocaleString('id-ID')}</span>
                         </div>
-                        <div className="w-full bg-slate-200 h-2 rounded-full overflow-hidden mb-1.5 mt-2">
-                          <div className={`h-full rounded-full ${percentWantsUsed > 100 ? 'bg-red-600' : 'bg-amber-600'}`} style={{ width: `${Math.min(percentWantsUsed, 100)}%` }}></div>
+                        <div className="w-full bg-[#CBD5E1] dark:bg-slate-700 h-2 rounded-full overflow-hidden mb-1.5 mt-2">
+                          <div className={`h-full rounded-full ${percentWantsUsed > 100 ? 'bg-[#B91C1C] dark:bg-[#F87171]' : 'bg-amber-600 dark:bg-amber-400'}`} style={{ width: `${Math.min(percentWantsUsed, 100)}%` }}></div>
                         </div>
                         <div className="flex justify-between text-xs font-bold">
-                          <span className="text-gray-500">Penyerapan</span>
-                          <span className={percentWantsUsed > 100 ? "text-red-600" : "text-amber-800"}>{percentWantsUsed.toFixed(0)}%</span>
+                          <span className="text-[#334155] dark:text-[#CBD5E1]">Penyerapan</span>
+                          <span className={percentWantsUsed > 100 ? "text-[#B91C1C] dark:text-[#F87171]" : "text-amber-900 dark:text-amber-300"}>{percentWantsUsed.toFixed(0)}%</span>
                         </div>
                       </div>
                     ) : (
-                      <div className="p-2 bg-white rounded-xl text-center mt-auto border border-gray-100">
-                        <span className="text-xs text-gray-400 block">Target Alokasi</span>
-                        <span className="text-sm sm:text-base font-extrabold text-amber-800">Rp {budgetLimitWants.toLocaleString('id-ID')}</span>
+                      <div className="p-2 bg-white dark:bg-slate-800 rounded-xl text-center mt-auto border border-[#CBD5E1] dark:border-slate-700">
+                        <span className="text-xs text-[#334155] dark:text-[#CBD5E1] font-semibold block">Target Alokasi</span>
+                        <span className="text-sm sm:text-base font-extrabold text-amber-900 dark:text-amber-300">Rp {budgetLimitWants.toLocaleString('id-ID')}</span>
                       </div>
                     )}
                   </div>
 
                   {/* Kartu 3: Tabungan (Savings) */}
-                  <div className="w-[85%] sm:w-auto shrink-0 snap-center p-4 bg-emerald-500/5 border border-emerald-500/10 rounded-2xl flex flex-col justify-between">
+                  <div className="w-[85%] sm:w-auto shrink-0 snap-center p-4 bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-300 dark:border-emerald-800 rounded-2xl flex flex-col justify-between">
                     <div>
-                      <span className="text-xs sm:text-sm font-extrabold text-emerald-800 block mb-1">💼 {t('TABUNGAN (20%)', 'SAVINGS (20%)')}</span>
-                      <p className="text-xs text-gray-500 leading-relaxed mb-3">
+                      <span className="text-xs sm:text-sm font-extrabold text-[#047857] dark:text-[#34D399] block mb-1">💼 {t('TABUNGAN (20%)', 'SAVINGS (20%)')}</span>
+                      <p className="text-xs text-[#334155] dark:text-[#CBD5E1] font-medium leading-relaxed mb-3">
                         {t('Dana Darurat, Investasi, Tabungan Impian', 'Emergency Funds, Investments, Goals')}
                       </p>
                     </div>
                     {activeTab === 'pengeluaran' ? (
                       <div className="mt-auto">
                         <div className="text-end mb-1">
-                          <span className="text-sm sm:text-base font-bold text-emerald-800 block leading-none">Rp {actualSpendingSavings.toLocaleString('id-ID')}</span>
-                          <span className="text-xs text-gray-500 block mt-1">Target Minimum: Rp {budgetLimitSavings.toLocaleString('id-ID')}</span>
+                          <span className="text-sm sm:text-base font-bold text-[#047857] dark:text-[#34D399] block leading-none">Rp {actualSpendingSavings.toLocaleString('id-ID')}</span>
+                          <span className="text-xs text-[#334155] dark:text-[#CBD5E1] font-medium block mt-1">Target Minimum: Rp {budgetLimitSavings.toLocaleString('id-ID')}</span>
                         </div>
-                        <div className="w-full bg-slate-200 h-2 rounded-full overflow-hidden mb-1.5 mt-2">
-                          <div className="h-full rounded-full bg-emerald-600" style={{ width: `${Math.min(percentSavingsUsed, 100)}%` }}></div>
+                        <div className="w-full bg-[#CBD5E1] dark:bg-slate-700 h-2 rounded-full overflow-hidden mb-1.5 mt-2">
+                          <div className="h-full rounded-full bg-[#047857] dark:bg-[#34D399]" style={{ width: `${Math.min(percentSavingsUsed, 100)}%` }}></div>
                         </div>
                         <div className="flex justify-between text-xs font-bold">
-                          <span className="text-gray-500">Tercapai</span>
-                          <span className="text-emerald-800">{percentSavingsUsed.toFixed(0)}%</span>
+                          <span className="text-[#334155] dark:text-[#CBD5E1]">Tercapai</span>
+                          <span className="text-[#047857] dark:text-[#34D399]">{percentSavingsUsed.toFixed(0)}%</span>
                         </div>
                       </div>
                     ) : (
-                      <div className="p-2 bg-white rounded-xl text-center mt-auto border border-gray-100">
-                        <span className="text-xs text-gray-400 block">Target Alokasi</span>
-                        <span className="text-sm sm:text-base font-extrabold text-emerald-800">Rp {budgetLimitSavings.toLocaleString('id-ID')}</span>
+                      <div className="p-2 bg-white dark:bg-slate-800 rounded-xl text-center mt-auto border border-[#CBD5E1] dark:border-slate-700">
+                        <span className="text-xs text-[#334155] dark:text-[#CBD5E1] font-semibold block">Target Alokasi</span>
+                        <span className="text-sm sm:text-base font-extrabold text-[#047857] dark:text-[#34D399]">Rp {budgetLimitSavings.toLocaleString('id-ID')}</span>
                       </div>
                     )}
                   </div>

@@ -396,7 +396,7 @@ export default function Auth({ onAuth, onClose, initialMode = 'login' }: AuthPro
         </div>
 
         <div className="text-center mb-4">
-          <h2 className="fw-bold text-primary-mooduit dark:text-blue-400 mb-1">
+          <h2 className="fw-bold text-[#0A192F] dark:text-white mb-1">
             {isLogin ? (
               t('Masuk Sekarang 👀', 'Log In Now 👀')
             ) : (
@@ -440,7 +440,7 @@ export default function Auth({ onAuth, onClose, initialMode = 'login' }: AuthPro
                 <label className="auth-input-label">{t("Nama Lengkap", "Full Name")}</label>
                 <div className="auth-input-group">
                   <span className="auth-input-addon">
-                    <User size={18} className="text-slate-400 dark:text-slate-500" />
+                    <User size={18} className="text-[#334155] dark:text-[#CBD5E1]" />
                   </span>
                   <input 
                     type="text" 
@@ -458,7 +458,7 @@ export default function Auth({ onAuth, onClose, initialMode = 'login' }: AuthPro
                 <label className="auth-input-label">{t("Tanggal Lahir 🎂", "Date of Birth 🎂")}</label>
                 <div className="auth-input-group">
                   <span className="auth-input-addon">
-                    <Calendar size={18} className="text-slate-400 dark:text-slate-500" />
+                    <Calendar size={18} className="text-[#334155] dark:text-[#CBD5E1]" />
                   </span>
                   <input 
                     type="date" 
@@ -475,7 +475,7 @@ export default function Auth({ onAuth, onClose, initialMode = 'login' }: AuthPro
             <label className="auth-input-label">{t("Email", "Email")}</label>
             <div className="auth-input-group">
               <span className="auth-input-addon">
-                <Mail size={18} className="text-slate-400 dark:text-slate-500" />
+                <Mail size={18} className="text-[#334155] dark:text-[#CBD5E1]" />
               </span>
               <input 
                 type="email" 
@@ -493,7 +493,7 @@ export default function Auth({ onAuth, onClose, initialMode = 'login' }: AuthPro
             </label>
             <div className="auth-input-group">
               <span className="auth-input-addon">
-                <Lock size={18} className="text-slate-400 dark:text-slate-500" />
+                <Lock size={18} className="text-[#334155] dark:text-[#CBD5E1]" />
               </span>
               <input 
                 type={showPassword ? 'text' : 'password'} 
@@ -509,9 +509,9 @@ export default function Auth({ onAuth, onClose, initialMode = 'login' }: AuthPro
                 onClick={() => setShowPassword(!showPassword)}
               >
                 {showPassword ? (
-                  <EyeOff size={18} className="text-slate-400 dark:text-slate-500" />
+                  <EyeOff size={18} className="text-[#334155] dark:text-[#CBD5E1]" />
                 ) : (
-                  <Eye size={18} className="text-slate-400 dark:text-slate-500" />
+                  <Eye size={18} className="text-[#334155] dark:text-[#CBD5E1]" />
                 )}
               </button>
             </div>
@@ -543,9 +543,9 @@ export default function Auth({ onAuth, onClose, initialMode = 'login' }: AuthPro
         </form>
 
         <div className="d-flex align-items-center my-4">
-          <hr className="flex-grow-1 border-light dark:border-slate-800" />
-          <span className="mx-3 text-muted dark:text-slate-500 small opacity-50">{t("Atau", "Or")}</span>
-          <hr className="flex-grow-1 border-light dark:border-slate-800" />
+          <hr className="flex-grow-1 border-[#CBD5E1] dark:border-slate-700" />
+          <span className="mx-3 text-[#334155] dark:text-[#CBD5E1] font-semibold small">{t("Atau", "Or")}</span>
+          <hr className="flex-grow-1 border-[#CBD5E1] dark:border-slate-700" />
         </div>
 
         <button 
@@ -570,9 +570,9 @@ export default function Auth({ onAuth, onClose, initialMode = 'login' }: AuthPro
         </button>
 
         <div className="text-center mt-4 pt-2">
-          <p className="small mb-0 text-slate-600 dark:text-slate-400">
+          <p className="small mb-0 text-[#334155] dark:text-[#CBD5E1] font-medium">
             {isLogin ? t('Belum punya akun?', 'Don\'t have an account?') : t('Sudah punya akun?', 'Already have an account?')} {' '}
-            <button disabled={isSubmitting || isGoogleLoading} className="btn btn-link p-0 fw-bold text-primary-mooduit dark:text-blue-400 text-decoration-none disabled:opacity-50" onClick={() => setIsLogin(!isLogin)}>
+            <button disabled={isSubmitting || isGoogleLoading} className="btn btn-link p-0 fw-bold text-[#0A192F] dark:text-white text-decoration-none disabled:text-[#334155]" onClick={() => setIsLogin(!isLogin)}>
               {isLogin ? t('Daftar Sekarang', 'Register Now') : t('Masuk Sekarang', 'Log In Now')}
             </button>
           </p>
@@ -588,7 +588,7 @@ export default function Auth({ onAuth, onClose, initialMode = 'login' }: AuthPro
             animate={{ opacity: 1, scale: 1 }}
           >
             <div className="d-flex justify-content-between align-items-center mb-3">
-              <h4 className="auth-modal-title text-primary-mooduit dark:text-blue-400">
+              <h4 className="auth-modal-title text-[#0A192F] dark:text-white">
                 {language === 'id' ? 'Atur Ulang Kata Sandi' : 'Reset Password'}
               </h4>
               <button 
@@ -597,7 +597,7 @@ export default function Auth({ onAuth, onClose, initialMode = 'login' }: AuthPro
                   setForgotStatus('idle');
                   setForgotEmail('');
                 }} 
-                className="auth-modal-close-btn text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                className="auth-modal-close-btn text-[#334155] dark:text-[#CBD5E1] hover:text-[#0A192F] dark:hover:text-white"
               >
                 <X size={20} />
               </button>
@@ -605,11 +605,11 @@ export default function Auth({ onAuth, onClose, initialMode = 'login' }: AuthPro
 
             {forgotStatus === 'success' ? (
               <div className="text-center py-4">
-                <CheckCircle size={48} className="text-emerald-500 mb-3 mx-auto" />
-                <h5 className="fw-bold text-slate-900 dark:text-white mb-2">
+                <CheckCircle size={48} className="text-[#047857] dark:text-[#34D399] mb-3 mx-auto" />
+                <h5 className="fw-bold text-[#0A192F] dark:text-white mb-2">
                   {language === 'id' ? 'Email Terkirim!' : 'Email Sent!'}
                 </h5>
-                <p className="small text-slate-500 dark:text-slate-400 mb-4">
+                <p className="small text-[#334155] dark:text-[#CBD5E1] font-medium mb-4">
                   {language === 'id' 
                     ? `Instruksi pemulihan kata sandi telah dikirim ke ${forgotEmail}. Silakan periksa kotak masuk atau folder spam Anda.` 
                     : `Password recovery instructions have been sent to ${forgotEmail}. Please check your inbox or spam folder.`}
@@ -660,7 +660,7 @@ export default function Auth({ onAuth, onClose, initialMode = 'login' }: AuthPro
                   setForgotStatus('idle');
                 }
               }}>
-                <p className="small text-slate-500 dark:text-slate-400 mb-4">
+                <p className="small text-[#334155] dark:text-[#CBD5E1] font-medium mb-4">
                   {language === 'id' 
                     ? 'Masukkan email Anda yang terdaftar. Kami akan mengirimkan tautan pemulihan aman.' 
                     : 'Enter your registered email address. We will send you a secure recovery link.'}
@@ -671,7 +671,7 @@ export default function Auth({ onAuth, onClose, initialMode = 'login' }: AuthPro
                   </label>
                   <div className="auth-input-group">
                     <span className="auth-input-addon">
-                      <Mail size={18} className="text-slate-400 dark:text-slate-500" />
+                      <Mail size={18} className="text-[#334155] dark:text-[#CBD5E1]" />
                     </span>
                     <input 
                       type="email" 

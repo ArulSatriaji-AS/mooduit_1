@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useThemeLanguage } from '../context/ThemeLanguageContext';
 import { updateTransactionDB, deleteTransactionDB, fetchAllTransactions } from '../utils/api';
+import { getDeviceLocalDate } from '../utils/monthlyCycle';
 
 interface TransactionsProps {
   transactions?: any[];
@@ -136,7 +137,7 @@ export default function Transactions({ transactions: propsTransactions, setTrans
     setEditNominal(Number(t.nominal).toLocaleString('id-ID'));
     setEditCatatan(t.catatan || '');
     setEditKategori(t.kategori || '');
-    setEditTanggal(t.tanggal || new Date().toISOString().split('T')[0]);
+    setEditTanggal(t.tanggal || getDeviceLocalDate());
     setEditJenis(t.jenis || 'pengeluaran');
     setIsEditModalOpen(true);
     setMenuTerbuka(null);
@@ -333,23 +334,23 @@ export default function Transactions({ transactions: propsTransactions, setTrans
 
       <div className="d-flex justify-content-between align-items-center mb-2">
         <div>
-          <h4 className="fw-800 text-[#112F58] dark:text-white font-bold text-2xl mb-1">{t('Riwayat Transaksi', 'Transaction History')}</h4>
-          <p className="text-gray-500 dark:text-gray-400 text-xs mt-0 riwayat-teks-wrap">{t('Seluruh alur debit & kredit yang tersimpan pada aplikasi MOODUIT Anda.', 'All debit & credit flows stored in your MOODUIT application.')}</p>
+          <h4 className="fw-800 text-[#0A192F] dark:text-white font-bold text-2xl mb-1">{t('Riwayat Transaksi', 'Transaction History')}</h4>
+          <p className="text-[#334155] dark:text-[#CBD5E1] text-xs font-medium mt-0 riwayat-teks-wrap">{t('Seluruh alur debit & kredit yang tersimpan pada aplikasi MOODUIT Anda.', 'All debit & credit flows stored in your MOODUIT application.')}</p>
         </div>
       </div>
 
       <div className="d-flex flex-column flex-sm-row gap-3 mb-2 riwayat-search-container">
         
         <div className="position-relative flex-grow-1">
-          <span className="position-absolute translate-middle-y text-muted" style={{ top: '50%', left: '16px' }}>
-            <Search size={18} className="text-gray-400" />
+          <span className="position-absolute translate-middle-y text-[#334155] dark:text-[#CBD5E1]" style={{ top: '50%', left: '16px' }}>
+            <Search size={18} className="text-[#334155] dark:text-[#CBD5E1]" />
           </span>
           <input 
             type="text" 
             placeholder={t('Cari transaksi...', 'Search transactions...')}
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            className="w-full bg-white dark:bg-slate-800 text-gray-700 dark:text-slate-200 border border-gray-100 dark:border-slate-700 rounded-xl py-3 px-12 focus:border-[#112F58] dark:focus:border-slate-500 focus:outline-none transition-all placeholder-gray-400 text-sm font-semibold shadow-sm"
+            className="w-full bg-white dark:bg-[#0F172A] text-[#0A192F] dark:text-white border border-[#CBD5E1] dark:border-slate-600 rounded-xl py-3 px-12 focus:border-[#112F58] dark:focus:border-sky-400 focus:outline-none transition-all placeholder-[#334155] dark:placeholder-[#CBD5E1] text-sm font-semibold shadow-sm"
           />
         </div>
         
@@ -358,9 +359,9 @@ export default function Transactions({ transactions: propsTransactions, setTrans
             <button
               type="button"
               onClick={() => setIsMonthDropdownOpen(!isMonthDropdownOpen)}
-              className="w-full h-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl py-2.5 px-4 font-bold shadow-sm cursor-pointer outline-none transition-colors hover:bg-slate-50 text-slate-600 dark:text-slate-300 text-sm flex items-center justify-center gap-2"
+              className="w-full h-full bg-white dark:bg-slate-800 border border-[#CBD5E1] dark:border-slate-700 rounded-xl py-2.5 px-4 font-bold shadow-sm cursor-pointer outline-none transition-colors hover:bg-slate-50 dark:hover:bg-slate-700 text-[#0A192F] dark:text-white text-sm flex items-center justify-center gap-2"
             >
-              <Calendar size={16} className="text-slate-400" />
+              <Calendar size={16} className="text-[#334155] dark:text-[#CBD5E1]" />
               {getMonthName(filterBulan)}
             </button>
 
@@ -372,11 +373,11 @@ export default function Transactions({ transactions: propsTransactions, setTrans
                     initial={{ opacity: 0, y: -10 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: -10 }}
-                    className="absolute top-full right-0 mt-2 w-full min-w-[160px] sm:min-w-[180px] bg-white dark:bg-slate-800 rounded-2xl shadow-xl border border-gray-100 dark:border-slate-700 z-[99999] overflow-hidden py-2"
+                    className="absolute top-full right-0 mt-2 w-full min-w-[160px] sm:min-w-[180px] bg-white dark:bg-slate-800 rounded-2xl shadow-xl border border-[#CBD5E1] dark:border-slate-700 z-[99999] overflow-hidden py-2"
                   >
                     <div
                       onClick={() => { setFilterBulan('semua'); setIsMonthDropdownOpen(false); }}
-                      className={`px-4 py-3 text-sm font-bold cursor-pointer transition-colors ${filterBulan === 'semua' ? 'bg-[#112F58] text-white' : 'text-slate-600 dark:text-slate-300 hover:bg-[#112F58] hover:text-white'}`}
+                      className={`px-4 py-3 text-sm font-bold cursor-pointer transition-colors ${filterBulan === 'semua' ? 'bg-[#112F58] text-white' : 'text-[#0A192F] dark:text-white hover:bg-[#112F58] hover:text-white'}`}
                     >
                       {t('Semua Waktu', 'All Time')}
                     </div>
@@ -384,7 +385,7 @@ export default function Transactions({ transactions: propsTransactions, setTrans
                       <div
                         key={m}
                         onClick={() => { setFilterBulan(m); setIsMonthDropdownOpen(false); }}
-                        className={`px-4 py-3 text-sm font-bold cursor-pointer transition-colors ${filterBulan === m ? 'bg-[#112F58] text-white' : 'text-slate-600 dark:text-slate-300 hover:bg-[#112F58] hover:text-white'}`}
+                        className={`px-4 py-3 text-sm font-bold cursor-pointer transition-colors ${filterBulan === m ? 'bg-[#112F58] text-white' : 'text-[#0A192F] dark:text-white hover:bg-[#112F58] hover:text-white'}`}
                       >
                         {getMonthName(m)}
                       </div>
@@ -406,7 +407,7 @@ export default function Transactions({ transactions: propsTransactions, setTrans
               }
               setIsFilterModalOpen(true); 
             }}
-            className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-bold text-slate-600 dark:text-slate-300 shadow-sm cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-700"
+            className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2.5 bg-white dark:bg-slate-800 border border-[#CBD5E1] dark:border-slate-700 rounded-xl font-bold text-[#0A192F] dark:text-white shadow-sm cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-700"
           >
             <Filter size={16} />
             {t('Filter', 'Filter')}
@@ -417,24 +418,24 @@ export default function Transactions({ transactions: propsTransactions, setTrans
 
       {filterJenis !== 'semua' && (
         <div className="d-flex align-items-center gap-2 mb-3 bg-[#112F58] border border-[#112F58] rounded-xl px-3.5 py-2 w-fit shadow-md">
-          <span className="text-xs text-white/70 font-semibold">{t('Filter:', 'Filter:')}</span>
+          <span className="text-xs text-[#CBD5E1] font-semibold">{t('Filter:', 'Filter:')}</span>
           <span className="text-xs font-extrabold text-white">{getFilterLabel(filterJenis)}</span>
           <button 
             onClick={() => setFilterJenis('semua')} 
-            className="p-1 hover:bg-white/20 rounded-full text-white/70 hover:text-white border-0 bg-transparent cursor-pointer transition-all flex items-center justify-center"
+            className="p-1 hover:bg-white/20 rounded-full text-white border-0 bg-transparent cursor-pointer transition-all flex items-center justify-center"
           >
             <X size={14} strokeWidth={2.5} />
           </button>
         </div>
       )}
 
-      <div className="flex flex-col w-full rounded-[24px] shadow-sm border border-slate-100 dark:border-slate-700 bg-white dark:bg-slate-800 mb-6 p-3 md:p-5">
+      <div className="flex flex-col w-full rounded-[24px] shadow-sm border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-800 mb-6 p-3 md:p-5">
         <div className="flex flex-col gap-3">
           {filteredTransactions.length === 0 ? (
             <div className="text-center py-8 px-4">
-              <div className="text-amber-500 mb-3 inline-flex align-items-center justify-center p-4 bg-amber-50 rounded-full"><AlertCircle size={36} /></div>
-              <h5 className="text-[#112F58] dark:text-white font-bold text-base mb-1">{t('Data Kosong', 'No Data')}</h5>
-              <p className="text-gray-500 text-xs max-w-sm mx-auto">{t('Tidak ada transaksi di bulan atau filter yang kamu pilih.', 'No transactions found for the selected month or filter.')}</p>
+              <div className="text-amber-700 dark:text-amber-300 mb-3 inline-flex align-items-center justify-center p-4 bg-amber-50 dark:bg-amber-950/50 rounded-full"><AlertCircle size={36} /></div>
+              <h5 className="text-[#0A192F] dark:text-white font-bold text-base mb-1">{t('Data Kosong', 'No Data')}</h5>
+              <p className="text-[#334155] dark:text-[#CBD5E1] text-xs font-medium max-w-sm mx-auto">{t('Tidak ada transaksi di bulan atau filter yang kamu pilih.', 'No transactions found for the selected month or filter.')}</p>
             </div>
           ) : (
             filteredTransactions.map((tx, i) => {
@@ -443,41 +444,41 @@ export default function Transactions({ transactions: propsTransactions, setTrans
                 <motion.div 
                   key={tx.id} 
                   onClick={() => platformNativeEditFunction(tx)}
-                  className="w-full bg-white dark:bg-slate-800 !rounded-[16px] p-4 shadow-sm border border-slate-100 dark:border-slate-700 flex flex-col gap-3 box-border hover:bg-slate-50 dark:hover:bg-slate-700/50 transition-all duration-300 cursor-pointer group"
+                  className="w-full bg-white dark:bg-slate-800 !rounded-[16px] p-4 shadow-sm border border-[#CBD5E1] dark:border-slate-700 flex flex-col gap-3 box-border hover:bg-slate-50 dark:hover:bg-slate-700/60 transition-all duration-300 cursor-pointer group"
                   initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(i * 0.05, 0.2) }}
                 >
                   <div className="transaction-card-main w-full pointer-events-none">
-                    <div className="transaction-card-icon w-12 h-12 flex-shrink-0 bg-slate-50 dark:bg-slate-700 rounded-xl flex items-center justify-center text-xl border border-slate-100 dark:border-slate-600">
+                    <div className="transaction-card-icon w-12 h-12 flex-shrink-0 bg-slate-50 dark:bg-slate-700 rounded-xl flex items-center justify-center text-xl border border-[#CBD5E1] dark:border-slate-600">
                       {tx.icon || (isPemasukan ? '💼' : '🛒')}
                     </div>
                     <div className="transaction-card-copy min-w-0">
-                      <h4 className="transaction-card-title font-semibold text-slate-800 dark:text-slate-100 m-0 group-hover:text-[#112F58] dark:group-hover:text-white transition-colors">{(tx.catatan || tx.kategori)}</h4>
-                      <p className="transaction-card-meta text-slate-500 dark:text-slate-400 mt-0.5 mb-0">{formatTanggalIndo(tx.tanggal)} • {tx.kategori}</p>
+                      <h4 className="transaction-card-title font-bold text-[#0A192F] dark:text-white m-0 transition-colors">{(tx.catatan || tx.kategori)}</h4>
+                      <p className="transaction-card-meta text-[#334155] dark:text-[#CBD5E1] font-medium mt-0.5 mb-0">{formatTanggalIndo(tx.tanggal)} • {tx.kategori}</p>
                     </div>
                     <div className="transaction-card-value flex shrink-0">
-                      <span className={`transaction-card-amount font-bold ${isPemasukan ? 'text-emerald-500' : 'text-red-500'}`}>
+                      <span className={`transaction-card-amount font-bold ${isPemasukan ? 'text-[#047857] dark:text-[#34D399]' : 'text-[#B91C1C] dark:text-[#F87171]'}`}>
                         {isPemasukan ? '+' : '-'}Rp{Number(tx.nominal || 0).toLocaleString('id-ID')}
                       </span>
-                      <span className={`transaction-card-badge text-[9px] font-bold px-2 py-0.5 rounded-full ${isPemasukan ? 'bg-emerald-50 text-emerald-600' : 'bg-red-50 text-red-600'}`}>
+                      <span className={`transaction-card-badge text-[9px] font-bold px-2 py-0.5 rounded-full ${isPemasukan ? 'bg-emerald-100 dark:bg-emerald-950/60 text-[#047857] dark:text-[#34D399]' : 'bg-red-100 dark:bg-red-950/60 text-[#B91C1C] dark:text-[#F87171]'}`}>
                         {isPemasukan ? t('PEMASUKAN', 'INCOME') : t('PENGELUARAN', 'EXPENSE')}
                       </span>
                     </div>
                   </div>
                   
-                  <div className="flex justify-end items-center gap-2 pt-2 border-t border-slate-50 dark:border-slate-700/50">
+                  <div className="flex justify-end items-center gap-2 pt-2 border-t border-[#CBD5E1] dark:border-slate-700">
                     <button 
                       onClick={(e) => {
                         e.stopPropagation();
                         platformNativeEditFunction(tx);
                       }} 
-                      className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg transition-all border-0 bg-transparent flex items-center justify-center cursor-pointer pointer-events-auto"
+                      className="p-1.5 text-[#334155] dark:text-[#CBD5E1] hover:text-[#0A192F] dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg transition-all border-0 bg-transparent flex items-center justify-center cursor-pointer pointer-events-auto"
                       title={t('Edit Transaksi', 'Edit Transaction')}
                     >
                       <Edit2 size={16} />
                     </button>
                     <button 
                       onClick={(e) => platformNativeDeleteFunction(tx.id, e)} 
-                      className="p-1.5 text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30 rounded-lg transition-all border-0 bg-transparent flex items-center justify-center cursor-pointer pointer-events-auto"
+                      className="p-1.5 text-[#334155] dark:text-[#CBD5E1] hover:text-[#B91C1C] dark:hover:text-[#F87171] hover:bg-red-50 dark:hover:bg-red-900/30 rounded-lg transition-all border-0 bg-transparent flex items-center justify-center cursor-pointer pointer-events-auto"
                       title={t('Hapus Transaksi', 'Delete Transaction')}
                     >
                       <Trash2 size={16} />
@@ -492,21 +493,21 @@ export default function Transactions({ transactions: propsTransactions, setTrans
 
       <div className="bg-[#112F58] text-white p-4.5 sm:p-5 rounded-3xl flex flex-col justify-between gap-3.5 shadow-lg border-0 mb-4">
         <div>
-          <h6 className="mb-1 text-white/70 text-xs font-bold tracking-wider uppercase">
+          <h6 className="mb-1 text-[#CBD5E1] text-xs font-bold tracking-wider uppercase">
             {filterBulan === 'semua' ? t('TOTAL KAS SEMUA WAKTU', 'TOTAL CASH ALL TIME') : `${t('TOTAL KAS', 'TOTAL CASH')} ${getMonthName(filterBulan).toUpperCase()}`}
           </h6>
           <div className="grid grid-cols-2 gap-4 w-full mt-2">
             <div>
-              <span className="text-[10px] md:text-xs text-gray-300/80 truncate uppercase tracking-wider block leading-none">{t('PENGELUARAN', 'EXPENSES')}</span>
+              <span className="text-[10px] md:text-xs text-[#CBD5E1] font-semibold truncate uppercase tracking-wider block leading-none">{t('PENGELUARAN', 'EXPENSES')}</span>
               <span className="text-sm font-bold text-white truncate block mt-1">{totalFormat(totalPengeluaran)}</span>
             </div>
             <div>
-              <span className="text-[10px] md:text-xs text-gray-300/80 truncate uppercase tracking-wider block leading-none">{t('PEMASUKAN', 'INCOME')}</span>
+              <span className="text-[10px] md:text-xs text-[#CBD5E1] font-semibold truncate uppercase tracking-wider block leading-none">{t('PEMASUKAN', 'INCOME')}</span>
               <span className="text-sm font-bold text-white truncate block mt-1">{totalFormat(totalPemasukan)}</span>
             </div>
           </div>
         </div>
-        <button onClick={handleDownloadCSV} className="w-full mt-4 flex items-center justify-center gap-2 px-5 py-2.5 bg-white/10 hover:bg-white/20 text-white font-bold rounded-xl transition-all shadow-sm border-0 cursor-pointer">
+        <button onClick={handleDownloadCSV} className="w-full mt-4 flex items-center justify-center gap-2 px-5 py-2.5 bg-white/15 hover:bg-white/25 text-white font-bold rounded-xl transition-all shadow-sm border border-white/25 cursor-pointer">
           <Download size={16} /> {t('Download Laporan', 'Download Report')}
         </button>
       </div>
@@ -522,14 +523,14 @@ export default function Transactions({ transactions: propsTransactions, setTrans
             />
             
             <motion.div 
-              className="bg-white dark:bg-slate-900 w-full max-w-md sm:rounded-[2.5rem] rounded-t-[2.5rem] shadow-2xl overflow-hidden flex flex-col relative z-10 max-h-[90vh]"
+              className="bg-white dark:bg-slate-900 border border-[#CBD5E1] dark:border-slate-700 w-full max-w-md sm:rounded-[2.5rem] rounded-t-[2.5rem] shadow-2xl overflow-hidden flex flex-col relative z-10 max-h-[90vh]"
               initial={{ y: "100%", opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: "100%", opacity: 0 }} transition={{ type: "spring", damping: 25, stiffness: 300 }}
             >
-              <div className="shrink-0 p-4 sm:p-6 pb-3 flex justify-between items-center border-b border-gray-100 dark:border-slate-800">
-                <h2 className="text-[#112F58] dark:text-white text-lg sm:text-xl font-extrabold tracking-wide m-0">{t('Edit Transaksi', 'Edit Transaction')}</h2>
+              <div className="shrink-0 p-4 sm:p-6 pb-3 flex justify-between items-center border-b border-[#CBD5E1] dark:border-slate-700">
+                <h2 className="text-[#0A192F] dark:text-white text-lg sm:text-xl font-extrabold tracking-wide m-0">{t('Edit Transaksi', 'Edit Transaction')}</h2>
                 <button 
                   onClick={() => setIsEditModalOpen(false)} 
-                  className="bg-gray-50 p-1.5 sm:p-2 rounded-full text-gray-400 hover:text-gray-700 hover:bg-gray-200 transition-all focus:outline-none border-0 cursor-pointer"
+                  className="bg-slate-100 dark:bg-slate-800 p-1.5 sm:p-2 rounded-full text-[#334155] dark:text-[#CBD5E1] hover:text-[#0A192F] dark:hover:text-white hover:bg-slate-200 dark:hover:bg-slate-700 transition-all focus:outline-none border border-[#CBD5E1] dark:border-slate-600 cursor-pointer"
                 >
                   <X size={18} />
                 </button>
@@ -539,20 +540,20 @@ export default function Transactions({ transactions: propsTransactions, setTrans
                 
                 {/* TOGGLE PENGELUARAN / PEMASUKAN PERSIS GAMBAR 1 */}
                 <div>
-                  <label className="text-gray-500 dark:text-gray-400 text-[10px] font-bold uppercase tracking-widest block mb-1.5 px-1 font-sans">
-                    Jenis Transaksi
+                  <label className="text-[#334155] dark:text-[#CBD5E1] text-[10px] font-bold uppercase tracking-widest block mb-1.5 px-1 font-sans">
+                    {t('Jenis Transaksi', 'Transaction Type')}
                   </label>
-                  <div className="flex w-full bg-white dark:bg-slate-800 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 shadow-sm">
+                  <div className="flex w-full bg-white dark:bg-slate-800 rounded-xl overflow-hidden border border-[#CBD5E1] dark:border-slate-700 shadow-sm">
                     <button 
                       type="button"
                       onClick={() => {
                         setEditJenis("pengeluaran");
                         setEditKategori("Kebutuhan Pokok");
                       }}
-                      className={`flex-1 py-3 sm:py-3.5 text-xs sm:text-sm font-bold transition-all duration-200 border-0 cursor-pointer rounded-l-xl rounded-r-none border-r border-slate-200 dark:border-slate-700 ${
+                      className={`flex-1 py-3 sm:py-3.5 text-xs sm:text-sm font-bold transition-all duration-200 border-0 cursor-pointer rounded-l-xl rounded-r-none border-r border-[#CBD5E1] dark:border-slate-700 ${
                         editJenis === "pengeluaran" 
                           ? "bg-[#112F58] text-white" 
-                          : "bg-white text-slate-400 hover:bg-slate-50 dark:bg-slate-800 dark:text-slate-500"
+                          : "bg-white text-[#334155] hover:bg-slate-50 dark:bg-slate-800 dark:text-[#CBD5E1]"
                       }`}
                     >
                       {t('Pengeluaran', 'Expenses')}
@@ -566,7 +567,7 @@ export default function Transactions({ transactions: propsTransactions, setTrans
                       className={`flex-1 py-3 sm:py-3.5 text-xs sm:text-sm font-bold transition-all duration-200 border-0 cursor-pointer rounded-r-xl rounded-l-none ${
                         editJenis === "pemasukan" 
                           ? "bg-[#112F58] text-white" 
-                          : "bg-white text-slate-400 hover:bg-slate-50 dark:bg-slate-800 dark:text-slate-500"
+                          : "bg-white text-[#334155] hover:bg-slate-50 dark:bg-slate-800 dark:text-[#CBD5E1]"
                       }`}
                     >
                       {t('Pemasukan', 'Income')}
@@ -575,13 +576,13 @@ export default function Transactions({ transactions: propsTransactions, setTrans
                 </div>
 
                 <div>
-                  <label className="text-gray-500 text-[10px] sm:text-[11px] font-bold uppercase tracking-widest mb-1 sm:mb-2 block px-1">{t('Jumlah Nominal', 'Total Nominal')}</label>
+                  <label className="text-[#334155] dark:text-[#CBD5E1] text-[10px] sm:text-[11px] font-bold uppercase tracking-widest mb-1 sm:mb-2 block px-1">{t('Jumlah Nominal', 'Total Nominal')}</label>
                   <div
-                    className="relative flex items-center gap-2 sm:gap-3 px-4 sm:px-5 bg-gray-50 border border-gray-200 rounded-xl sm:rounded-2xl overflow-hidden focus-within:border-[#112F58] focus-within:bg-white transition-all duration-300"
+                    className="relative flex items-center gap-2 sm:gap-3 px-4 sm:px-5 bg-slate-50 dark:bg-[#0F172A] border border-[#CBD5E1] dark:border-slate-600 rounded-xl sm:rounded-2xl overflow-hidden focus-within:border-[#112F58] dark:focus-within:border-sky-400 transition-all duration-300"
                     style={{ overflowWrap: 'normal', wordBreak: 'normal' }}
                   >
                     <span
-                      className={`whitespace-nowrap shrink-0 inline-flex items-center leading-none text-xl sm:text-2xl font-bold select-none ${editJenis === "pengeluaran" ? "text-red-500" : "text-emerald-500"}`}
+                      className={`whitespace-nowrap shrink-0 inline-flex items-center leading-none text-xl sm:text-2xl font-bold select-none ${editJenis === "pengeluaran" ? "text-[#B91C1C] dark:text-[#F87171]" : "text-[#047857] dark:text-[#34D399]"}`}
                       style={{ overflowWrap: 'normal', wordBreak: 'normal' }}
                     >
                       Rp
@@ -595,14 +596,14 @@ export default function Transactions({ transactions: propsTransactions, setTrans
                         setEditNominal(cleanValue ? Number(cleanValue).toLocaleString('id-ID') : "");
                       }}
                       placeholder="0"
-                      className={`min-w-0 flex-1 w-full bg-transparent py-3 sm:py-5 px-0 text-2xl sm:text-4xl font-extrabold leading-none focus:outline-none placeholder-gray-300 border-0 ${editJenis === "pengeluaran" ? "text-red-500" : "text-emerald-500"}`} 
+                      className={`min-w-0 flex-1 w-full bg-transparent py-3 sm:py-5 px-0 text-2xl sm:text-4xl font-extrabold leading-none focus:outline-none placeholder-[#334155] dark:placeholder-[#CBD5E1] border-0 ${editJenis === "pengeluaran" ? "text-[#B91C1C] dark:text-[#F87171]" : "text-[#047857] dark:text-[#34D399]"}`} 
                     />
                   </div>
                 </div>
 
-                {/* GRID KATEGORI EDIT MODAL (DI PERBAIKI: Menggunakan rounded-xl, Border Tepat, Teks Abu-abu/Putih) */}
+                {/* GRID KATEGORI EDIT MODAL */}
                 <div>
-                  <label className="text-gray-500 text-[10px] sm:text-[11px] font-bold uppercase tracking-widest mb-2 sm:mb-3 block px-1">{t('Pilih Kategori', 'Select Category')}</label>
+                  <label className="text-[#334155] dark:text-[#CBD5E1] text-[10px] sm:text-[11px] font-bold uppercase tracking-widest mb-2 sm:mb-3 block px-1">{t('Pilih Kategori', 'Select Category')}</label>
                   <div className="grid grid-cols-3 gap-2 sm:gap-3 group-kategori">
                     {kategoriAktif.map((kat) => (
                       <button 
@@ -612,12 +613,12 @@ export default function Transactions({ transactions: propsTransactions, setTrans
                         className={`flex flex-col items-center justify-center gap-1 sm:gap-2 p-2.5 sm:p-3.5 rounded-xl border transition-all duration-200 cursor-pointer group ${
                           editKategori === kat.id 
                             ? "bg-[#112F58] border-[#112F58] text-white shadow-md" 
-                            : "bg-white dark:bg-slate-800 border-[#112F58] dark:border-[#112F58] hover:bg-slate-50 dark:hover:bg-slate-700"
+                            : "bg-white dark:bg-slate-800 border-[#CBD5E1] dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700"
                         }`}
                       >
                         <span className="text-xl sm:text-2xl drop-shadow-sm">{kat.icon}</span>
                         <span className={`text-[9px] sm:text-[10px] text-center font-extrabold leading-tight break-words uppercase transition-colors ${
-                          editKategori === kat.id ? 'text-white' : 'text-gray-400 dark:text-gray-500'
+                          editKategori === kat.id ? 'text-white' : 'text-[#334155] dark:text-[#CBD5E1]'
                         }`}>
                           {kat.id}
                         </span>
@@ -628,16 +629,16 @@ export default function Transactions({ transactions: propsTransactions, setTrans
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
                   <div>
-                    <label className="text-gray-500 text-[10px] sm:text-[11px] font-bold uppercase tracking-widest mb-1 sm:mb-2 block px-1">{t('Tanggal', 'Date')}</label>
+                    <label className="text-[#334155] dark:text-[#CBD5E1] text-[10px] sm:text-[11px] font-bold uppercase tracking-widest mb-1 sm:mb-2 block px-1">{t('Tanggal', 'Date')}</label>
                     <input 
                       type="date" 
                       value={editTanggal} 
                       onChange={(e) => setEditTanggal(e.target.value)} 
-                      className="w-full bg-gray-50 text-gray-700 border border-gray-200 rounded-lg sm:rounded-xl p-2.5 sm:p-3.5 text-xs sm:text-sm focus:border-[#112F58] focus:bg-white focus:outline-none transition-all cursor-pointer" 
+                      className="w-full bg-slate-50 dark:bg-[#0F172A] text-[#0A192F] dark:text-white border border-[#CBD5E1] dark:border-slate-600 rounded-lg sm:rounded-xl p-2.5 sm:p-3.5 text-xs sm:text-sm font-semibold focus:border-[#112F58] dark:focus:border-sky-400 focus:outline-none transition-all cursor-pointer" 
                     />
                   </div>
                   <div>
-                    <label className="text-gray-500 text-[10px] sm:text-[11px] font-bold uppercase tracking-widest mb-1 sm:mb-2 block px-1">{t('Catatan', 'Notes')}</label>
+                    <label className="text-[#334155] dark:text-[#CBD5E1] text-[10px] sm:text-[11px] font-bold uppercase tracking-widest mb-1 sm:mb-2 block px-1">{t('Catatan', 'Notes')}</label>
                     <input 
                       type="text" 
                       value={editCatatan} 
@@ -645,13 +646,13 @@ export default function Transactions({ transactions: propsTransactions, setTrans
                       placeholder={editJenis === 'pemasukan'
                         ? t('Misal: Gaji bulan ini...', 'E.g., Monthly salary...')
                         : t('Misal: Makan siang...', 'E.g., Lunch...')} 
-                      className="w-full bg-gray-50 text-gray-700 border border-gray-200 rounded-lg sm:rounded-xl p-2.5 sm:p-3.5 text-xs sm:text-sm focus:border-[#112F58] focus:bg-white focus:outline-none transition-all placeholder-gray-400" 
+                      className="w-full bg-slate-50 dark:bg-[#0F172A] text-[#0A192F] dark:text-white border border-[#CBD5E1] dark:border-slate-600 rounded-lg sm:rounded-xl p-2.5 sm:p-3.5 text-xs sm:text-sm font-semibold focus:border-[#112F58] dark:focus:border-sky-400 focus:outline-none transition-all placeholder-[#334155] dark:placeholder-[#CBD5E1]" 
                     />
                   </div>
                 </div>
               </div>
 
-              <div className="shrink-0 p-4 sm:p-6 pt-3 sm:pt-4 bg-white border-t border-gray-100">
+              <div className="shrink-0 p-4 sm:p-6 pt-3 sm:pt-4 bg-white dark:bg-slate-900 border-t border-[#CBD5E1] dark:border-slate-700">
                 <button 
                   className="w-full py-3 sm:py-4 rounded-xl sm:rounded-2xl bg-[#112F58] text-white font-bold text-base sm:text-lg shadow-lg hover:bg-[#0c2240] active:scale-95 transition-all flex items-center justify-center gap-2 border-0 cursor-pointer"
                   onClick={handleSimpanEdit}
@@ -679,7 +680,7 @@ export default function Transactions({ transactions: propsTransactions, setTrans
             }}
           >
             <motion.div
-              className="relative w-full max-w-[430px] overflow-hidden rounded-[28px] bg-white shadow-2xl dark:bg-slate-900"
+              className="relative w-full max-w-[430px] overflow-hidden rounded-[28px] bg-white border border-[#CBD5E1] dark:border-slate-700 shadow-2xl dark:bg-slate-900"
               initial={{ opacity: 0, scale: 0.92, y: 18 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.94, y: 12 }}
@@ -694,8 +695,7 @@ export default function Transactions({ transactions: propsTransactions, setTrans
                 type="button"
                 onClick={closeDeleteConfirmation}
                 disabled={isDeletingTransaction}
-                className="absolute right-4 top-4 z-10 flex h-10 w-10 items-center justify-center border-0 !bg-transparent transition-opacity hover:opacity-70 disabled:cursor-not-allowed disabled:opacity-50"
-                style={{ backgroundColor: 'transparent', color: '#112F58' }}
+                className="absolute right-4 top-4 z-10 flex h-10 w-10 items-center justify-center border-0 bg-transparent text-[#0A192F] dark:text-white cursor-pointer disabled:cursor-not-allowed"
                 aria-label={t('Tutup konfirmasi hapus', 'Close delete confirmation')}
               >
                 <X size={20} strokeWidth={2.4} />
@@ -703,7 +703,7 @@ export default function Transactions({ transactions: propsTransactions, setTrans
 
               <div className="px-5 pb-5 pt-7 text-center sm:px-7 sm:pb-7 sm:pt-8">
                 <motion.div
-                  className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-red-50 text-red-500 ring-1 ring-red-100 dark:bg-red-950/40 dark:ring-red-900/50"
+                  className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-red-50 text-[#B91C1C] dark:text-[#F87171] ring-1 ring-red-200 dark:bg-red-950/40 dark:ring-red-900/50"
                   initial={{ rotate: -8, scale: 0.8 }}
                   animate={{ rotate: 0, scale: 1 }}
                   transition={{ delay: 0.08, type: 'spring', stiffness: 350 }}
@@ -711,30 +711,27 @@ export default function Transactions({ transactions: propsTransactions, setTrans
                   <Trash2 size={30} strokeWidth={2.2} />
                 </motion.div>
 
-                <h2 id="delete-transaction-title" className="mb-2 text-xl font-extrabold text-[#112F58] dark:text-white sm:text-2xl">
+                <h2 id="delete-transaction-title" className="mb-2 text-xl font-extrabold text-[#0A192F] dark:text-white sm:text-2xl">
                   {t('Hapus Transaksi?', 'Delete Transaction?')}
                 </h2>
-                <p id="delete-transaction-description" className="mx-auto mb-5 max-w-sm text-sm leading-relaxed text-slate-500 dark:text-slate-400">
+                <p id="delete-transaction-description" className="mx-auto mb-5 max-w-sm text-sm leading-relaxed text-[#334155] dark:text-[#CBD5E1]">
                   {t(
                     'Pastikan transaksi ini memang ingin dihapus. Data yang sudah dihapus tidak dapat dikembalikan.',
                     'Make sure you want to delete this transaction. Deleted data cannot be restored.'
                   )}
                 </p>
 
-                <div
-                  className="mb-5 rounded-2xl border !bg-white p-4 text-left shadow-sm"
-                  style={{ backgroundColor: '#ffffff', borderColor: '#dbe3ec' }}
-                >
+                <div className="mb-5 rounded-2xl border border-[#CBD5E1] dark:border-slate-700 bg-slate-50 dark:bg-[#0F172A] p-4 text-left shadow-sm">
                   <div className="flex min-w-0 items-center justify-between gap-4">
                     <div className="min-w-0">
-                      <p className="mb-1 truncate text-sm font-extrabold" style={{ color: '#112F58' }}>
+                      <p className="mb-1 truncate text-sm font-extrabold text-[#0A192F] dark:text-white">
                         {transactionToDelete.catatan || transactionToDelete.kategori || t('Transaksi', 'Transaction')}
                       </p>
-                      <p className="mb-0 text-xs" style={{ color: '#64748b' }}>
+                      <p className="mb-0 text-xs font-medium text-[#334155] dark:text-[#CBD5E1]">
                         {[transactionToDelete.kategori, formatTanggalIndo(transactionToDelete.tanggal)].filter(Boolean).join(' • ')}
                       </p>
                     </div>
-                    <span className={`shrink-0 text-sm font-extrabold ${transactionToDelete.jenis === 'pemasukan' ? 'text-emerald-600' : 'text-red-500'}`}>
+                    <span className={`shrink-0 text-sm font-extrabold ${transactionToDelete.jenis === 'pemasukan' ? 'text-[#047857] dark:text-[#34D399]' : 'text-[#B91C1C] dark:text-[#F87171]'}`}>
                       {transactionToDelete.jenis === 'pemasukan' ? '+' : '-'}Rp {Number(transactionToDelete.nominal || 0).toLocaleString('id-ID')}
                     </span>
                   </div>
@@ -745,16 +742,15 @@ export default function Transactions({ transactions: propsTransactions, setTrans
                     type="button"
                     onClick={closeDeleteConfirmation}
                     disabled={isDeletingTransaction}
-                    className="min-h-12 rounded-xl border !bg-white px-4 py-3 text-sm font-extrabold !text-[#112F58] transition-opacity hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-50"
-                    style={{ backgroundColor: '#ffffff', borderColor: '#cbd5e1', color: '#112F58' }}
+                    className="min-h-12 rounded-xl border border-[#CBD5E1] dark:border-slate-600 bg-white dark:bg-slate-800 px-4 py-3 text-sm font-extrabold text-[#0A192F] dark:text-white cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-700 disabled:cursor-not-allowed"
                   >
-                    <span style={{ color: '#112F58' }}>{t('Batal', 'Cancel')}</span>
+                    {t('Batal', 'Cancel')}
                   </button>
                   <button
                     type="button"
                     onClick={confirmDeleteTransaction}
                     disabled={isDeletingTransaction}
-                    className="flex min-h-12 items-center justify-center gap-2 rounded-xl border-0 bg-red-500 px-4 py-3 text-sm font-extrabold text-white shadow-lg shadow-red-500/20 transition-all hover:bg-red-600 active:scale-[0.98] disabled:cursor-wait disabled:opacity-70"
+                    className="flex min-h-12 items-center justify-center gap-2 rounded-xl border-0 bg-red-600 px-4 py-3 text-sm font-extrabold text-white shadow-lg shadow-red-600/20 transition-all hover:bg-red-700 active:scale-[0.98] disabled:cursor-wait cursor-pointer"
                   >
                     <Trash2 size={17} />
                     {isDeletingTransaction ? t('Menghapus...', 'Deleting...') : t('Hapus', 'Delete')}
@@ -771,25 +767,25 @@ export default function Transactions({ transactions: propsTransactions, setTrans
           <div className="fixed inset-0 z-[99999] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-sm p-0 sm:p-4 transition-all duration-300">
             <motion.div
               initial={{ opacity: 0, y: 100 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 100 }}
-              className="bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl w-full max-w-md flex flex-col shadow-2xl overflow-hidden relative z-10 max-h-[90vh]"
+              className="bg-white dark:bg-slate-900 border border-[#CBD5E1] dark:border-slate-700 rounded-t-3xl sm:rounded-3xl w-full max-w-md flex flex-col shadow-2xl overflow-hidden relative z-10 max-h-[90vh]"
             >
-              <div className="shrink-0 p-4 sm:p-6 pb-3 flex justify-between items-center border-b border-gray-100 dark:border-slate-800 bg-white dark:bg-slate-900">
-                <h2 className="text-[#112F58] dark:text-white text-lg sm:text-xl font-extrabold tracking-wide m-0">{t('Filter', 'Filter')}</h2>
-                <button onClick={() => setIsFilterModalOpen(false)} className="bg-gray-50 p-1.5 sm:p-2 rounded-full text-gray-400 hover:text-gray-700 hover:bg-gray-200 transition-all focus:outline-none border-0 cursor-pointer"><X size={18} /></button>
+              <div className="shrink-0 p-4 sm:p-6 pb-3 flex justify-between items-center border-b border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900">
+                <h2 className="text-[#0A192F] dark:text-white text-lg sm:text-xl font-extrabold tracking-wide m-0">{t('Filter', 'Filter')}</h2>
+                <button onClick={() => setIsFilterModalOpen(false)} className="bg-slate-100 dark:bg-slate-800 p-1.5 sm:p-2 rounded-full text-[#334155] dark:text-[#CBD5E1] hover:text-[#0A192F] dark:hover:text-white hover:bg-slate-200 dark:hover:bg-slate-700 transition-all focus:outline-none border border-[#CBD5E1] dark:border-slate-600 cursor-pointer"><X size={18} /></button>
               </div>
               
               <div className="flex-1 p-4 sm:p-6 space-y-4 sm:space-y-6 overflow-y-auto no-scrollbar" style={{ scrollbarWidth: 'none' }}>
                 
-                {/* TOGGLE PENGELUARAN / PEMASUKAN FILTER KONSISTEN GAMBAR 1 */}
+                {/* TOGGLE PENGELUARAN / PEMASUKAN FILTER */}
                 <div>
-                  <label className="text-[11px] font-extrabold text-gray-400 block mb-3">{t('Tipe Transaksi', 'Transaction Type')}</label>
-                  <div className="flex w-full bg-white dark:bg-slate-800 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 shadow-sm">
+                  <label className="text-[11px] font-extrabold text-[#334155] dark:text-[#CBD5E1] block mb-3">{t('Tipe Transaksi', 'Transaction Type')}</label>
+                  <div className="flex w-full bg-white dark:bg-slate-800 rounded-xl overflow-hidden border border-[#CBD5E1] dark:border-slate-700 shadow-sm">
                     <button 
                       onClick={() => { setFilterTab('pengeluaran'); setTempFilter('pengeluaran'); }}
-                      className={`flex-1 py-3 sm:py-3.5 text-xs sm:text-sm font-bold transition-all duration-200 border-0 cursor-pointer rounded-l-xl rounded-r-none border-r border-slate-200 dark:border-slate-700 ${
+                      className={`flex-1 py-3 sm:py-3.5 text-xs sm:text-sm font-bold transition-all duration-200 border-0 cursor-pointer rounded-l-xl rounded-r-none border-r border-[#CBD5E1] dark:border-slate-700 ${
                         filterTab === 'pengeluaran' 
                           ? "bg-[#112F58] text-white" 
-                          : "bg-white text-slate-400 hover:bg-slate-50 dark:bg-slate-800 dark:text-slate-500"
+                          : "bg-white text-[#334155] hover:bg-slate-50 dark:bg-slate-800 dark:text-[#CBD5E1]"
                       }`}
                     >
                       {t('Pengeluaran', 'Expenses')}
@@ -799,7 +795,7 @@ export default function Transactions({ transactions: propsTransactions, setTrans
                       className={`flex-1 py-3 sm:py-3.5 text-xs sm:text-sm font-bold transition-all duration-200 border-0 cursor-pointer rounded-r-xl rounded-l-none ${
                         filterTab === 'pemasukan' 
                           ? "bg-[#112F58] text-white" 
-                          : "bg-white text-slate-400 hover:bg-slate-50 dark:bg-slate-800 dark:text-slate-500"
+                          : "bg-white text-[#334155] hover:bg-slate-50 dark:bg-slate-800 dark:text-[#CBD5E1]"
                       }`}
                     >
                       {t('Pemasukan', 'Income')}
@@ -807,9 +803,9 @@ export default function Transactions({ transactions: propsTransactions, setTrans
                   </div>
                 </div>
 
-                {/* GRID KATEGORI FILTER MODAL (DI PERBAIKI: Menggunakan rounded-xl standar Tailwind) */}
+                {/* GRID KATEGORI FILTER MODAL */}
                 <div>
-                  <label className="text-[11px] font-extrabold text-gray-400 block mb-3">
+                  <label className="text-[11px] font-extrabold text-[#334155] dark:text-[#CBD5E1] block mb-3">
                     {filterTab === 'pengeluaran' ? t('Kategori Pengeluaran', 'Expense Categories') : t('Kategori Pemasukan', 'Income Categories')}
                   </label>
                   <div className="grid grid-cols-3 gap-2 sm:gap-3 group-kategori">
@@ -822,12 +818,12 @@ export default function Transactions({ transactions: propsTransactions, setTrans
                           className={`flex flex-col items-center justify-center gap-1 sm:gap-2 p-2.5 sm:p-3.5 rounded-xl border transition-all duration-200 cursor-pointer group ${
                             isActive 
                               ? 'bg-[#112F58] border-[#112F58] text-white shadow-md scale-[1.02]' 
-                              : 'bg-white dark:bg-slate-800 border-[#112F58] dark:border-[#112F58] hover:bg-slate-50 dark:hover:bg-slate-700'
+                              : 'bg-white dark:bg-slate-800 border-[#CBD5E1] dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700'
                           }`}
                         >
                           <span className="text-xl sm:text-2xl drop-shadow-sm">{cat.icon}</span>
                           <span className={`text-[9px] sm:text-[10px] text-center font-extrabold leading-tight break-words uppercase transition-colors ${
-                            isActive ? 'text-white' : 'text-gray-400 dark:text-gray-500'
+                            isActive ? 'text-white' : 'text-[#334155] dark:text-[#CBD5E1]'
                           }`}>
                             {cat.id}
                           </span>
@@ -838,9 +834,9 @@ export default function Transactions({ transactions: propsTransactions, setTrans
                 </div>
               </div>
               
-              {/* FOOTER (ANTI-NYANGKUT) */}
-              <div className="shrink-0 p-4 sm:p-6 pt-3 sm:pt-4 bg-white flex gap-3 border-t border-gray-100">
-                <button onClick={() => setTempFilter('semua')} className="flex-1 py-3 sm:py-4 bg-gray-100 text-gray-700 hover:bg-gray-200 rounded-xl sm:rounded-2xl font-bold text-base sm:text-lg border-0 cursor-pointer transition-colors">{t('Reset', 'Reset')}</button>
+              {/* FOOTER */}
+              <div className="shrink-0 p-4 sm:p-6 pt-3 sm:pt-4 bg-white dark:bg-slate-900 flex gap-3 border-t border-[#CBD5E1] dark:border-slate-700">
+                <button onClick={() => setTempFilter('semua')} className="flex-1 py-3 sm:py-4 bg-slate-100 dark:bg-slate-800 text-[#0A192F] dark:text-white border border-[#CBD5E1] dark:border-slate-600 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-xl sm:rounded-2xl font-bold text-base sm:text-lg cursor-pointer transition-colors">{t('Reset', 'Reset')}</button>
                 <button onClick={() => { setFilterJenis(tempFilter); setIsFilterModalOpen(false); }} className="flex-1 py-3 sm:py-4 bg-[#112F58] hover:bg-[#0c2240] text-white rounded-xl sm:rounded-2xl font-bold text-base sm:text-lg border-0 cursor-pointer transition-colors shadow-lg">{t('Terapkan', 'Apply')}</button>
               </div>
             </motion.div>
