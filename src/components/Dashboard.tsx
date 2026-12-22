@@ -2017,17 +2017,51 @@ export default function Dashboard({
     return () => clearInterval(streakInterval);
   }, []);
 
-  const renderMarkdown = (text: string) => {
+  const renderMarkdown = (text: string, isAi = true) => {
     if (!text) return { __html: "" };
-    let escaped = text
+    const escaped = text
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;");
-    
-    escaped = escaped.replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>");
-    escaped = escaped.replace(/\*(.*?)\*/g, "<em>$1</em>");
-    escaped = escaped.replace(/\n/g, "<br />");
-    return { __html: escaped };
+
+    const strongClass = isAi
+      ? "font-semibold text-[#112F58] dark:text-white"
+      : "font-semibold text-white";
+
+    const formatInline = (lineContent: string) =>
+      lineContent
+        .replace(/\bRp\.?\s*\d[\d.,]*/gi, '<span class="tabular-nums font-semibold">$&</span>')
+        .replace(/\*\*(.*?)\*\*/g, `<strong class="${strongClass}">$1</strong>`)
+        .replace(/\*(.*?)\*/g, "<em>$1</em>");
+
+    const lines = escaped.split(/\r?\n/);
+    const htmlParts: string[] = [];
+    let bulletBuffer: string[] = [];
+
+    const flushBullets = () => {
+      if (bulletBuffer.length > 0) {
+        htmlParts.push(`<ul class="list-disc pl-4 space-y-1 mb-0">${bulletBuffer.join("")}</ul>`);
+        bulletBuffer = [];
+      }
+    };
+
+    for (const rawLine of lines) {
+      const trimmed = rawLine.trim();
+      if (!trimmed) {
+        flushBullets();
+        continue;
+      }
+      const bulletMatch = rawLine.match(/^\s*(?:[-*•])\s+(.+)$/);
+      if (bulletMatch) {
+        bulletBuffer.push(`<li>${formatInline(bulletMatch[1])}</li>`);
+      } else {
+        flushBullets();
+        htmlParts.push(`<p class="mb-0">${formatInline(trimmed)}</p>`);
+      }
+    }
+    flushBullets();
+
+    return { __html: htmlParts.join("") };
   };
 
   const reloadGoalsAndBudgets = React.useCallback(async () => {
@@ -3611,324 +3645,171 @@ export default function Dashboard({
                   key={i}
                   initial={{ opacity: 0, x: msg.isAi ? -10 : 10 }}
                   animate={{ opacity: 1, x: 0 }}
-                  className={`p-3.5 rounded-2xl shadow-sm ${
+                  className={
                     msg.isAi
-                      ? (darkMode ? "bg-slate-800 border border-slate-700 text-white rounded-tl-none align-self-start" : "bg-white border border-[#CBD5E1] rounded-tl-none text-[#0A192F] align-self-start")
-                      : "bg-[#112F58] rounded-tr-none text-white align-self-end"
-                  }`}
+                      ? "bg-white border border-slate-200 rounded-2xl rounded-tl-sm p-3.5 shadow-sm text-[#0F172A] dark:bg-slate-800 dark:border-slate-700 dark:text-slate-100 self-start"
+                      : "bg-[#112F58] border border-[#112F58] rounded-2xl rounded-tr-sm p-3.5 shadow-sm text-white self-end"
+                  }
                   style={{ maxWidth: "88%" }}
                 >
-                  <div 
-                    className="text-sm sm:text-base mb-0 font-medium leading-relaxed font-sans"
-                    dangerouslySetInnerHTML={renderMarkdown(msg.text)}
+                  {msg.isAi && (
+                    <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 mb-1.5 pb-1.5 border-b border-slate-100 dark:border-slate-700/70">
+                      <span className="inline-flex items-center gap-1 font-semibold text-[#112F58] dark:text-[#B9AB8C]">
+                        <span>✨</span>
+                        <span>MOODUIT AI</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => speakMessage(msg.text, i)}
+                        className={`p-0 border-0 bg-transparent inline-flex items-center gap-1 cursor-pointer text-[11px] font-medium transition-colors ${
+                          speakingMsgIndex === i
+                            ? "text-[#112F58] dark:text-[#B9AB8C] font-semibold"
+                            : "text-slate-500 hover:text-[#112F58] dark:text-slate-400 dark:hover:text-[#B9AB8C]"
+                        }`}
+                        title={speakingMsgIndex === i ? t("Hentikan Suara", "Stop Voice") : t("Dengarkan Suara AI", "Listen to AI Voice")}
+                        style={{ outline: "none" }}
+                      >
+                        {speakingMsgIndex === i ? <VolumeX size={13} /> : <Volume2 size={13} />}
+                        <span>
+                          {speakingMsgIndex === i ? t("Stop", "Stop") : t("Dengarkan", "Listen")}
+                        </span>
+                      </button>
+                    </div>
+                  )}
+
+                  <div
+                    className={
+                      msg.isAi
+                        ? "text-sm leading-relaxed text-[#0F172A] dark:text-slate-100 space-y-1.5 mb-0"
+                        : "text-sm leading-relaxed text-white space-y-1.5 mb-0"
+                    }
+                    dangerouslySetInnerHTML={renderMarkdown(msg.text, msg.isAi)}
                   />
 
-                  {/* KARTU AKSI AI (TAMBAH / EDIT / TRANSFER / KANTONG + TOMBOL UNDO) */}
+                  {/* KARTU HASIL AKSI AI (SERAGAM NAVY/BEIGE + UNDO) */}
                   {msg.executedActions && msg.executedActions.length > 0 && (
-                    <div className="mt-2.5 flex flex-col gap-2">
+                    <div className="flex flex-col">
                       {msg.executedActions.map((act, actIdx) => {
+                        let cardKey = `act_${actIdx}`;
+                        let badgeText = t("Selesai", "Done");
+                        let titleText = t("Aksi Selesai", "Action Completed");
+                        let detailText = "";
+                        let subDetailText = "";
+                        let canUndo = false;
+
                         if (act.action === "transfer" && act.transfer) {
                           const tr = act.transfer;
-                          return (
-                            <div
-                              key={`${tr.id || actIdx}_${actIdx}`}
-                              className={`rounded-xl p-3 border font-sans ${
-                                act.undone
-                                  ? "bg-slate-100 dark:bg-slate-900 border-[#CBD5E1] dark:border-slate-700 text-[#334155] dark:text-[#CBD5E1]"
-                                  : "bg-[#112F58] border-[#1E4885] text-white"
-                              }`}
-                            >
-                              <div className="flex items-start justify-between gap-2">
-                                <div className="flex items-start gap-2 min-w-0">
-                                  <ArrowLeftRight size={16} className={`shrink-0 mt-0.5 ${act.undone ? "text-[#334155] dark:text-[#CBD5E1]" : "text-[#34D399]"}`} />
-                                  <div className="min-w-0">
-                                    <div className="font-bold text-xs sm:text-sm leading-snug">
-                                      {act.undone ? t("Transfer Dibatalkan", "Transfer Undone") : t("Transfer Antar-Dompet", "Wallet Transfer")}
-                                    </div>
-                                    <div className={`text-xs sm:text-sm font-semibold mt-0.5 ${act.undone ? "line-through text-[#334155] dark:text-[#CBD5E1]" : "text-[#34D399]"}`}>
-                                      Rp {Number(tr.amount || 0).toLocaleString("id-ID")}
-                                    </div>
-                                    <div className={`text-xs mt-0.5 font-medium ${act.undone ? "text-[#334155] dark:text-[#CBD5E1]" : "text-[#CBD5E1]"}`}>
-                                      {tr.from_wallet_name} → {tr.to_wallet_name}
-                                    </div>
-                                  </div>
-                                </div>
-                                {!act.undone && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleUndoExecutedAction(i, actIdx)}
-                                    disabled={act.isUndoing}
-                                    className="px-2.5 py-1 rounded-lg bg-[#B9AB8C] hover:bg-[#A69776] text-[#0A192F] font-semibold text-xs border-0 cursor-pointer inline-flex items-center gap-1 shrink-0"
-                                  >
-                                    <RotateCcw size={12} />
-                                    {act.isUndoing ? t("Proses...", "Undoing...") : "Undo"}
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                          );
-                        }
-
-                        if (act.action === "pocket_move" && act.movement) {
+                          cardKey = `${tr.id || actIdx}_${actIdx}`;
+                          badgeText = act.undone ? t("Dibatalkan", "Undone") : t("Transfer", "Transfer");
+                          titleText = act.undone ? t("Transfer Dibatalkan", "Transfer Undone") : t("Transfer Antar-Dompet", "Wallet Transfer");
+                          detailText = `Rp ${Number(tr.amount || 0).toLocaleString("id-ID")}`;
+                          subDetailText = `${tr.from_wallet_name} → ${tr.to_wallet_name}`;
+                          canUndo = !act.undone;
+                        } else if (act.action === "pocket_move" && act.movement) {
                           const mv = act.movement;
                           const isOut = mv.direction === "out";
-                          return (
-                            <div
-                              key={`${mv.id || actIdx}_${actIdx}`}
-                              className={`rounded-xl p-3 border font-sans ${
-                                act.undone
-                                  ? "bg-slate-100 dark:bg-slate-900 border-[#CBD5E1] dark:border-slate-700 text-[#334155] dark:text-[#CBD5E1]"
-                                  : "bg-[#112F58] border-[#1E4885] text-white"
-                              }`}
-                            >
-                              <div className="flex items-start justify-between gap-2">
-                                <div className="flex items-start gap-2 min-w-0">
-                                  <CheckCircle2 size={16} className={`shrink-0 mt-0.5 ${act.undone ? "text-[#334155] dark:text-[#CBD5E1]" : "text-[#B9AB8C]"}`} />
-                                  <div className="min-w-0">
-                                    <div className="font-bold text-xs sm:text-sm leading-snug">
-                                      {act.undone
-                                        ? t("Mutasi Kantong Dibatalkan", "Pocket Move Undone")
-                                        : isOut
-                                        ? t("Tarik dari Kantong", "Withdrawn from Pocket")
-                                        : t("Alokasi ke Kantong", "Allocated to Pocket")}
-                                    </div>
-                                    <div className={`text-xs sm:text-sm font-semibold mt-0.5 ${act.undone ? "line-through text-[#334155] dark:text-[#CBD5E1]" : "text-[#34D399]"}`}>
-                                      Rp {Number(mv.amount || 0).toLocaleString("id-ID")} • {mv.pocket_icon} {mv.pocket_name}
-                                    </div>
-                                    {mv.wallet_name && (
-                                      <div className={`text-xs mt-0.5 font-medium ${act.undone ? "text-[#334155] dark:text-[#CBD5E1]" : "text-[#CBD5E1]"}`}>
-                                        {isOut ? `→ ${mv.wallet_name}` : `← ${mv.wallet_name}`}
-                                      </div>
-                                    )}
-                                  </div>
-                                </div>
-                                {!act.undone && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleUndoExecutedAction(i, actIdx)}
-                                    disabled={act.isUndoing}
-                                    className="px-2.5 py-1 rounded-lg bg-[#B9AB8C] hover:bg-[#A69776] text-[#0A192F] font-semibold text-xs border-0 cursor-pointer inline-flex items-center gap-1 shrink-0"
-                                  >
-                                    <RotateCcw size={12} />
-                                    {act.isUndoing ? t("Proses...", "Undoing...") : "Undo"}
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                          );
-                        }
-
-                        if (act.action === "pocket_create" && act.pocket) {
+                          cardKey = `${mv.id || actIdx}_${actIdx}`;
+                          badgeText = act.undone ? t("Dibatalkan", "Undone") : t("Kantong", "Pocket");
+                          titleText = act.undone
+                            ? t("Mutasi Kantong Dibatalkan", "Pocket Move Undone")
+                            : isOut
+                            ? t("Tarik dari Kantong", "Withdrawn from Pocket")
+                            : t("Alokasi ke Kantong", "Allocated to Pocket");
+                          detailText = `Rp ${Number(mv.amount || 0).toLocaleString("id-ID")} • ${mv.pocket_icon} ${mv.pocket_name}`;
+                          if (mv.wallet_name) subDetailText = isOut ? `→ ${mv.wallet_name}` : `← ${mv.wallet_name}`;
+                          canUndo = !act.undone;
+                        } else if (act.action === "pocket_create" && act.pocket) {
                           const pk = act.pocket;
-                          return (
-                            <div
-                              key={`${pk.id || actIdx}_${actIdx}`}
-                              className={`rounded-xl p-3 border font-sans ${
-                                act.undone
-                                  ? "bg-slate-100 dark:bg-slate-900 border-[#CBD5E1] dark:border-slate-700 text-[#334155] dark:text-[#CBD5E1]"
-                                  : "bg-[#112F58] border-[#1E4885] text-white"
-                              }`}
-                            >
-                              <div className="flex items-start justify-between gap-2">
-                                <div className="flex items-start gap-2 min-w-0">
-                                  <CheckCircle2 size={16} className={`shrink-0 mt-0.5 ${act.undone ? "text-[#334155] dark:text-[#CBD5E1]" : "text-[#34D399]"}`} />
-                                  <div className="min-w-0">
-                                    <div className="font-bold text-xs sm:text-sm leading-snug">
-                                      {act.undone ? t("Kantong Dibatalkan", "Pocket Undone") : t("Kantong Baru Dibuat", "New Pocket Created")}
-                                    </div>
-                                    <div className={`text-xs sm:text-sm font-semibold mt-0.5 ${act.undone ? "line-through text-[#334155] dark:text-[#CBD5E1]" : "text-[#B9AB8C]"}`}>
-                                      {pk.icon} {pk.name}
-                                    </div>
-                                  </div>
-                                </div>
-                                {!act.undone && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleUndoExecutedAction(i, actIdx)}
-                                    disabled={act.isUndoing}
-                                    className="px-2.5 py-1 rounded-lg bg-[#B9AB8C] hover:bg-[#A69776] text-[#0A192F] font-semibold text-xs border-0 cursor-pointer inline-flex items-center gap-1 shrink-0"
-                                  >
-                                    <RotateCcw size={12} />
-                                    {act.isUndoing ? t("Proses...", "Undoing...") : "Undo"}
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                          );
-                        }
-
-                        if ((act.action === "pocket_edit" || act.action === "pocket_delete") && act.pocket) {
+                          cardKey = `${pk.id || actIdx}_${actIdx}`;
+                          badgeText = act.undone ? t("Dibatalkan", "Undone") : t("Kantong Baru", "New Pocket");
+                          titleText = act.undone ? t("Kantong Dibatalkan", "Pocket Undone") : t("Kantong Masa Depan Dibuat", "Future Pocket Created");
+                          detailText = `${pk.icon} ${pk.name}`;
+                          canUndo = !act.undone;
+                        } else if ((act.action === "pocket_edit" || act.action === "pocket_delete") && act.pocket) {
                           const pk = act.pocket;
                           const isDel = act.action === "pocket_delete";
-                          return (
-                            <div
-                              key={`${pk.id || actIdx}_${actIdx}`}
-                              className={`rounded-xl p-3 border font-sans ${
-                                act.undone
-                                  ? "bg-slate-100 dark:bg-slate-900 border-[#CBD5E1] dark:border-slate-700 text-[#334155] dark:text-[#CBD5E1]"
-                                  : "bg-[#112F58] border-[#1E4885] text-white"
-                              }`}
-                            >
-                              <div className="flex items-start justify-between gap-2">
-                                <div className="flex items-start gap-2 min-w-0">
-                                  {isDel ? (
-                                    <Trash2 size={16} className={`shrink-0 mt-0.5 ${act.undone ? "text-[#334155] dark:text-[#CBD5E1]" : "text-[#F87171]"}`} />
-                                  ) : (
-                                    <Pencil size={16} className={`shrink-0 mt-0.5 ${act.undone ? "text-[#334155] dark:text-[#CBD5E1]" : "text-[#B9AB8C]"}`} />
-                                  )}
-                                  <div className="min-w-0">
-                                    <div className="font-bold text-xs sm:text-sm leading-snug">
-                                      {act.undone
-                                        ? t("Dibatalkan (Undo)", "Undone")
-                                        : act.label || (isDel ? t("Kantong Dihapus", "Pocket Deleted") : t("Kantong Diperbarui", "Pocket Updated"))}
-                                    </div>
-                                    <div className={`text-xs sm:text-sm font-semibold mt-0.5 ${act.undone ? "line-through text-[#334155] dark:text-[#CBD5E1]" : "text-[#B9AB8C]"}`}>
-                                      {pk.icon} {pk.name}
-                                    </div>
-                                  </div>
-                                </div>
-                                {!act.undone && (act.action === "pocket_delete" || act.previousData) && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleUndoExecutedAction(i, actIdx)}
-                                    disabled={act.isUndoing}
-                                    className="px-2.5 py-1 rounded-lg bg-[#B9AB8C] hover:bg-[#A69776] text-[#0A192F] font-semibold text-xs border-0 cursor-pointer inline-flex items-center gap-1 shrink-0"
-                                  >
-                                    <RotateCcw size={12} />
-                                    {act.isUndoing ? t("Proses...", "Undoing...") : "Undo"}
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                          );
-                        }
-
-                        if ((act.action === "wallet_create" || act.action === "wallet_edit" || act.action === "wallet_delete") && act.wallet) {
+                          cardKey = `${pk.id || actIdx}_${actIdx}`;
+                          badgeText = act.undone ? t("Dibatalkan", "Undone") : isDel ? t("Dihapus", "Deleted") : t("Diperbarui", "Updated");
+                          titleText = act.undone
+                            ? t("Dibatalkan (Undo)", "Undone")
+                            : act.label || (isDel ? t("Kantong Dihapus", "Pocket Deleted") : t("Kantong Diperbarui", "Pocket Updated"));
+                          detailText = `${pk.icon} ${pk.name}`;
+                          canUndo = !act.undone && Boolean(isDel || act.previousData);
+                        } else if ((act.action === "wallet_create" || act.action === "wallet_edit" || act.action === "wallet_delete") && act.wallet) {
                           const wl = act.wallet;
                           const isDel = act.action === "wallet_delete";
                           const isCreate = act.action === "wallet_create";
-                          return (
-                            <div
-                              key={`${wl.id || actIdx}_${actIdx}`}
-                              className={`rounded-xl p-3 border font-sans ${
-                                act.undone
-                                  ? "bg-slate-100 dark:bg-slate-900 border-[#CBD5E1] dark:border-slate-700 text-[#334155] dark:text-[#CBD5E1]"
-                                  : "bg-[#112F58] border-[#1E4885] text-white"
-                              }`}
-                            >
-                              <div className="flex items-start justify-between gap-2">
-                                <div className="flex items-start gap-2 min-w-0">
-                                  {isDel ? (
-                                    <Trash2 size={16} className={`shrink-0 mt-0.5 ${act.undone ? "text-[#334155] dark:text-[#CBD5E1]" : "text-[#F87171]"}`} />
-                                  ) : isCreate ? (
-                                    <CheckCircle2 size={16} className={`shrink-0 mt-0.5 ${act.undone ? "text-[#334155] dark:text-[#CBD5E1]" : "text-[#34D399]"}`} />
-                                  ) : (
-                                    <Pencil size={16} className={`shrink-0 mt-0.5 ${act.undone ? "text-[#334155] dark:text-[#CBD5E1]" : "text-[#B9AB8C]"}`} />
-                                  )}
-                                  <div className="min-w-0">
-                                    <div className="font-bold text-xs sm:text-sm leading-snug">
-                                      {act.undone
-                                        ? t("Dibatalkan (Undo)", "Undone")
-                                        : act.label ||
-                                          (isDel
-                                            ? t("Dompet Dihapus", "Wallet Deleted")
-                                            : isCreate
-                                            ? t("Dompet Baru Dibuat", "New Wallet Created")
-                                            : t("Dompet Diperbarui", "Wallet Updated"))}
-                                    </div>
-                                    <div className={`text-xs sm:text-sm font-semibold mt-0.5 ${act.undone ? "line-through text-[#334155] dark:text-[#CBD5E1]" : "text-[#B9AB8C]"}`}>
-                                      {wl.name} • Rp {Number(wl.current_balance ?? wl.initial_balance ?? 0).toLocaleString("id-ID")}
-                                    </div>
-                                  </div>
-                                </div>
-                                {!act.undone && (isCreate || isDel || act.previousData) && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleUndoExecutedAction(i, actIdx)}
-                                    disabled={act.isUndoing}
-                                    className="px-2.5 py-1 rounded-lg bg-[#B9AB8C] hover:bg-[#A69776] text-[#0A192F] font-semibold text-xs border-0 cursor-pointer inline-flex items-center gap-1 shrink-0"
-                                  >
-                                    <RotateCcw size={12} />
-                                    {act.isUndoing ? t("Proses...", "Undoing...") : "Undo"}
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                          );
+                          cardKey = `${wl.id || actIdx}_${actIdx}`;
+                          badgeText = act.undone ? t("Dibatalkan", "Undone") : isDel ? t("Dihapus", "Deleted") : isCreate ? t("Dompet Baru", "New Wallet") : t("Diperbarui", "Updated");
+                          titleText = act.undone
+                            ? t("Dibatalkan (Undo)", "Undone")
+                            : act.label || (isDel ? t("Dompet Dihapus", "Wallet Deleted") : isCreate ? t("Dompet Baru Dibuat", "New Wallet Created") : t("Dompet Diperbarui", "Wallet Updated"));
+                          detailText = `${wl.name} • Rp ${Number(wl.current_balance ?? wl.initial_balance ?? 0).toLocaleString("id-ID")}`;
+                          canUndo = !act.undone && Boolean(isCreate || isDel || act.previousData);
+                        } else if (act.action === "target_update" || act.action === "budget_update") {
+                          cardKey = `${act.action}_${actIdx}`;
+                          badgeText = act.action === "budget_update" ? t("Budget", "Budget") : t("Target", "Target");
+                          titleText =
+                            act.label ||
+                            (act.action === "budget_update"
+                              ? t("Smart Budget Diperbarui", "Smart Budget Updated")
+                              : t("Target Impian Diperbarui", "Dream Target Updated"));
+                          if (act.target?.price) {
+                            detailText = `${act.target.name} • Rp ${Number(act.target.price).toLocaleString("id-ID")}`;
+                          } else if (act.budget?.total_income !== undefined) {
+                            detailText = `${t("Anggaran", "Budget")}: Rp ${Number(act.budget.total_income || 0).toLocaleString("id-ID")}`;
+                          }
+                        } else if (act.transaction) {
+                          const tx = act.transaction;
+                          const isIncome = tx?.jenis === "pemasukan";
+                          cardKey = `${tx?.id || actIdx}_${actIdx}`;
+                          badgeText = act.undone ? t("Dibatalkan", "Undone") : act.action === "edit" ? t("Diubah", "Edited") : t("Tercatat", "Recorded");
+                          titleText = act.undone
+                            ? t("Dibatalkan (Undo)", "Undone")
+                            : act.action === "edit"
+                            ? t("Transaksi Diperbarui", "Transaction Updated")
+                            : t("Transaksi Tercatat", "Transaction Recorded");
+                          detailText = `${isIncome ? "+" : "-"} Rp ${Number(tx?.nominal || 0).toLocaleString("id-ID")} • ${tx?.kategori}`;
+                          subDetailText = `${tx?.catatan || ""} (${tx?.tanggal || ""})${tx?.wallet_name ? ` • ${tx.wallet_name}` : ""}`.trim();
+                          canUndo = !act.undone;
+                        } else {
+                          return null;
                         }
 
-                        if (act.action === "target_update" || act.action === "budget_update") {
-                          return (
-                            <div
-                              key={`${act.action}_${actIdx}`}
-                              className="rounded-xl p-3 border font-sans bg-[#112F58] border-[#1E4885] text-white"
-                            >
-                              <div className="flex items-start gap-2 min-w-0">
-                                <CheckCircle2 size={16} className="shrink-0 mt-0.5 text-[#34D399]" />
-                                <div className="min-w-0">
-                                  <div className="font-bold text-xs sm:text-sm leading-snug">
-                                    {act.label ||
-                                      (act.action === "budget_update"
-                                        ? t("Smart Budget Diperbarui", "Smart Budget Updated")
-                                        : t("Target Impian Diperbarui", "Dream Target Updated"))}
-                                  </div>
-                                  {act.target?.price ? (
-                                    <div className="text-xs sm:text-sm font-semibold mt-0.5 text-[#B9AB8C]">
-                                      {act.target.name} • Rp {Number(act.target.price).toLocaleString("id-ID")}
-                                    </div>
-                                  ) : act.budget?.total_income !== undefined ? (
-                                    <div className="text-xs sm:text-sm font-semibold mt-0.5 text-[#B9AB8C]">
-                                      {t("Anggaran", "Budget")}: Rp {Number(act.budget.total_income || 0).toLocaleString("id-ID")}
-                                    </div>
-                                  ) : null}
-                                </div>
-                              </div>
-                            </div>
-                          );
-                        }
-
-                        const tx = act.transaction;
-                        if (!tx) return null;
-                        const isIncome = tx?.jenis === "pemasukan";
                         return (
                           <div
-                            key={`${tx?.id || actIdx}_${actIdx}`}
-                            className={`rounded-xl p-3 border font-sans ${
+                            key={cardKey}
+                            className={`bg-slate-50 border border-slate-200 border-l-4 ${
                               act.undone
-                                ? "bg-slate-100 dark:bg-slate-900 border-[#CBD5E1] dark:border-slate-700 text-[#334155] dark:text-[#CBD5E1]"
-                                : "bg-[#112F58] border-[#1E4885] text-white"
-                            }`}
+                                ? "border-l-slate-400 dark:border-l-slate-500 opacity-80"
+                                : "border-l-[#112F58] dark:border-l-[#B9AB8C]"
+                            } rounded-xl p-3 mt-2.5 dark:bg-slate-900/80 dark:border-slate-700 font-sans`}
                           >
                             <div className="flex items-start justify-between gap-2">
-                              <div className="flex items-start gap-2 min-w-0">
-                                {act.action === "edit" ? (
-                                  <Pencil size={16} className={`shrink-0 mt-0.5 ${act.undone ? "text-[#334155] dark:text-[#CBD5E1]" : "text-[#B9AB8C]"}`} />
-                                ) : (
-                                  <CheckCircle2 size={16} className={`shrink-0 mt-0.5 ${act.undone ? "text-[#334155] dark:text-[#CBD5E1]" : "text-[#34D399]"}`} />
-                                )}
-                                <div className="min-w-0">
-                                  <div className="font-bold text-xs sm:text-sm leading-snug">
-                                    {act.undone
-                                      ? t("Dibatalkan (Undo)", "Undone")
-                                      : act.action === "edit"
-                                      ? t("Transaksi Diperbarui", "Transaction Updated")
-                                      : t("Transaksi Tercatat", "Transaction Recorded")}
-                                  </div>
-                                  <div className={`text-xs sm:text-sm font-semibold mt-0.5 ${act.undone ? "line-through text-[#334155] dark:text-[#CBD5E1]" : isIncome ? "text-[#34D399]" : "text-[#B9AB8C]"}`}>
-                                    {isIncome ? "+" : "-"} Rp {Number(tx?.nominal || 0).toLocaleString("id-ID")} • {tx?.kategori}
-                                  </div>
-                                  <div className={`text-xs mt-0.5 font-medium ${act.undone ? "text-[#334155] dark:text-[#CBD5E1]" : "text-[#CBD5E1]"}`}>
-                                    {tx?.catatan} ({tx?.tanggal}){tx?.wallet_name ? ` • ${tx.wallet_name}` : ""}
-                                  </div>
+                              <div className="min-w-0 flex-1">
+                                <span className="inline-block bg-[#112F58] dark:bg-[#B9AB8C] text-white dark:text-[#0A192F] text-[10px] font-semibold px-2 py-0.5 rounded-full">
+                                  {badgeText}
+                                </span>
+                                <div className="text-xs font-semibold text-[#112F58] dark:text-white leading-snug mt-1">
+                                  {titleText}
                                 </div>
+                                {detailText && (
+                                  <div className={`text-xs text-slate-600 dark:text-slate-300 mt-0.5 tabular-nums font-medium ${act.undone ? "line-through" : ""}`}>
+                                    {detailText}
+                                  </div>
+                                )}
+                                {subDetailText && (
+                                  <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                                    {subDetailText}
+                                  </div>
+                                )}
                               </div>
-
-                              {!act.undone && (
+                              {canUndo && (
                                 <button
                                   type="button"
                                   onClick={() => handleUndoExecutedAction(i, actIdx)}
                                   disabled={act.isUndoing}
-                                  className="px-2.5 py-1 rounded-lg bg-[#B9AB8C] hover:bg-[#A69776] text-[#0A192F] font-semibold text-xs border-0 cursor-pointer inline-flex items-center gap-1 shrink-0"
+                                  className="bg-[#B9AB8C] hover:bg-[#A69776] text-[#0A192F] text-xs font-semibold px-2.5 py-1 rounded-lg border-0 cursor-pointer inline-flex items-center gap-1 shrink-0 transition-colors"
                                 >
                                   <RotateCcw size={12} />
                                   {act.isUndoing ? t("Proses...", "Undoing...") : "Undo"}
@@ -3941,46 +3822,57 @@ export default function Dashboard({
                     </div>
                   )}
 
-                  {/* KARTU KONFIRMASI HAPUS TRANSAKSI */}
+                  {/* KARTU KONFIRMASI HAPUS TRANSAKSI (SERAGAM NAVY/BEIGE) */}
                   {msg.pendingDeletes && msg.pendingDeletes.length > 0 && (
-                    <div className="mt-2.5 flex flex-col gap-2">
+                    <div className="flex flex-col">
                       {msg.pendingDeletes.map((delItem, delIdx) => {
                         const tx = delItem.transaction;
                         const isIncome = tx?.jenis === "pemasukan";
+                        const isConfirmed = delItem.status === "confirmed";
+                        const isCancelled = delItem.status === "cancelled";
                         return (
                           <div
                             key={`${tx?.id || delIdx}_${delIdx}`}
-                            className="rounded-xl p-3 border-2 border-[#B91C1C] dark:border-[#F87171] bg-red-50 dark:bg-[#0F172A] text-[#0A192F] dark:text-white font-sans"
+                            className={`bg-slate-50 border border-slate-200 border-l-4 ${
+                              isConfirmed
+                                ? "border-l-[#112F58] dark:border-l-[#B9AB8C]"
+                                : isCancelled
+                                ? "border-l-slate-400 dark:border-l-slate-500 opacity-80"
+                                : "border-l-[#B9AB8C] dark:border-l-[#B9AB8C]"
+                            } rounded-xl p-3 mt-2.5 dark:bg-slate-900/80 dark:border-slate-700 font-sans`}
                           >
-                            <div className="flex items-start gap-2 mb-2">
-                              <AlertTriangle size={17} className="text-[#B91C1C] dark:text-[#F87171] shrink-0 mt-0.5" />
+                            <div className="flex items-start justify-between gap-2">
                               <div className="min-w-0 flex-1">
-                                <div className="font-bold text-xs sm:text-sm text-[#B91C1C] dark:text-[#F87171]">
-                                  {delItem.status === "confirmed"
+                                <span className="inline-block bg-[#112F58] dark:bg-[#B9AB8C] text-white dark:text-[#0A192F] text-[10px] font-semibold px-2 py-0.5 rounded-full">
+                                  {isConfirmed
+                                    ? t("Selesai", "Done")
+                                    : isCancelled
+                                    ? t("Dibatalkan", "Cancelled")
+                                    : t("Konfirmasi", "Confirm")}
+                                </span>
+                                <div className="text-xs font-semibold text-[#112F58] dark:text-white mt-1 leading-snug">
+                                  {isConfirmed
                                     ? t("Transaksi Dihapus", "Transaction Deleted")
-                                    : delItem.status === "cancelled"
+                                    : isCancelled
                                     ? t("Penghapusan Dibatalkan", "Deletion Cancelled")
                                     : t("Konfirmasi Hapus Transaksi?", "Confirm Delete Transaction?")}
                                 </div>
-                                <div className="text-xs sm:text-sm font-bold text-[#0A192F] dark:text-white mt-0.5">
-                                  {tx?.catatan || tx?.kategori} •{" "}
-                                  <span className={isIncome ? "text-[#047857] dark:text-[#34D399]" : "text-[#B91C1C] dark:text-[#F87171]"}>
-                                    {isIncome ? "+" : "-"} Rp {Number(tx?.nominal || 0).toLocaleString("id-ID")}
-                                  </span>
+                                <div className="text-xs text-slate-600 dark:text-slate-300 mt-0.5 tabular-nums font-medium">
+                                  {tx?.catatan || tx?.kategori} • {isIncome ? "+" : "-"} Rp {Number(tx?.nominal || 0).toLocaleString("id-ID")}
                                 </div>
-                                <div className="text-xs font-medium text-[#334155] dark:text-[#CBD5E1] mt-0.5">
+                                <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                                   {tx?.kategori} • {tx?.tanggal}
                                 </div>
                               </div>
                             </div>
 
                             {delItem.status === "pending" && (
-                              <div className="flex gap-2 mt-2">
+                              <div className="flex items-center gap-2 mt-2.5">
                                 <button
                                   type="button"
                                   disabled={delItem.isProcessing}
                                   onClick={() => handleConfirmDeleteAction(i, delIdx, true)}
-                                  className="flex-1 py-1.5 px-3 rounded-lg bg-[#B91C1C] hover:bg-red-800 text-white font-semibold text-xs border-0 cursor-pointer"
+                                  className="bg-[#112F58] hover:bg-[#0A192F] text-white text-xs font-semibold px-3 py-1.5 rounded-lg border-0 cursor-pointer disabled:opacity-60 transition-colors"
                                 >
                                   {delItem.isProcessing
                                     ? t("Menghapus...", "Deleting...")
@@ -3990,7 +3882,7 @@ export default function Dashboard({
                                   type="button"
                                   disabled={delItem.isProcessing}
                                   onClick={() => handleConfirmDeleteAction(i, delIdx, false)}
-                                  className="flex-1 py-1.5 px-3 rounded-lg bg-white dark:bg-slate-800 text-[#0A192F] dark:text-white border border-[#CBD5E1] dark:border-slate-600 font-semibold text-xs cursor-pointer"
+                                  className="bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:border-slate-600 dark:text-slate-200 text-xs font-medium px-3 py-1.5 rounded-lg cursor-pointer disabled:opacity-60 transition-colors"
                                 >
                                   {t("Batal", "Cancel")}
                                 </button>
@@ -4002,32 +3894,32 @@ export default function Dashboard({
                     </div>
                   )}
 
-                  {/* KARTU KONFIRMASI RESET & HAPUS MASSAL (1-STEP UNDO SNAPSHOT) */}
+                  {/* KARTU KONFIRMASI & HASIL RESET / HAPUS MASSAL (SERAGAM NAVY/BEIGE + UNDO) */}
                   {msg.pendingBulkActions && msg.pendingBulkActions.length > 0 && (
-                    <div className="mt-2.5 flex flex-col gap-2">
+                    <div className="flex flex-col">
                       {msg.pendingBulkActions.map((bulk, bulkIdx) => {
                         if (bulk.status === "confirmed") {
                           return (
                             <div
                               key={`${bulk.id || bulkIdx}_${bulkIdx}`}
-                              className={`rounded-xl p-3 border font-sans ${
+                              className={`bg-slate-50 border border-slate-200 border-l-4 ${
                                 bulk.undone
-                                  ? "bg-slate-100 dark:bg-slate-900 border-[#CBD5E1] dark:border-slate-700 text-[#334155] dark:text-[#CBD5E1]"
-                                  : "bg-[#112F58] border-[#1E4885] text-white"
-                              }`}
+                                  ? "border-l-slate-400 dark:border-l-slate-500 opacity-80"
+                                  : "border-l-[#112F58] dark:border-l-[#B9AB8C]"
+                              } rounded-xl p-3 mt-2.5 dark:bg-slate-900/80 dark:border-slate-700 font-sans`}
                             >
                               <div className="flex items-start justify-between gap-2">
-                                <div className="flex items-start gap-2 min-w-0">
-                                  <CheckCircle2 size={16} className={`shrink-0 mt-0.5 ${bulk.undone ? "text-[#334155] dark:text-[#CBD5E1]" : "text-[#34D399]"}`} />
-                                  <div className="min-w-0">
-                                    <div className="font-bold text-xs sm:text-sm leading-snug">
-                                      {bulk.undone
-                                        ? t("Data Berhasil Dipulihkan (Undo)", "Data Restored (Undo)")
-                                        : t("Reset & Hapus Massal Selesai", "Bulk Reset Completed")}
-                                    </div>
-                                    <div className={`text-xs mt-0.5 font-medium ${bulk.undone ? "line-through text-[#334155] dark:text-[#CBD5E1]" : "text-[#CBD5E1]"}`}>
-                                      {bulk.summary || bulk.description}
-                                    </div>
+                                <div className="min-w-0 flex-1">
+                                  <span className="inline-block bg-[#112F58] dark:bg-[#B9AB8C] text-white dark:text-[#0A192F] text-[10px] font-semibold px-2 py-0.5 rounded-full">
+                                    {bulk.undone ? t("Dipulihkan", "Restored") : t("Selesai", "Completed")}
+                                  </span>
+                                  <div className="text-xs font-semibold text-[#112F58] dark:text-white leading-snug mt-1">
+                                    {bulk.undone
+                                      ? t("Data Berhasil Dipulihkan (Undo)", "Data Restored (Undo)")
+                                      : t("Reset & Hapus Massal Selesai", "Bulk Reset Completed")}
+                                  </div>
+                                  <div className={`text-xs text-slate-600 dark:text-slate-300 mt-0.5 ${bulk.undone ? "line-through" : ""}`}>
+                                    {bulk.summary || bulk.description}
                                   </div>
                                 </div>
                                 {!bulk.undone && bulk.snapshotId && (
@@ -4035,7 +3927,7 @@ export default function Dashboard({
                                     type="button"
                                     onClick={() => handleUndoBulkAction(i, bulkIdx)}
                                     disabled={bulk.isUndoing}
-                                    className="px-2.5 py-1 rounded-lg bg-[#B9AB8C] hover:bg-[#A69776] text-[#0A192F] font-semibold text-xs border-0 cursor-pointer inline-flex items-center gap-1 shrink-0"
+                                    className="bg-[#B9AB8C] hover:bg-[#A69776] text-[#0A192F] text-xs font-semibold px-2.5 py-1 rounded-lg border-0 cursor-pointer inline-flex items-center gap-1 shrink-0 transition-colors"
                                   >
                                     <RotateCcw size={12} />
                                     {bulk.isUndoing ? t("Memulihkan...", "Restoring...") : "Undo"}
@@ -4046,49 +3938,37 @@ export default function Dashboard({
                           );
                         }
 
+                        const isCancelled = bulk.status === "cancelled";
                         return (
                           <div
                             key={`${bulk.id || bulkIdx}_${bulkIdx}`}
-                            className={`rounded-xl p-3 border-2 font-sans ${
-                              bulk.status === "cancelled"
-                                ? "bg-slate-100 dark:bg-slate-900 border-[#CBD5E1] dark:border-slate-700 text-[#334155] dark:text-[#CBD5E1]"
-                                : "border-[#B91C1C] dark:border-[#F87171] bg-red-50 dark:bg-[#0F172A] text-[#0A192F] dark:text-white"
-                            }`}
+                            className={`bg-slate-50 border border-slate-200 border-l-4 ${
+                              isCancelled
+                                ? "border-l-slate-400 dark:border-l-slate-500 opacity-80"
+                                : "border-l-[#B9AB8C] dark:border-l-[#B9AB8C]"
+                            } rounded-xl p-3 mt-2.5 dark:bg-slate-900/80 dark:border-slate-700 font-sans`}
                           >
-                            <div className="flex items-start gap-2 mb-2">
-                              <AlertTriangle
-                                size={17}
-                                className={`shrink-0 mt-0.5 ${
-                                  bulk.status === "cancelled"
-                                    ? "text-[#334155] dark:text-[#CBD5E1]"
-                                    : "text-[#B91C1C] dark:text-[#F87171]"
-                                }`}
-                              />
-                              <div className="min-w-0 flex-1">
-                                <div
-                                  className={`font-bold text-xs sm:text-sm ${
-                                    bulk.status === "cancelled"
-                                      ? "text-[#334155] dark:text-[#CBD5E1]"
-                                      : "text-[#B91C1C] dark:text-[#F87171]"
-                                  }`}
-                                >
-                                  {bulk.status === "cancelled"
-                                    ? t("Aksi Massal Dibatalkan", "Bulk Action Cancelled")
-                                    : bulk.title}
-                                </div>
-                                <div className="text-xs font-medium text-[#334155] dark:text-[#CBD5E1] mt-0.5">
-                                  {bulk.description}
-                                </div>
+                            <div className="min-w-0">
+                              <span className="inline-block bg-[#112F58] dark:bg-[#B9AB8C] text-white dark:text-[#0A192F] text-[10px] font-semibold px-2 py-0.5 rounded-full">
+                                {isCancelled ? t("Dibatalkan", "Cancelled") : t("Konfirmasi", "Confirm")}
+                              </span>
+                              <div className="text-xs font-semibold text-[#112F58] dark:text-white mt-1 leading-snug">
+                                {isCancelled
+                                  ? t("Aksi Massal Dibatalkan", "Bulk Action Cancelled")
+                                  : bulk.title}
+                              </div>
+                              <div className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+                                {bulk.description}
                               </div>
                             </div>
 
                             {bulk.status === "pending" && (
-                              <div className="flex gap-2 mt-2">
+                              <div className="flex items-center gap-2 mt-2.5">
                                 <button
                                   type="button"
                                   disabled={bulk.isProcessing}
                                   onClick={() => handleConfirmBulkAction(i, bulkIdx, true)}
-                                  className="flex-1 py-2 px-3 rounded-lg bg-[#B91C1C] hover:bg-red-800 text-white font-semibold text-xs border-0 cursor-pointer"
+                                  className="bg-[#112F58] hover:bg-[#0A192F] text-white text-xs font-semibold px-3 py-1.5 rounded-lg border-0 cursor-pointer disabled:opacity-60 transition-colors"
                                 >
                                   {bulk.isProcessing
                                     ? t("Memproses...", "Processing...")
@@ -4098,7 +3978,7 @@ export default function Dashboard({
                                   type="button"
                                   disabled={bulk.isProcessing}
                                   onClick={() => handleConfirmBulkAction(i, bulkIdx, false)}
-                                  className="py-2 px-3 rounded-lg bg-white dark:bg-slate-800 text-[#0A192F] dark:text-white border border-[#CBD5E1] dark:border-slate-600 font-semibold text-xs cursor-pointer"
+                                  className="bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:border-slate-600 dark:text-slate-200 text-xs font-medium px-3 py-1.5 rounded-lg cursor-pointer disabled:opacity-60 transition-colors"
                                 >
                                   {t("Batal", "Cancel")}
                                 </button>
@@ -4107,31 +3987,6 @@ export default function Dashboard({
                           </div>
                         );
                       })}
-                    </div>
-                  )}
-
-                  {msg.isAi && (
-                    <div className="flex justify-between items-center mt-2.5 pt-2 border-t border-[#CBD5E1] dark:border-slate-700 bg-transparent">
-                      <span className="inline-flex items-center gap-1.5 text-xs text-[#334155] dark:text-[#CBD5E1] font-sans font-bold">
-                        <Sparkles size={13} className="text-[#112F58] dark:text-[#B9AB8C] shrink-0" />
-                        <span>MOODUIT AI</span>
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => speakMessage(msg.text, i)}
-                        className={`p-1 px-2 rounded-full transition-all flex items-center gap-1 border-0 cursor-pointer bg-transparent ${
-                          speakingMsgIndex === i 
-                            ? "text-[#B91C1C] dark:text-[#F87171] font-bold" 
-                            : "text-[#0A192F] dark:text-[#CBD5E1]"
-                        }`}
-                        title={speakingMsgIndex === i ? t("Hentikan Suara", "Stop Voice") : t("Dengarkan Suara AI", "Listen to AI Voice")}
-                        style={{ outline: "none" }}
-                      >
-                        {speakingMsgIndex === i ? <VolumeX size={14} /> : <Volume2 size={14} />}
-                        <span className="text-xs font-bold">
-                          {speakingMsgIndex === i ? (language === "id" ? "Stop" : "Stop") : (language === "id" ? "Dengarkan" : "Listen")}
-                        </span>
-                      </button>
                     </div>
                   )}
                 </motion.div>

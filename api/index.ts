@@ -3223,7 +3223,7 @@ app.post("/api/chat", async (req, res) => {
       `6. reset_all_finances: untuk perintah reset total/massal (misal "reset semua uang dan hapus semua dompet & kantong", "mulai dari nol", "kosongkan semua data keuangan"). Alat ini TIDAK menghapus langsung — backend membuat kartu konfirmasi cepat ("Ya, Reset & Hapus Semua" / "Batal") dengan snapshot Undo 1 klik. JANGAN klaim data sudah terhapus sebelum user menekan tombol konfirmasi!\n` +
       `7. get_wallets & get_financial_summary: untuk membaca saldo, rincian kategori, dan analisa akurat dari database.\n` +
       `8. Jika user meminta saran pembelian barang konsumtif, hitung persentase harga terhadap Saldo Aktif saat ini. Beri teguran santai jika > 10% saldo aktif.\n` +
-      `9. Jawab singkat, jelas, natural, dan akurat sesuai hasil tool.`;
+      `9. GAYA JAWABAN WAJIB RINGKAS & LANGSUNG KE INTI: Jawab singkat, padat, tanpa basa-basi panjang. Gunakan poin (` + "`- ...`" + `) dan tebal (` + "`**teks**`" + `) untuk rincian atau angka penting. Jika user memberi perintah gabungan atau ada typo ringan (mis. "kanntong", "masa depan", "dompet", "riset"), deteksi SELURUH target dalam kalimat tersebut dan eksekusi semuanya sekaligus (untuk hapus/reset massal gunakan reset_all_finances dengan flag spesifik sesuai target user).`;
 
     const aiTools = [
       {
@@ -3395,7 +3395,39 @@ app.post("/api/chat", async (req, res) => {
       );
     };
 
+    const buildBulkSummaryParts = (payload: any) => {
+      const parts: string[] = [];
+      if (payload.deleteTransactions) parts.push(language === "en" ? "all transactions" : "semua transaksi");
+      if (payload.deleteWallets) parts.push(language === "en" ? "all Active Wallets" : "semua Dompet Aktif");
+      else if (payload.resetWalletBalances) parts.push(language === "en" ? "reset wallet balances to Rp 0" : "reset saldo semua dompet ke Rp 0");
+      if (payload.deletePockets) parts.push(language === "en" ? "all Future Pockets" : "semua Kantong Masa Depan");
+      else if (payload.resetPocketBalances) parts.push(language === "en" ? "reset pocket balances to Rp 0" : "reset saldo semua kantong ke Rp 0");
+      if (payload.deleteGoals) parts.push(language === "en" ? "all Dream Targets" : "semua Target Impian");
+      if (payload.resetBudgets) parts.push(language === "en" ? "Smart Budget" : "Smart Budget");
+      return parts;
+    };
+
     const queueBulkConfirmation = (title: string, description: string, payload: any) => {
+      if (pendingBulkActions.length > 0) {
+        const existing = pendingBulkActions[0];
+        const mergedPayload = { ...(existing.payload || {}), ...(payload || {}) };
+        if (mergedPayload.deleteWallets) delete mergedPayload.resetWalletBalances;
+        if (mergedPayload.deletePockets) delete mergedPayload.resetPocketBalances;
+        existing.payload = mergedPayload;
+        const parts = buildBulkSummaryParts(mergedPayload);
+        existing.title = language === "en" ? "Confirm Bulk Action?" : "Konfirmasi Reset & Hapus?";
+        existing.description =
+          parts.length > 0
+            ? language === "en"
+              ? `Will process: ${parts.join(", ")} (1-click Undo snapshot saved).`
+              : `Akan memproses: ${parts.join(", ")} (snapshot Undo 1 klik disiapkan).`
+            : description;
+        return {
+          status: "confirmation_required",
+          message: "Aksi massal digabungkan dan menunggu konfirmasi user pada kartu konfirmasi di chat.",
+          bulkAction: existing,
+        };
+      }
       const item = {
         id: `bulk_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`,
         title,
@@ -4008,28 +4040,42 @@ app.post("/api/chat", async (req, res) => {
 
       // 6. reset_all_finances (always routes to fast confirmation card with 1-step Undo snapshot)
       if (callName === "reset_all_finances") {
-        const payload = {
-          deleteTransactions: args.delete_transactions !== false,
-          deleteWallets: args.delete_wallets !== false,
-          resetWalletBalances: Boolean(args.reset_wallet_balances),
-          deletePockets: args.delete_pockets !== false,
-          resetPocketBalances: Boolean(args.reset_pocket_balances),
-          deleteGoals: Boolean(args.delete_targets),
-          resetBudgets: Boolean(args.reset_budgets),
-        };
-        const items: string[] = [];
-        if (payload.deleteTransactions) items.push(language === "en" ? "all transactions" : "semua transaksi");
-        if (payload.deleteWallets) items.push(language === "en" ? "all Active Wallets" : "semua Dompet Aktif");
-        else if (payload.resetWalletBalances) items.push(language === "en" ? "reset wallet balances to Rp 0" : "reset saldo dompet ke Rp 0");
-        if (payload.deletePockets) items.push(language === "en" ? "all Future Pockets" : "semua Kantong Masa Depan");
-        else if (payload.resetPocketBalances) items.push(language === "en" ? "reset pocket balances to Rp 0" : "reset saldo kantong ke Rp 0");
-        if (payload.deleteGoals) items.push(language === "en" ? "all Dream Targets" : "semua Target Impian");
-        if (payload.resetBudgets) items.push(language === "en" ? "Smart Budget" : "Smart Budget");
+        const hasAnyExplicitFlag = [
+          "delete_transactions",
+          "delete_wallets",
+          "reset_wallet_balances",
+          "delete_pockets",
+          "reset_pocket_balances",
+          "delete_targets",
+          "reset_budgets",
+        ].some((k) => args[k] !== undefined);
+
+        const payload = hasAnyExplicitFlag
+          ? {
+              deleteTransactions: Boolean(args.delete_transactions),
+              deleteWallets: Boolean(args.delete_wallets),
+              resetWalletBalances: Boolean(args.reset_wallet_balances),
+              deletePockets: Boolean(args.delete_pockets),
+              resetPocketBalances: Boolean(args.reset_pocket_balances),
+              deleteGoals: Boolean(args.delete_targets),
+              resetBudgets: Boolean(args.reset_budgets),
+            }
+          : {
+              deleteTransactions: true,
+              deleteWallets: true,
+              resetWalletBalances: false,
+              deletePockets: true,
+              resetPocketBalances: false,
+              deleteGoals: false,
+              resetBudgets: false,
+            };
+
+        const items = buildBulkSummaryParts(payload);
 
         return queueBulkConfirmation(
-          language === "en" ? "Confirm Full Financial Reset?" : "Konfirmasi Reset & Hapus Semua?",
+          language === "en" ? "Confirm Full Financial Reset?" : "Konfirmasi Reset & Hapus?",
           String(args.summary || (items.length > 0
-            ? (language === "en" ? `Will reset/delete: ${items.join(", ")}.` : `Akan mereset/menghapus: ${items.join(", ")}.`)
+            ? (language === "en" ? `Will reset/delete: ${items.join(", ")}.` : `Akan memproses: ${items.join(", ")}.`)
             : (language === "en" ? "Selected financial data will be reset." : "Data keuangan terpilih akan direset."))),
           payload
         );
@@ -4139,34 +4185,136 @@ app.post("/api/chat", async (req, res) => {
       return { error: `Tool tidak dikenal: ${callName}` };
     };
 
+    // Typo-tolerant combined bulk intent parser
+    const damerauLevenshtein = (a: string, b: string): number => {
+      if (a === b) return 0;
+      const al = a.length;
+      const bl = b.length;
+      if (Math.abs(al - bl) > 2) return 99;
+      const dp: number[][] = Array.from({ length: al + 1 }, () => Array(bl + 1).fill(0));
+      for (let i = 0; i <= al; i++) dp[i][0] = i;
+      for (let j = 0; j <= bl; j++) dp[0][j] = j;
+      for (let i = 1; i <= al; i++) {
+        for (let j = 1; j <= bl; j++) {
+          const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+          dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
+          if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+            dp[i][j] = Math.min(dp[i][j], dp[i - 2][j - 2] + 1);
+          }
+        }
+      }
+      return dp[al][bl];
+    };
+
+    const normalizeTypoWord = (w: string) => w.replace(/([a-z])\1+/g, "$1");
+
+    const hasFuzzyToken = (tokens: string[], candidates: string[]) => {
+      for (const rawTok of tokens) {
+        if (!rawTok) continue;
+        const collapsed = normalizeTypoWord(rawTok);
+        for (const cand of candidates) {
+          if (rawTok === cand || collapsed === cand) return true;
+          if (cand.length >= 4 && rawTok.length >= 3) {
+            if (damerauLevenshtein(rawTok, cand) <= 1 || damerauLevenshtein(collapsed, cand) <= 1) {
+              return true;
+            }
+          }
+        }
+      }
+      return false;
+    };
+
+    const extractCombinedBulkFlags = (rawMessage: string): { isFullReset: boolean; bulkFlags: Record<string, boolean> } => {
+      const cleaned = String(rawMessage || "")
+        .toLowerCase()
+        .replace(/[^a-z0-9\s,&+]/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (!cleaned) return { isFullReset: false, bulkFlags: {} };
+
+      const allTokens = cleaned.split(/[\s,&+]+/).filter(Boolean);
+      const hasBulkQuantifier = hasFuzzyToken(allTokens, ["semua", "semuanya", "seluruh", "all", "total", "habis"]);
+      const hasGlobalDelete = hasFuzzyToken(allTokens, ["hapus", "delete", "buang", "bersihkan", "kosongkan", "musnahkan"]);
+      const hasGlobalReset = hasFuzzyToken(allTokens, ["reset", "riset", "nolkan", "set0"]);
+
+      if (!hasBulkQuantifier && !(/^reset\s+(total|semua|all)$/i.test(cleaned))) {
+        return { isFullReset: false, bulkFlags: {} };
+      }
+      if (!hasGlobalDelete && !hasGlobalReset) {
+        return { isFullReset: false, bulkFlags: {} };
+      }
+
+      const isFullFinances =
+        hasFuzzyToken(allTokens, ["keuangan", "finansial", "finance", "akun"]) ||
+        (/^reset\s+(total|semua|all)$/i.test(cleaned)) ||
+        ((hasGlobalDelete || hasGlobalReset) && hasFuzzyToken(allTokens, ["data"]) && hasBulkQuantifier);
+
+      if (isFullFinances) {
+        return {
+          isFullReset: true,
+          bulkFlags: {
+            deleteTransactions: true,
+            deleteWallets: true,
+            deletePockets: true,
+            deleteGoals: true,
+            resetBudgets: true,
+          },
+        };
+      }
+
+      const clauses = cleaned.split(/(?:\s+(?:dan|serta|sama|plus|&|\+)\s+|,)/).map((c) => c.trim()).filter(Boolean);
+      let activeVerb: "delete" | "reset" = hasGlobalDelete ? "delete" : "reset";
+      const bulkFlags: Record<string, boolean> = {};
+
+      for (const clause of clauses) {
+        const cTokens = clause.split(/\s+/).filter(Boolean);
+        const clauseDelete = hasFuzzyToken(cTokens, ["hapus", "delete", "buang", "bersihkan", "kosongkan", "musnahkan"]);
+        const clauseReset = hasFuzzyToken(cTokens, ["reset", "riset", "nolkan"]);
+        if (clauseDelete) activeVerb = "delete";
+        else if (clauseReset) activeVerb = "reset";
+
+        const hasSaldo = hasFuzzyToken(cTokens, ["saldo", "balance", "uang", "duit"]);
+        const hasWalletTarget = hasFuzzyToken(cTokens, ["dompet", "wallet", "rekening"]);
+        const hasPocketTarget =
+          hasFuzzyToken(cTokens, ["kantong", "pocket", "masadepan"]) ||
+          (/\bmasa\s*depan\b/i.test(clause) || /\bmssa?\s*dpan\b/i.test(clause));
+        const hasTxTarget = hasFuzzyToken(cTokens, ["transaksi", "transaction", "riwayat", "pengeluaran", "pemasukan", "mutasi"]);
+        const hasTargetImpian = hasFuzzyToken(cTokens, ["target", "impian", "wishlist", "goal"]);
+        const hasBudgetTarget = hasFuzzyToken(cTokens, ["budget", "anggaran"]);
+
+        if (hasWalletTarget) {
+          if (activeVerb === "reset" || (hasSaldo && !clauseDelete)) {
+            if (!bulkFlags.deleteWallets) bulkFlags.resetWalletBalances = true;
+          } else {
+            bulkFlags.deleteWallets = true;
+            delete bulkFlags.resetWalletBalances;
+          }
+        }
+        if (hasPocketTarget) {
+          if (activeVerb === "reset" || (hasSaldo && !clauseDelete)) {
+            if (!bulkFlags.deletePockets) bulkFlags.resetPocketBalances = true;
+          } else {
+            bulkFlags.deletePockets = true;
+            delete bulkFlags.resetPocketBalances;
+          }
+        }
+        if (hasTxTarget) bulkFlags.deleteTransactions = true;
+        if (hasTargetImpian) bulkFlags.deleteGoals = true;
+        if (hasBudgetTarget) bulkFlags.resetBudgets = true;
+      }
+
+      return { isFullReset: false, bulkFlags };
+    };
+
     // Local deterministic command parser for CRUD, transfers, and bulk resets
     const tryExecuteLocalCommand = async (rawMessage: string): Promise<{ handled: boolean; reply: string }> => {
       const msg = String(rawMessage || "").trim();
       const lower = msg.toLowerCase();
       if (!msg) return { handled: false, reply: "" };
 
-      const isDeleteAllWallets =
-        /(hapus|delete|buang|bersihkan|kosongkan)\s+(semua|all|seluruh)\s+(dompet|wallet|rekening)/i.test(lower);
-      const isResetAllWalletBalances =
-        /(reset|nolkan|kosongkan|set\s*0)\s+(semua|all|seluruh)?\s*(saldo)\s+(semua|all|seluruh)?\s*(dompet|wallet)/i.test(lower) ||
-        /(reset|nolkan)\s+(semua|all|seluruh)\s+(saldo\s+)?(dompet|wallet)/i.test(lower);
-      const isDeleteAllPockets =
-        /(hapus|delete|buang|bersihkan|kosongkan)\s+(semua|all|seluruh)\s+(kantong|pocket)/i.test(lower);
-      const isResetAllPocketBalances =
-        /(reset|nolkan|kosongkan|set\s*0)\s+(semua|all|seluruh)?\s*(saldo)\s+(semua|all|seluruh)?\s*(kantong|pocket)/i.test(lower) ||
-        /(reset|nolkan)\s+(semua|all|seluruh)\s+(saldo\s+)?(kantong|pocket)/i.test(lower);
-      const isDeleteAllTx =
-        /(hapus|delete|buang|bersihkan|kosongkan)\s+(semua|all|seluruh)\s+(transaksi|transaction|riwayat|pengeluaran|pemasukan)/i.test(lower);
-      const isDeleteAllTargets =
-        /(hapus|delete|buang|bersihkan)\s+(semua|all|seluruh)\s+(target|impian|wishlist|goal)/i.test(lower);
-      const isResetBudget =
-        /(reset|hapus|kosongkan)\s+(semua\s+)?(smart\s+)?(budget|anggaran)/i.test(lower);
-      const isResetAllFinances =
-        /(reset|hapus|bersihkan|kosongkan)\s+(semua|all|seluruh|total)\s+(data|keuangan|finansial|finance|akun)/i.test(lower) ||
-        /^reset\s+(total|semua|all)$/i.test(lower);
+      const { isFullReset, bulkFlags } = extractCombinedBulkFlags(msg);
 
-      // 1. Combined or single bulk reset/delete commands (route to confirmation card + 1-step Undo snapshot)
-      if (isResetAllFinances) {
+      if (isFullReset) {
         await executeToolCall("reset_all_finances", {
           delete_transactions: true,
           delete_wallets: true,
@@ -4177,34 +4325,25 @@ app.post("/api/chat", async (req, res) => {
         return {
           handled: true,
           reply: language === "en"
-            ? "Ready! Please confirm the full financial reset on the card below (includes 1-click Undo snapshot)."
-            : "Siap! Silakan konfirmasi reset & hapus seluruh data keuangan pada kartu di bawah ini (tersedia snapshot Undo 1 klik).",
+            ? "Ready! Confirm the full reset on the card below (includes 1-click Undo)."
+            : "Siap! Silakan konfirmasi reset penuh pada kartu di bawah (tersedia Undo 1 klik).",
         };
       }
 
-      const bulkFlags: Record<string, boolean> = {};
-      const bulkLabels: string[] = [];
-      if (isDeleteAllTx) { bulkFlags.deleteTransactions = true; bulkLabels.push(language === "en" ? "all transactions" : "semua transaksi"); }
-      if (isDeleteAllWallets) { bulkFlags.deleteWallets = true; bulkLabels.push(language === "en" ? "all Active Wallets" : "semua Dompet Aktif"); }
-      else if (isResetAllWalletBalances) { bulkFlags.resetWalletBalances = true; bulkLabels.push(language === "en" ? "reset all wallet balances to Rp 0" : "reset saldo semua dompet ke Rp 0"); }
-      if (isDeleteAllPockets) { bulkFlags.deletePockets = true; bulkLabels.push(language === "en" ? "all Future Pockets" : "semua Kantong Masa Depan"); }
-      else if (isResetAllPocketBalances) { bulkFlags.resetPocketBalances = true; bulkLabels.push(language === "en" ? "reset all pocket balances to Rp 0" : "reset saldo semua kantong ke Rp 0"); }
-      if (isDeleteAllTargets) { bulkFlags.deleteGoals = true; bulkLabels.push(language === "en" ? "all Dream Targets" : "semua Target Impian"); }
-      if (isResetBudget) { bulkFlags.resetBudgets = true; bulkLabels.push(language === "en" ? "Smart Budget" : "pengaturan Budget"); }
-
+      const bulkLabels = buildBulkSummaryParts(bulkFlags);
       if (bulkLabels.length > 0) {
         queueBulkConfirmation(
           language === "en" ? "Confirm Reset / Delete?" : "Konfirmasi Reset & Hapus?",
           language === "en"
-            ? `Will execute: ${bulkLabels.join(", ")} (1-click Undo snapshot saved).`
+            ? `Will process: ${bulkLabels.join(", ")} (1-click Undo snapshot saved).`
             : `Akan memproses: ${bulkLabels.join(", ")} (snapshot Undo 1 klik disiapkan).`,
           bulkFlags
         );
         return {
           handled: true,
           reply: language === "en"
-            ? `Got it! Please confirm on the card below to process: ${bulkLabels.join(", ")}.`
-            : `Siap! Silakan tekan konfirmasi pada kartu di bawah untuk memproses: ${bulkLabels.join(", ")}.`,
+            ? `Ready! Confirm below to process:\n${bulkLabels.map((l) => `- **${l}**`).join("\n")}`
+            : `Siap! Konfirmasi pada kartu di bawah untuk memproses:\n${bulkLabels.map((l) => `- **${l}**`).join("\n")}`,
         };
       }
 
@@ -4435,15 +4574,25 @@ app.post("/api/chat", async (req, res) => {
       runningInput = [...runningInput, ...steps, ...resultSteps];
     }
 
+    // Ensure combined bulk commands with mild typos always include all mentioned targets even if Gemini missed one
+    const detectedCombined = extractCombinedBulkFlags(lastUserMessage);
+    if (Object.keys(detectedCombined.bulkFlags).length > 0 && pendingBulkActions.length > 0) {
+      queueBulkConfirmation(
+        pendingBulkActions[0].title,
+        pendingBulkActions[0].description,
+        detectedCombined.bulkFlags
+      );
+    }
+
     if (!finalReply) {
       if (pendingBulkActions.length > 0) {
         finalReply = language === "en"
           ? "Please confirm the bulk reset action on the card below."
-          : "Silakan konfirmasi aksi reset/hapus massal pada kartu di bawah ini ya.";
+          : "Silakan konfirmasi aksi reset/hapus massal pada kartu di bawah ini.";
       } else if (pendingDeletes.length > 0) {
-        finalReply = "Silakan konfirmasi penghapusan transaksi pada kartu di bawah ini ya.";
+        finalReply = "Silakan konfirmasi penghapusan transaksi pada kartu di bawah ini.";
       } else if (executedActions.length > 0) {
-        finalReply = `Sip! ${executedActions.length} aksi sudah diproses ke database kamu.`;
+        finalReply = `Sip! **${executedActions.length} aksi** sudah diproses ke database kamu.`;
       } else {
         finalReply = "Ada yang bisa saya bantu lagi seputar keuanganmu?";
       }
