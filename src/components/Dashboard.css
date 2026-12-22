@@ -380,12 +380,10 @@
 .mooduit-chat-close {
   text-decoration: none !important;
   outline: none !important;
-  transition: opacity 0.2s ease-in-out !important;
 }
 
 .mooduit-chat-close:hover {
   text-decoration: none !important;
-  color: #B9AB8C !important;
 }
 
 .mooduit-chat-input-wrapper {

@@ -327,7 +327,15 @@ export default function Scanner({ onNavigate, transactions, setTransactions, wal
             style={{ maxWidth: '420px' }}
           >
             <div className="d-flex align-items-center justify-content-between mb-4 w-100 px-2">
-              <button className="btn bg-white dark:bg-slate-800 border border-[#CBD5E1] dark:border-slate-700 text-[#0A192F] dark:text-white rounded-circle shadow-sm p-2" onClick={() => onNavigate('dashboard')}><X size={20}/></button>
+              <button
+                type="button"
+                aria-label="Tutup"
+                className="w-9 h-9 p-0 bg-transparent border-0 text-slate-500 dark:text-slate-300 rounded-full transition-all duration-200 hover:scale-105 active:scale-95 hover:bg-red-50 hover:text-red-600 active:bg-red-100 active:text-red-700 dark:hover:bg-red-950/60 dark:hover:text-red-400 cursor-pointer flex items-center justify-center shrink-0"
+                style={{ borderRadius: '9999px' }}
+                onClick={() => onNavigate('dashboard')}
+              >
+                <X size={20} strokeWidth={2.2} />
+              </button>
               <h4 className="fw-800 text-[#0A192F] dark:text-white mb-0">Scan Transaksi</h4>
               <div style={{ width: '36px' }}></div>
             </div>

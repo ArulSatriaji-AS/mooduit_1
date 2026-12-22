@@ -208,11 +208,12 @@ export const BirthdayModal: React.FC<BirthdayModalProps> = ({
                 </div>
                 <button
                   onClick={onClose}
-                  className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-white/20 bg-white/10 text-white transition hover:bg-white/20"
+                  className="w-8 h-8 p-0 bg-transparent border-0 text-slate-300 dark:text-slate-300 rounded-full transition-all duration-200 hover:scale-105 active:scale-95 hover:bg-red-50 hover:text-red-600 active:bg-red-100 active:text-red-700 dark:hover:bg-red-950/60 dark:hover:text-red-400 cursor-pointer flex items-center justify-center shrink-0"
+                  style={{ borderRadius: '9999px' }}
                   type="button"
                   aria-label={t('Tutup', 'Close')}
                 >
-                  <X size={17} strokeWidth={2.5} />
+                  <X size={18} strokeWidth={2.2} />
                 </button>
               </div>
 

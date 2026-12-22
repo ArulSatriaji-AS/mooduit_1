@@ -772,9 +772,10 @@ export default function Settings({ onLogout, monthlyResetSettings, onMonthlyRese
                                 type="button"
                                 onClick={() => setIsResetCalendarOpen(false)}
                                 aria-label={t("Tutup kalender", "Close calendar")}
-                                className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-700 text-[#0A192F] dark:text-white border-0 flex items-center justify-center cursor-pointer hover:bg-slate-200 dark:hover:bg-slate-600 p-0 shrink-0"
+                                className="w-8 h-8 p-0 bg-transparent border-0 text-slate-500 dark:text-slate-300 rounded-full transition-all duration-200 hover:scale-105 active:scale-95 hover:bg-red-50 hover:text-red-600 active:bg-red-100 active:text-red-700 dark:hover:bg-red-950/60 dark:hover:text-red-400 cursor-pointer flex items-center justify-center shrink-0"
+                                style={{ borderRadius: "9999px" }}
                               >
-                                <X size={16} />
+                                <X size={18} strokeWidth={2.2} />
                               </button>
                             </div>
 
@@ -1083,21 +1084,13 @@ export default function Settings({ onLogout, monthlyResetSettings, onMonthlyRese
                   </p>
                 </div>
                 <button 
+                  type="button"
+                  aria-label={t("Tutup", "Close")}
                   onClick={() => setIsAvatarModalOpen(false)}
-                  style={{
-                    width: '32px',
-                    height: '32px',
-                    borderRadius: '50%',
-                    backgroundColor: '#f1f5f9',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    border: 'none',
-                    cursor: 'pointer'
-                  }}
-                  className="dark:bg-slate-700 text-slate-500 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-600 transition-colors"
+                  style={{ borderRadius: '9999px' }}
+                  className="w-8 h-8 p-0 bg-transparent border-0 text-slate-500 dark:text-slate-300 rounded-full transition-all duration-200 hover:scale-105 active:scale-95 hover:bg-red-50 hover:text-red-600 active:bg-red-100 active:text-red-700 dark:hover:bg-red-950/60 dark:hover:text-red-400 cursor-pointer flex items-center justify-center shrink-0"
                 >
-                  ✕
+                  <X size={18} strokeWidth={2.2} />
                 </button>
               </div>
 
@@ -1170,10 +1163,12 @@ export default function Settings({ onLogout, monthlyResetSettings, onMonthlyRese
                 </h3>
                 <button 
                   onClick={() => setIsPrivacyModalOpen(false)}
-                  className="security-modal-close"
+                  className="w-8 h-8 p-0 bg-transparent border-0 text-slate-500 dark:text-slate-300 rounded-full transition-all duration-200 hover:scale-105 active:scale-95 hover:bg-red-50 hover:text-red-600 active:bg-red-100 active:text-red-700 dark:hover:bg-red-950/60 dark:hover:text-red-400 cursor-pointer flex items-center justify-center shrink-0"
+                  style={{ borderRadius: '9999px' }}
+                  aria-label={t("Tutup", "Close")}
                   type="button"
                 >
-                  ✕
+                  <X size={18} strokeWidth={2.2} />
                 </button>
               </div>
 
@@ -1264,10 +1259,12 @@ export default function Settings({ onLogout, monthlyResetSettings, onMonthlyRese
                 </h3>
                 <button 
                   onClick={() => setIsSecurityModalOpen(false)}
-                  className="security-modal-close"
+                  className="w-8 h-8 p-0 bg-transparent border-0 text-slate-500 dark:text-slate-300 rounded-full transition-all duration-200 hover:scale-105 active:scale-95 hover:bg-red-50 hover:text-red-600 active:bg-red-100 active:text-red-700 dark:hover:bg-red-950/60 dark:hover:text-red-400 cursor-pointer flex items-center justify-center shrink-0"
+                  style={{ borderRadius: '9999px' }}
+                  aria-label={t("Tutup", "Close")}
                   type="button"
                 >
-                  ✕
+                  <X size={18} strokeWidth={2.2} />
                 </button>
               </div>
 
@@ -1505,11 +1502,12 @@ export default function Settings({ onLogout, monthlyResetSettings, onMonthlyRese
                 </div>
                 <button 
                   onClick={() => setIsGuideModalOpen(false)}
-                  className="security-modal-close"
+                  className="w-8 h-8 p-0 bg-transparent border-0 text-slate-500 dark:text-slate-300 rounded-full transition-all duration-200 hover:scale-105 active:scale-95 hover:bg-red-50 hover:text-red-600 active:bg-red-100 active:text-red-700 dark:hover:bg-red-950/60 dark:hover:text-red-400 cursor-pointer flex items-center justify-center shrink-0"
+                  style={{ borderRadius: '9999px' }}
                   type="button"
-                  aria-label="Close"
+                  aria-label={t("Tutup", "Close")}
                 >
-                  <X size={18} />
+                  <X size={18} strokeWidth={2.2} />
                 </button>
               </div>
 
@@ -1618,10 +1616,12 @@ export default function Settings({ onLogout, monthlyResetSettings, onMonthlyRese
                 </div>
                 <button
                   onClick={() => !isSavingCycle && setIsResetConfirmModalOpen(false)}
-                  className="security-modal-close"
+                  className="w-8 h-8 p-0 bg-transparent border-0 text-slate-500 dark:text-slate-300 rounded-full transition-all duration-200 hover:scale-105 active:scale-95 hover:bg-red-50 hover:text-red-600 active:bg-red-100 active:text-red-700 dark:hover:bg-red-950/60 dark:hover:text-red-400 cursor-pointer flex items-center justify-center shrink-0"
+                  style={{ borderRadius: '9999px' }}
+                  aria-label={t("Tutup", "Close")}
                   type="button"
                 >
-                  ✕
+                  <X size={18} strokeWidth={2.2} />
                 </button>
               </div>
 

@@ -423,6 +423,7 @@ export default function Auth({ onAuth, onClose, initialMode = 'login', onDemoLog
 
           {/* Symmetrical Close (X) Button */}
           <button
+            type="button"
             onClick={(e) => {
               e.preventDefault();
               if (onClose) {
@@ -431,32 +432,34 @@ export default function Auth({ onAuth, onClose, initialMode = 'login', onDemoLog
                 window.history.back();
               }
             }}
-            className="auth-close-btn"
+            className="w-9 h-9 p-0 bg-transparent border-0 text-slate-500 dark:text-slate-300 rounded-full transition-all duration-200 hover:scale-105 active:scale-95 hover:bg-red-50 hover:text-red-600 active:bg-red-100 active:text-red-700 dark:hover:bg-red-950/60 dark:hover:text-red-400 cursor-pointer flex items-center justify-center shrink-0"
+            style={{ borderRadius: "9999px" }}
+            aria-label={t("Tutup", "Close")}
             title={t("Tutup", "Close")}
           >
-            <X size={18} />
+            <X size={18} strokeWidth={2.2} />
           </button>
         </div>
 
         <div className="text-center mb-4">
           <h2 className="fw-bold text-[#0A192F] dark:text-white mb-1">
             {isLogin ? (
-              t('Masuk Sekarang 👀', 'Log In Now 👀')
+              t('Selamat Datang Kembali', 'Welcome Back')
             ) : (
-              t('Daftar Sekarang ✨', 'Register Now ✨')
+              t('Mulai Atur Keuanganmu', 'Start Managing Your Finances')
             )}
           </h2>
           {isLogin ? (
             <p className="auth-subtitle">
               {language === 'id' 
-                ? 'Kelola keuanganmu lagi dengan lebih tenang bersama MOODUIT.' 
-                : 'Manage your finances with peace of mind with MOODUIT.'}
+                ? 'Masuk untuk lanjut pantau dompet dan anggaranmu.' 
+                : 'Sign in to keep tracking your wallets and budgets.'}
             </p>
           ) : (
             <p className="auth-subtitle">
               {language === 'id' 
-                ? 'Buat akun dan mulai kelola keuanganmu dengan lebih tenang.' 
-                : 'Create an account and start managing your finances with peace of mind.'}
+                ? 'Buat akun MOODUIT gratis dan catat arus uang lebih rapi.' 
+                : 'Create a free MOODUIT account and track your cash flow neatly.'}
             </p>
           )}
         </div>
@@ -580,7 +583,7 @@ export default function Auth({ onAuth, onClose, initialMode = 'login', onDemoLog
                 {isLogin ? t('Sedang masuk...', 'Logging in...') : t('Membuat akun...', 'Creating account...')}
               </span>
             ) : (
-              isLogin ? t('Masuk Sekarang', 'Log In Now') : t('Daftar Sekarang', 'Register Now')
+              isLogin ? t('Masuk', 'Sign In') : t('Daftar Akun', 'Create Account')
             )}
           </button>
         </form>
@@ -643,7 +646,7 @@ export default function Auth({ onAuth, onClose, initialMode = 'login', onDemoLog
               className="p-0 fw-bold text-[#112F58] hover:text-[#0c2240] dark:text-[#B9AB8C] dark:hover:text-white border-0 bg-transparent cursor-pointer transition-colors disabled:opacity-50"
               onClick={() => setIsLogin(!isLogin)}
             >
-              {isLogin ? t('Daftar Sekarang', 'Register Now') : t('Masuk Sekarang', 'Log In Now')}
+              {isLogin ? t('Daftar sekarang', 'Sign up now') : t('Masuk di sini', 'Sign in here')}
             </button>
           </p>
         </div>
@@ -662,14 +665,17 @@ export default function Auth({ onAuth, onClose, initialMode = 'login', onDemoLog
                 {language === 'id' ? 'Atur Ulang Kata Sandi' : 'Reset Password'}
               </h4>
               <button 
+                type="button"
+                aria-label={t("Tutup", "Close")}
                 onClick={() => {
                   setIsForgotModalOpen(false);
                   setForgotStatus('idle');
                   setForgotEmail('');
                 }} 
-                className="auth-modal-close-btn text-[#334155] dark:text-[#CBD5E1] hover:text-[#0A192F] dark:hover:text-white"
+                className="w-8 h-8 p-0 bg-transparent border-0 text-slate-500 dark:text-slate-300 rounded-full transition-all duration-200 hover:scale-105 active:scale-95 hover:bg-red-50 hover:text-red-600 active:bg-red-100 active:text-red-700 dark:hover:bg-red-950/60 dark:hover:text-red-400 cursor-pointer flex items-center justify-center shrink-0"
+                style={{ borderRadius: "9999px" }}
               >
-                <X size={20} />
+                <X size={18} strokeWidth={2.2} />
               </button>
             </div>
 

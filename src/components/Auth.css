@@ -123,25 +123,25 @@
 }
 
 .auth-close-btn {
-  background-color: #f1f5f9;
+  background-color: transparent;
   color: #64748b;
 }
 
 .auth-close-btn:hover {
-  background-color: #e2e8f0;
+  background-color: #fef2f2;
   color: #dc2626;
-  transform: rotate(90deg);
+  transform: scale(1.05);
 }
 
 .dark .auth-close-btn {
-  background-color: #1e293b;
-  color: #94a3b8;
+  background-color: transparent;
+  color: #cbd5e1;
 }
 
 .dark .auth-close-btn:hover {
-  background-color: #334155;
-  color: #ef4444;
-  transform: rotate(90deg);
+  background-color: rgba(69, 10, 10, 0.6);
+  color: #f87171;
+  transform: scale(1.05);
 }
 
 .auth-subtitle {
@@ -375,12 +375,32 @@
 }
 
 .auth-modal-close-btn {
+  width: 2rem;
+  height: 2rem;
+  border-radius: 9999px;
   background: transparent;
   border: none;
   cursor: pointer;
   display: flex;
   align-items: center;
-  transition: color 0.2s;
+  justify-content: center;
+  color: #64748b;
+  transition: all 0.2s ease;
+}
+
+.auth-modal-close-btn:hover {
+  background-color: #fef2f2;
+  color: #dc2626;
+  transform: scale(1.05);
+}
+
+.dark .auth-modal-close-btn {
+  color: #cbd5e1;
+}
+
+.dark .auth-modal-close-btn:hover {
+  background-color: rgba(69, 10, 10, 0.6);
+  color: #f87171;
 }
 
 /* MOODUIT TOAST NOTIFICATION STYLING */

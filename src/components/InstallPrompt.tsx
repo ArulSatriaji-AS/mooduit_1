@@ -67,11 +67,12 @@ export default function InstallPrompt() {
 
           <button
             onClick={handleDismiss}
-            className="absolute right-3 top-3.5 flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border-0 bg-slate-100 text-slate-500 transition-colors hover:bg-slate-200 hover:text-[#112F58]"
+            className="absolute right-3 top-3.5 w-8 h-8 p-0 bg-transparent border-0 text-slate-500 dark:text-slate-300 rounded-full transition-all duration-200 hover:scale-105 active:scale-95 hover:bg-red-50 hover:text-red-600 active:bg-red-100 active:text-red-700 dark:hover:bg-red-950/60 dark:hover:text-red-400 cursor-pointer flex items-center justify-center shrink-0"
+            style={{ borderRadius: '9999px' }}
             aria-label={language === 'id' ? 'Tutup' : 'Close'}
             type="button"
           >
-            <X size={17} />
+            <X size={18} strokeWidth={2.2} />
           </button>
 
           <div className="p-4 sm:p-5">

@@ -2914,7 +2914,7 @@ export default function Dashboard({
               <button
                 type="button"
                 onClick={() => openTransferModal()}
-                className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-[#CBD5E1] dark:border-slate-600 text-[#0A192F] dark:text-white font-semibold text-xs sm:text-sm inline-flex items-center gap-1.5 hover:bg-slate-50 dark:hover:bg-slate-700 transition-all cursor-pointer shadow-sm"
+                className="hidden md:inline-flex px-3 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-[#CBD5E1] dark:border-slate-600 text-[#0A192F] dark:text-white font-semibold text-xs sm:text-sm items-center gap-1.5 hover:bg-slate-50 dark:hover:bg-slate-700 transition-all cursor-pointer shadow-sm"
               >
                 <ArrowLeftRight size={14} />
                 <span>{t("Transfer", "Transfer")}</span>
@@ -3619,7 +3619,7 @@ export default function Dashboard({
             animate={{ y: 0, opacity: 1, scale: 1 }}
             exit={isMobile ? { y: "100%" } : { opacity: 0, scale: 0.9, y: 50 }}
             transition={{ type: "spring", damping: 25, stiffness: 220 }}
-            className="fixed inset-0 md:fixed md:inset-auto md:bottom-20 md:right-8 md:w-[420px] md:h-[620px] bg-white dark:bg-slate-900 md:rounded-3xl shadow-2xl md:border border-[#CBD5E1] dark:border-slate-700 z-[99999] flex flex-col resize overflow-hidden min-w-[320px] min-h-[400px] max-w-[600px] max-h-[820px]"
+            className="fixed inset-0 md:inset-auto md:bottom-20 md:right-8 w-full md:w-[420px] flex flex-col h-[100dvh] md:h-[560px] max-h-[100dvh] overflow-hidden bg-white dark:bg-slate-900 md:rounded-3xl shadow-2xl md:border border-[#CBD5E1] dark:border-slate-700 z-[99999]"
           >
             {/* HEADER CHAT */}
             <div className="bg-[#112F58] p-4 flex justify-between items-center text-white shrink-0 mooduit-chat-header">
@@ -3631,23 +3631,24 @@ export default function Dashboard({
               </div>
               <button 
                 type="button"
+                aria-label={t("Tutup chat AI", "Close AI chat")}
                 onClick={() => {
                   if ("speechSynthesis" in window) {
                     window.speechSynthesis.cancel();
                   }
                   setIsChatOpen(false);
                 }} 
-                className="btn btn-link text-white text-xl p-2 cursor-pointer border-0 shadow-none leading-none d-flex align-items-center justify-content-center mooduit-chat-close"
-                style={{ padding: '8px', background: 'transparent', outline: 'none' }}
+                className="w-8 h-8 p-0 bg-transparent border-0 text-slate-200 dark:text-slate-300 rounded-full transition-all duration-200 hover:scale-105 active:scale-95 hover:bg-red-50 hover:text-red-600 active:bg-red-100 active:text-red-700 dark:hover:bg-red-950/60 dark:hover:text-red-400 cursor-pointer flex items-center justify-center shrink-0 mooduit-chat-close"
+                style={{ borderRadius: "9999px" }}
               >
-                ✕
+                <X size={18} strokeWidth={2.2} />
               </button>
             </div>
 
             {/* AREA OBROLAN */}
             <div 
               ref={chatScrollRef}
-              className="flex-1 overflow-y-auto overflow-x-hidden p-4 flex flex-col gap-3 bg-slate-100 dark:bg-slate-950"
+              className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain p-4 flex flex-col gap-3 bg-slate-100 dark:bg-slate-950"
             >
               {messages.map((msg, i) => (
                 <motion.div
@@ -4151,15 +4152,15 @@ export default function Dashboard({
                 </h3>
                 <button
                   type="button"
-                  className="border-0 bg-transparent d-flex align-items-center justify-content-center p-2"
-                  style={{ color: darkMode ? "#ffffff" : "#112F58", borderRadius: "9999px" }}
+                  className="w-9 h-9 p-0 bg-transparent border-0 text-slate-500 dark:text-slate-300 rounded-full transition-all duration-200 hover:scale-105 active:scale-95 hover:bg-red-50 hover:text-red-600 active:bg-red-100 active:text-red-700 dark:hover:bg-red-950/60 dark:hover:text-red-400 cursor-pointer flex items-center justify-center shrink-0"
+                  style={{ borderRadius: "9999px" }}
                   aria-label={t("Tutup popup edit target", "Close edit target popup")}
                   onClick={() => {
                     setIsEditModalOpen(false);
                     setEditTargetId(null);
                   }}
                 >
-                  <X size={22} strokeWidth={2.5} />
+                  <X size={20} strokeWidth={2.3} />
                 </button>
               </div>
 
@@ -4253,9 +4254,10 @@ export default function Dashboard({
                 disabled={isDeletingTarget}
                 onClick={() => setTargetToDelete(null)}
                 aria-label={t("Tutup konfirmasi hapus", "Close delete confirmation")}
-                className="absolute right-4 top-4 flex h-9 w-9 items-center justify-center rounded-full border-0 bg-transparent text-[#0A192F] dark:text-white cursor-pointer disabled:cursor-not-allowed"
+                className="absolute right-4 top-4 w-9 h-9 p-0 bg-transparent border-0 text-slate-500 dark:text-slate-300 rounded-full transition-all duration-200 hover:scale-105 active:scale-95 hover:bg-red-50 hover:text-red-600 active:bg-red-100 active:text-red-700 dark:hover:bg-red-950/60 dark:hover:text-red-400 cursor-pointer flex items-center justify-center shrink-0 disabled:cursor-not-allowed"
+                style={{ borderRadius: "9999px" }}
               >
-                <X size={20} strokeWidth={2.4} />
+                <X size={20} strokeWidth={2.3} />
               </button>
 
               <div className="px-5 pb-6 pt-7 text-center sm:px-7">
@@ -4470,7 +4472,7 @@ export default function Dashboard({
                 </h3>
                 <button
                   type="button"
-                  className="border-0 bg-transparent d-flex align-items-center justify-content-center p-2 text-[#0A192F] dark:text-white"
+                  className="w-9 h-9 p-0 bg-transparent border-0 text-slate-500 dark:text-slate-300 rounded-full transition-all duration-200 hover:scale-105 active:scale-95 hover:bg-red-50 hover:text-red-600 active:bg-red-100 active:text-red-700 dark:hover:bg-red-950/60 dark:hover:text-red-400 cursor-pointer flex items-center justify-center shrink-0 disabled:cursor-not-allowed"
                   style={{ borderRadius: "9999px" }}
                   aria-label={t("Tutup popup cicilan", "Close installment popup")}
                   onClick={() => {
@@ -4478,7 +4480,7 @@ export default function Dashboard({
                   }}
                   disabled={isSavingInstallment}
                 >
-                  <X size={22} strokeWidth={2.5} />
+                  <X size={20} strokeWidth={2.3} />
                 </button>
               </div>
 
@@ -4550,7 +4552,11 @@ export default function Dashboard({
                 </motion.div>
               </div>
               <h3 className="fw-800 text-[#0A192F] dark:text-white text-2xl mb-1">
-                {streakIncreasedToday ? t("Streak Bertambah! 🔥", "Streak Increased! 🔥") : t("Streak Menyala! 🔥", "Streak is Glowing! 🔥")}
+                {streakCount === 1
+                  ? t("Streak Dimulai! 🔥", "Streak Started! 🔥")
+                  : streakIncreasedToday
+                  ? t("Streak Bertambah! 🔥", "Streak Increased! 🔥")
+                  : t("Streak Menyala! 🔥", "Streak is Glowing! 🔥")}
               </h3>
               <div
                 className="inline-block px-4 py-1.5 font-extrabold rounded-full text-sm mb-3"
@@ -4569,7 +4575,12 @@ export default function Dashboard({
                 className="text-sm sm:text-base font-bold mb-0 leading-relaxed italic transition-colors"
                 style={{ color: darkMode ? '#ffffff' : '#0A192F' }}
               >
-                {isMotivationLoading ? (
+                {streakCount === 1 ? (
+                  t(
+                    "Langkah awal yang bagus! Catatan pertamamu hari ini resmi menyalakan streak. Yuk lanjutkan besok!",
+                    "Great first step! Your first log today officially started your streak. Keep it going tomorrow!"
+                  )
+                ) : isMotivationLoading ? (
                   <span className="italic animate-pulse" style={{ color: darkMode ? '#CBD5E1' : '#334155' }}>
                     {t("Menyiapkan motivasi khusus dari AI...", "Preparing AI motivation...")}
                   </span>
@@ -4613,9 +4624,10 @@ export default function Dashboard({
                   type="button"
                   aria-label={t("Tutup", "Close")}
                   onClick={() => setIsWalletModalOpen(false)}
-                  className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-[#0A192F] dark:text-white border border-slate-200 dark:border-slate-600 cursor-pointer flex items-center justify-center shrink-0 transition-colors"
+                  className="w-8 h-8 p-0 bg-transparent border-0 text-slate-500 dark:text-slate-300 rounded-full transition-all duration-200 hover:scale-105 active:scale-95 hover:bg-red-50 hover:text-red-600 active:bg-red-100 active:text-red-700 dark:hover:bg-red-950/60 dark:hover:text-red-400 cursor-pointer flex items-center justify-center shrink-0"
+                  style={{ borderRadius: "9999px" }}
                 >
-                  <X size={16} />
+                  <X size={18} strokeWidth={2.2} />
                 </button>
               </div>
 
@@ -5068,10 +5080,12 @@ export default function Dashboard({
                 </h3>
                 <button
                   type="button"
+                  aria-label={t("Tutup", "Close")}
                   onClick={() => setIsTransferModalOpen(false)}
-                  className="p-1.5 rounded-full bg-slate-100 dark:bg-slate-800 text-[#0A192F] dark:text-white border border-[#CBD5E1] dark:border-slate-600 cursor-pointer flex"
+                  className="w-8 h-8 p-0 bg-transparent border-0 text-slate-500 dark:text-slate-300 rounded-full transition-all duration-200 hover:scale-105 active:scale-95 hover:bg-red-50 hover:text-red-600 active:bg-red-100 active:text-red-700 dark:hover:bg-red-950/60 dark:hover:text-red-400 cursor-pointer flex items-center justify-center shrink-0"
+                  style={{ borderRadius: "9999px" }}
                 >
-                  <X size={16} />
+                  <X size={18} strokeWidth={2.2} />
                 </button>
               </div>
               <p className="text-xs font-medium text-[#334155] dark:text-[#CBD5E1] mb-0">
@@ -5279,10 +5293,12 @@ export default function Dashboard({
                 </h3>
                 <button
                   type="button"
+                  aria-label={t("Tutup", "Close")}
                   onClick={() => setIsPocketModalOpen(false)}
-                  className="p-1.5 rounded-full bg-slate-100 dark:bg-slate-800 text-[#0A192F] dark:text-white border border-[#CBD5E1] dark:border-slate-600 cursor-pointer flex"
+                  className="w-8 h-8 p-0 bg-transparent border-0 text-slate-500 dark:text-slate-300 rounded-full transition-all duration-200 hover:scale-105 active:scale-95 hover:bg-red-50 hover:text-red-600 active:bg-red-100 active:text-red-700 dark:hover:bg-red-950/60 dark:hover:text-red-400 cursor-pointer flex items-center justify-center shrink-0"
+                  style={{ borderRadius: "9999px" }}
                 >
-                  <X size={16} />
+                  <X size={18} strokeWidth={2.2} />
                 </button>
               </div>
 
@@ -5384,10 +5400,12 @@ export default function Dashboard({
                 </h3>
                 <button
                   type="button"
+                  aria-label={t("Tutup", "Close")}
                   onClick={() => setPocketMoveModal({ open: false, pocket: null, direction: "in" })}
-                  className="p-1.5 rounded-full bg-slate-100 dark:bg-slate-800 text-[#0A192F] dark:text-white border border-[#CBD5E1] dark:border-slate-600 cursor-pointer flex"
+                  className="w-8 h-8 p-0 bg-transparent border-0 text-slate-500 dark:text-slate-300 rounded-full transition-all duration-200 hover:scale-105 active:scale-95 hover:bg-red-50 hover:text-red-600 active:bg-red-100 active:text-red-700 dark:hover:bg-red-950/60 dark:hover:text-red-400 cursor-pointer flex items-center justify-center shrink-0"
+                  style={{ borderRadius: "9999px" }}
                 >
-                  <X size={16} />
+                  <X size={18} strokeWidth={2.2} />
                 </button>
               </div>
 

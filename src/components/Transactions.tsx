@@ -547,10 +547,13 @@ export default function Transactions({ transactions: propsTransactions, setTrans
               <div className="shrink-0 p-4 sm:p-6 pb-3 flex justify-between items-center border-b border-[#CBD5E1] dark:border-slate-700">
                 <h2 className="text-[#0A192F] dark:text-white text-lg sm:text-xl font-extrabold tracking-wide m-0">{t('Edit Transaksi', 'Edit Transaction')}</h2>
                 <button 
+                  type="button"
+                  aria-label={t('Tutup', 'Close')}
                   onClick={() => setIsEditModalOpen(false)} 
-                  className="bg-slate-100 dark:bg-slate-800 p-1.5 sm:p-2 rounded-full text-[#334155] dark:text-[#CBD5E1] hover:text-[#0A192F] dark:hover:text-white hover:bg-slate-200 dark:hover:bg-slate-700 transition-all focus:outline-none border border-[#CBD5E1] dark:border-slate-600 cursor-pointer"
+                  className="w-8 h-8 p-0 bg-transparent border-0 text-slate-500 dark:text-slate-300 rounded-full transition-all duration-200 hover:scale-105 active:scale-95 hover:bg-red-50 hover:text-red-600 active:bg-red-100 active:text-red-700 dark:hover:bg-red-950/60 dark:hover:text-red-400 cursor-pointer flex items-center justify-center shrink-0"
+                  style={{ borderRadius: '9999px' }}
                 >
-                  <X size={18} />
+                  <X size={18} strokeWidth={2.2} />
                 </button>
               </div>
 
@@ -747,10 +750,11 @@ export default function Transactions({ transactions: propsTransactions, setTrans
                 type="button"
                 onClick={closeDeleteConfirmation}
                 disabled={isDeletingTransaction}
-                className="absolute right-4 top-4 z-10 flex h-10 w-10 items-center justify-center border-0 bg-transparent text-[#0A192F] dark:text-white cursor-pointer disabled:cursor-not-allowed"
+                className="absolute right-4 top-4 z-10 w-9 h-9 p-0 bg-transparent border-0 text-slate-500 dark:text-slate-300 rounded-full transition-all duration-200 hover:scale-105 active:scale-95 hover:bg-red-50 hover:text-red-600 active:bg-red-100 active:text-red-700 dark:hover:bg-red-950/60 dark:hover:text-red-400 cursor-pointer flex items-center justify-center shrink-0 disabled:cursor-not-allowed"
+                style={{ borderRadius: '9999px' }}
                 aria-label={t('Tutup konfirmasi hapus', 'Close delete confirmation')}
               >
-                <X size={20} strokeWidth={2.4} />
+                <X size={20} strokeWidth={2.3} />
               </button>
 
               <div className="px-5 pb-5 pt-7 text-center sm:px-7 sm:pb-7 sm:pt-8">
@@ -823,7 +827,15 @@ export default function Transactions({ transactions: propsTransactions, setTrans
             >
               <div className="shrink-0 p-4 sm:p-6 pb-3 flex justify-between items-center border-b border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900">
                 <h2 className="text-[#0A192F] dark:text-white text-lg sm:text-xl font-extrabold tracking-wide m-0">{t('Filter', 'Filter')}</h2>
-                <button onClick={() => setIsFilterModalOpen(false)} className="bg-slate-100 dark:bg-slate-800 p-1.5 sm:p-2 rounded-full text-[#334155] dark:text-[#CBD5E1] hover:text-[#0A192F] dark:hover:text-white hover:bg-slate-200 dark:hover:bg-slate-700 transition-all focus:outline-none border border-[#CBD5E1] dark:border-slate-600 cursor-pointer"><X size={18} /></button>
+                <button
+                  type="button"
+                  aria-label={t('Tutup', 'Close')}
+                  onClick={() => setIsFilterModalOpen(false)}
+                  className="w-8 h-8 p-0 bg-transparent border-0 text-slate-500 dark:text-slate-300 rounded-full transition-all duration-200 hover:scale-105 active:scale-95 hover:bg-red-50 hover:text-red-600 active:bg-red-100 active:text-red-700 dark:hover:bg-red-950/60 dark:hover:text-red-400 cursor-pointer flex items-center justify-center shrink-0"
+                  style={{ borderRadius: '9999px' }}
+                >
+                  <X size={18} strokeWidth={2.2} />
+                </button>
               </div>
               
               <div className="flex-1 p-4 sm:p-6 space-y-4 sm:space-y-6 overflow-y-auto no-scrollbar" style={{ scrollbarWidth: 'none' }}>
