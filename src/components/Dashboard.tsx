@@ -1335,7 +1335,35 @@ export default function Dashboard({
         .reduce((acc, tx) => acc + (Number(tx.nominal) || 0), 0),
     [cycleTransactions],
   );
-  const totalSaldo = totalPemasukan - totalPengeluaran;
+  const totalSaldoDompet = React.useMemo(
+    () =>
+      activeWallets.reduce(
+        (sum, wallet, idx) =>
+          sum +
+          computeWalletBalance(
+            wallet,
+            transactions,
+            activeTransfers,
+            activePocketMovements,
+            idx === 0,
+          ),
+        0,
+      ),
+    [activeWallets, transactions, activeTransfers, activePocketMovements],
+  );
+  const totalSaldoKantong = React.useMemo(
+    () =>
+      activePockets.reduce(
+        (sum, pocket) => sum + (Number(pocket.balance) || 0),
+        0,
+      ),
+    [activePockets],
+  );
+  const hasWalletsOrPockets =
+    activeWallets.length > 0 || activePockets.length > 0;
+  const totalSaldo = hasWalletsOrPockets
+    ? totalSaldoDompet + totalSaldoKantong
+    : totalPemasukan - totalPengeluaran;
 
   React.useEffect(() => {
     if (isCelebrationOpen || selectedTargetForCelebration) return;
@@ -2959,7 +2987,7 @@ export default function Dashboard({
                     }}
                     className={`${
                       activeWallets.length > 1 ? "min-w-[85%] shrink-0 snap-center md:min-w-0 md:shrink" : "w-full"
-                    } rounded-2xl p-3.5 sm:p-4 shadow-md cursor-pointer transition-transform duration-150 hover:scale-[1.02] active:scale-[0.98] relative overflow-hidden flex flex-col justify-between min-h-[108px]`}
+                    } rounded-2xl p-3.5 sm:p-4 shadow-md cursor-pointer transition-all duration-150 hover:brightness-95 relative overflow-hidden flex flex-col justify-between min-h-[108px]`}
                   >
                     <div className="flex items-center justify-between gap-2 mb-2">
                       <span
@@ -3088,9 +3116,24 @@ export default function Dashboard({
           {isLoading ? (
             <div className="h-8 w-44 bg-slate-200 dark:bg-slate-700 rounded-lg animate-pulse my-0.5" />
           ) : (
-            <h2 className="text-xl sm:text-2xl md:text-3xl font-extrabold text-[#0A192F] dark:text-white leading-tight mb-0">
-              {showBalance ? `Rp ${totalSaldo.toLocaleString("id-ID")}` : "Rp ••••••••"}
-            </h2>
+            <>
+              <h2 className="text-xl sm:text-2xl md:text-3xl font-extrabold text-[#0A192F] dark:text-white leading-tight mb-0">
+                {showBalance ? `Rp ${totalSaldo.toLocaleString("id-ID")}` : "Rp ••••••••"}
+              </h2>
+              {hasWalletsOrPockets && (
+                <p className="text-xs font-medium text-[#334155] dark:text-[#CBD5E1] mt-1.5 mb-0">
+                  {showBalance
+                    ? t(
+                        `Dompet Aktif: Rp ${totalSaldoDompet.toLocaleString("id-ID")} • Kantong Masa Depan: Rp ${totalSaldoKantong.toLocaleString("id-ID")}`,
+                        `Active Wallets: Rp ${totalSaldoDompet.toLocaleString("id-ID")} • Future Pockets: Rp ${totalSaldoKantong.toLocaleString("id-ID")}`,
+                      )
+                    : t(
+                        "Dompet Aktif: Rp •••••• • Kantong Masa Depan: Rp ••••••",
+                        "Active Wallets: Rp •••••• • Future Pockets: Rp ••••••",
+                      )}
+                </p>
+              )}
+            </>
           )}
         </div>
 
@@ -3357,7 +3400,7 @@ export default function Dashboard({
                     onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") openEditPocketModal(pocket); }}
                     className={`${
                       activePockets.length > 1 ? "min-w-[85%] shrink-0 snap-center md:min-w-0 md:shrink" : "w-full"
-                    } card-mooduit p-3.5 sm:p-4 shadow-sm cursor-pointer transition-all duration-150 hover:scale-[1.02] active:scale-[0.98] flex flex-col justify-between rounded-2xl min-h-[112px] ${
+                    } card-mooduit p-3.5 sm:p-4 shadow-sm cursor-pointer transition-all duration-150 hover:border-slate-300 hover:brightness-[0.98] dark:hover:brightness-110 flex flex-col justify-between rounded-2xl min-h-[112px] ${
                       isEmpty
                         ? "border border-dashed border-slate-300 dark:border-slate-600 bg-slate-50/80 dark:bg-slate-800/70"
                         : "border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-800"
