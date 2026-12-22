@@ -1119,7 +1119,7 @@ app.post("/api/wallets", async (req, res) => {
     const cleanIcon = icon !== undefined ? String(icon).trim().slice(0, 8) : "";
     const cleanPreset = normalizeWalletColor(color_preset, "navy");
     const initBal = Number(initial_balance);
-    const safeBal = Number.isFinite(initBal) && initBal >= 0 ? Math.round(initBal) : 0;
+    const safeBal = Number.isFinite(initBal) ? Math.round(initBal) : 0;
     const id = `wallet_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
     const createdAt = new Date().toISOString();
 
@@ -1157,7 +1157,7 @@ app.put("/api/wallets/:id", async (req, res) => {
       ? normalizeWalletColor(color_preset, normalizeWalletColor(row.color_preset, "navy"))
       : normalizeWalletColor(row.color_preset, "navy");
     const parsedBal = initial_balance !== undefined ? Number(initial_balance) : Number(row.initial_balance || 0);
-    const safeBal = Number.isFinite(parsedBal) && parsedBal >= 0 ? Math.round(parsedBal) : 0;
+    const safeBal = Number.isFinite(parsedBal) ? Math.round(parsedBal) : 0;
 
     await db.execute({
       sql: "UPDATE wallets SET name = ?, icon = ?, color_preset = ?, initial_balance = ? WHERE id = ? AND LOWER(user_email) = LOWER(?)",
