@@ -1,20 +1,37 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Camera, Image as ImageIcon, Check, X, Loader2, Save, AlertCircle, RefreshCw } from 'lucide-react';
+import { Camera, Image as ImageIcon, Check, X, Loader2, Save, AlertCircle, RefreshCw, Wallet as WalletIcon, Sparkles } from 'lucide-react';
 import { insertTransaction } from '../utils/api';
 import { getDeviceLocalDate } from '../utils/monthlyCycle';
+import { Wallet, fetchWalletsData, matchWalletBySource, dispatchWalletsUpdated } from '../utils/wallets';
 import { toast } from 'react-hot-toast';
 
 interface ScannerProps {
   onNavigate: (page: string, data?: any) => void;
   transactions?: any[];
   setTransactions?: React.Dispatch<React.SetStateAction<any[]>>;
+  wallets?: Wallet[];
 }
 
-export default function Scanner({ onNavigate, transactions, setTransactions }: ScannerProps) {
+export default function Scanner({ onNavigate, transactions, setTransactions, wallets: propWallets }: ScannerProps) {
   const [step, setStep] = useState<'capture' | 'loading' | 'result'>('capture');
   const [kameraError, setKameraError] = useState(false);
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('environment');
+  const [localWallets, setLocalWallets] = useState<Wallet[]>([]);
+  const availableWallets = propWallets && propWallets.length > 0 ? propWallets : localWallets;
+
+  useEffect(() => {
+    const loadW = async () => {
+      const email = localStorage.getItem('userEmail') || '';
+      if (!email) return;
+      const d = await fetchWalletsData(email);
+      setLocalWallets(d.wallets);
+    };
+    if (!propWallets) loadW();
+    window.addEventListener('walletsUpdated', loadW);
+    return () => window.removeEventListener('walletsUpdated', loadW);
+  }, [propWallets]);
+
   const [hasilOcr, setHasilOcr] = useState<{
     totalHarga: number;
     tanggal: string;
@@ -22,6 +39,8 @@ export default function Scanner({ onNavigate, transactions, setTransactions }: S
     nama: string;
     uangBayar: number;
     icon: string;
+    walletId: string;
+    paymentSource: string;
     items?: { namaItem: string; harga: number }[];
   }>({
     totalHarga: 0,
@@ -30,6 +49,8 @@ export default function Scanner({ onNavigate, transactions, setTransactions }: S
     nama: '',
     uangBayar: 0,
     icon: '🧾',
+    walletId: '',
+    paymentSource: '',
     items: []
   });
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -128,9 +149,7 @@ export default function Scanner({ onNavigate, transactions, setTransactions }: S
       const cleanBase64 = rawImage.replace(/^data:image\/(png|jpeg|jpg|webp);base64,/, "");
       const mimeType = file.type || "image/jpeg";
       
-      // Mencari KEY khusus Scanner dulu, kalau tidak ada baru pakai Key utama
-      const tempGeminiKey = localStorage.getItem("SCANNER_GEMINI_KEY") || localStorage.getItem("TEMP_GEMINI_KEY") || "";
-
+      const userEmail = localStorage.getItem("userEmail") || "";
       const response = await fetch("/api/scan-receipt", {
         method: "POST",
         headers: {
@@ -139,7 +158,7 @@ export default function Scanner({ onNavigate, transactions, setTransactions }: S
         body: JSON.stringify({
           image: cleanBase64,
           mimeType: mimeType,
-          tempGeminiKey
+          user_email: userEmail
         })
       });
 
@@ -170,6 +189,16 @@ export default function Scanner({ onNavigate, transactions, setTransactions }: S
     try {
       const data = await memprosesGambarDenganVisionAPI(file);
       
+      const detectedSource = String(data.paymentSource || "").trim();
+      const matchedLocal = !data.matchedWalletId && detectedSource
+        ? matchWalletBySource(detectedSource, availableWallets)
+        : null;
+      const autoWalletId =
+        data.matchedWalletId ||
+        matchedLocal?.id ||
+        availableWallets[0]?.id ||
+        "";
+
       setHasilOcr({
         totalHarga: data.totalAmount || 0,
         tanggal: data.date || getDeviceLocalDate(),
@@ -177,6 +206,8 @@ export default function Scanner({ onNavigate, transactions, setTransactions }: S
         nama: data.merchantName && data.merchantName.trim() !== "" ? data.merchantName : "Merchant Tidak Terdeteksi",
         uangBayar: data.cashPaid || data.totalAmount || 0,
         icon: data.icon || "🧾",
+        walletId: autoWalletId,
+        paymentSource: detectedSource,
         items: data.items || []
       });
       
@@ -184,7 +215,11 @@ export default function Scanner({ onNavigate, transactions, setTransactions }: S
       if (data.isFallback) {
         toast.success("Struk diproses dengan Simulasi AI Ekstraksi!");
       } else {
-        toast.success("Struk berhasil dianalisis oleh Gemini!");
+        toast.success(
+          autoWalletId && detectedSource
+            ? `Struk dianalisis! Sumber dana terdeteksi: ${detectedSource}`
+            : "Struk berhasil dianalisis oleh Gemini!"
+        );
       }
     } catch (error: any) {
       console.error("Gagal membaca struk secara fisik:", error);
@@ -195,6 +230,8 @@ export default function Scanner({ onNavigate, transactions, setTransactions }: S
         nama: "Merchant Tidak Terdeteksi",
         uangBayar: 0,
         icon: "📦",
+        walletId: availableWallets[0]?.id || "",
+        paymentSource: "",
         items: []
       });
       setStep('result');
@@ -211,6 +248,7 @@ export default function Scanner({ onNavigate, transactions, setTransactions }: S
       kategori: hasilOcr.kategori,
       tanggal: hasilOcr.tanggal,
       jenis: 'pengeluaran',
+      wallet_id: hasilOcr.walletId || null,
       icon: hasilOcr.icon
     };
 
@@ -238,6 +276,7 @@ export default function Scanner({ onNavigate, transactions, setTransactions }: S
           return prev;
         });
       }
+      dispatchWalletsUpdated();
       if (typeof window !== "undefined" && (window as any).triggerTransactionSuccess) {
         (window as any).triggerTransactionSuccess(inserted.currentStreak, inserted.streakIncreasedToday, {
           type: inserted.type,
@@ -370,7 +409,10 @@ export default function Scanner({ onNavigate, transactions, setTransactions }: S
               <h5 className="fw-bold mb-3 text-[#0A192F] dark:text-white">Menganalisis Struk...</h5>
               <div className="skeleton-loader h-2 rounded-full mb-2 w-100"></div>
               <div className="skeleton-loader h-2 rounded-full mb-4 w-75 mx-auto"></div>
-              <p className="text-[#334155] dark:text-[#CBD5E1] small font-medium">✨ AI sedang menganalisa strukmu...</p>
+              <p className="text-[#334155] dark:text-[#CBD5E1] small font-medium inline-flex items-center justify-center gap-1.5">
+                <Sparkles size={14} className="text-[#112F58] dark:text-[#B9AB8C] shrink-0" />
+                <span>AI sedang menganalisa strukmu...</span>
+              </p>
             </div>
           </motion.div>
         )}
@@ -389,7 +431,10 @@ export default function Scanner({ onNavigate, transactions, setTransactions }: S
                 {hasilOcr.icon}
               </div>
               <h3 className="fw-800 text-[#0A192F] dark:text-white mb-1">{hasilOcr.nama}</h3>
-              <p className="text-[#334155] dark:text-[#CBD5E1] small fw-bold tracking-widest uppercase">✨ Analisa AI MOODUIT (Cek & Edit Hasil)</p>
+              <p className="text-[#334155] dark:text-[#CBD5E1] small fw-bold tracking-widest uppercase inline-flex items-center justify-center gap-1.5">
+                <Sparkles size={14} className="text-[#112F58] dark:text-[#B9AB8C] shrink-0" />
+                <span>Analisa AI MOODUIT (Cek & Edit Hasil)</span>
+              </p>
             </div>
 
             <div className="bg-white dark:bg-slate-800 rounded-[2.5rem] p-6 shadow-2xl border border-[#CBD5E1] dark:border-slate-700 mb-6 relative overflow-hidden">
@@ -468,6 +513,32 @@ export default function Scanner({ onNavigate, transactions, setTransactions }: S
                       </select>
                     </div>
                   </div>
+
+                  {availableWallets.length > 0 && (
+                    <div>
+                      <label className="text-[#334155] dark:text-[#CBD5E1] x-small fw-800 uppercase flex items-center justify-between gap-2 mb-1">
+                        <span className="inline-flex items-center gap-1">
+                          <WalletIcon size={13} />
+                          Dompet Aktif
+                        </span>
+                        {hasilOcr.paymentSource && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#B9AB8C] text-[#0A192F]">
+                            Terdeteksi: {hasilOcr.paymentSource}
+                          </span>
+                        )}
+                      </label>
+                      <select
+                        className="w-full bg-slate-50 dark:bg-[#0F172A] border border-[#CBD5E1] dark:border-slate-600 rounded-xl p-3 text-xs font-bold text-[#0A192F] dark:text-white focus:border-[#112F58] focus:outline-none appearance-none"
+                        value={hasilOcr.walletId}
+                        onChange={(e) => setHasilOcr(prev => ({ ...prev, walletId: e.target.value }))}
+                      >
+                        <option value="">-- Tanpa Dompet Tertentu --</option>
+                        {availableWallets.map((w) => (
+                          <option key={w.id} value={w.id}>{w.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                 </div>
               </div>
             </div>

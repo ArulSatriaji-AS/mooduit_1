@@ -861,17 +861,13 @@ canvas {
 
 .transaction-card-main {
   display: grid;
-  grid-template-columns: 48px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   grid-template-areas:
-    "icon copy"
-    "icon value";
+    "copy"
+    "value";
   column-gap: 0.75rem;
-  row-gap: 0.5rem;
+  row-gap: 0.45rem;
   align-items: start;
-}
-
-.transaction-card-icon {
-  grid-area: icon;
 }
 
 .transaction-card-copy {
@@ -976,8 +972,8 @@ canvas {
 
 @media (min-width: 576px) {
   .transaction-card-main {
-    grid-template-columns: 48px minmax(0, 1fr) auto;
-    grid-template-areas: "icon copy value";
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "copy value";
     align-items: center;
   }
 

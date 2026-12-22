@@ -19,7 +19,8 @@ import {
   Loader2,
   Calendar,
   RotateCcw,
-  AlertTriangle
+  AlertTriangle,
+  Sparkles
 } from 'lucide-react';
 import { useThemeLanguage } from '../context/ThemeLanguageContext';
 import { BirthdayModal, isUserBirthdayToday } from './BirthdayModal';
@@ -1515,8 +1516,9 @@ export default function Settings({ onLogout, monthlyResetSettings, onMonthlyRese
               {/* Body */}
               <div className="security-modal-body">
                 <div className="security-section">
-                  <h4 className="security-section-title text-base sm:text-lg font-bold">
-                    ✨ {t("1. MOODUIT AI Advisor", "1. MOODUIT AI Advisor")}
+                  <h4 className="security-section-title text-base sm:text-lg font-bold flex items-center gap-2">
+                    <Sparkles size={18} className="text-[#112F58] dark:text-[#B9AB8C] shrink-0" />
+                    <span>{t("1. MOODUIT AI Advisor", "1. MOODUIT AI Advisor")}</span>
                   </h4>
                   <p className="security-section-text text-sm sm:text-base leading-relaxed">
                     {t(

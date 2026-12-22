@@ -73,7 +73,10 @@ async function initDB() {
         limit_50 REAL,
         limit_30 REAL,
         limit_20 REAL,
-        active_mode TEXT DEFAULT 'formula_50_30_20'
+        active_mode TEXT DEFAULT 'formula_50_30_20',
+        needs_pct REAL DEFAULT 50,
+        wants_pct REAL DEFAULT 30,
+        savings_pct REAL DEFAULT 20
       )
     `);
 
@@ -126,6 +129,63 @@ async function initDB() {
       )
     `);
 
+    await db.execute(`
+      CREATE TABLE IF NOT EXISTS wallets (
+        id TEXT PRIMARY KEY,
+        user_email TEXT NOT NULL,
+        name TEXT NOT NULL,
+        icon TEXT DEFAULT '💳',
+        color_preset TEXT DEFAULT 'navy',
+        initial_balance REAL DEFAULT 0,
+        created_at TEXT NOT NULL
+      )
+    `);
+
+    await db.execute(`
+      CREATE TABLE IF NOT EXISTS wallet_transfers (
+        id TEXT PRIMARY KEY,
+        user_email TEXT NOT NULL,
+        from_wallet_id TEXT NOT NULL,
+        to_wallet_id TEXT NOT NULL,
+        amount REAL NOT NULL,
+        note TEXT DEFAULT '',
+        created_at TEXT NOT NULL
+      )
+    `);
+
+    await db.execute(`
+      CREATE TABLE IF NOT EXISTS future_pockets (
+        id TEXT PRIMARY KEY,
+        user_email TEXT NOT NULL,
+        name TEXT NOT NULL,
+        icon TEXT DEFAULT '🏦',
+        balance REAL DEFAULT 0,
+        created_at TEXT NOT NULL
+      )
+    `);
+
+    await db.execute(`
+      CREATE TABLE IF NOT EXISTS pocket_movements (
+        id TEXT PRIMARY KEY,
+        user_email TEXT NOT NULL,
+        pocket_id TEXT NOT NULL,
+        wallet_id TEXT,
+        direction TEXT NOT NULL,
+        amount REAL NOT NULL,
+        note TEXT DEFAULT '',
+        created_at TEXT NOT NULL
+      )
+    `);
+
+    await db.execute(`
+      CREATE TABLE IF NOT EXISTS ai_undo_snapshots (
+        id TEXT PRIMARY KEY,
+        user_email TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      )
+    `);
+
     // Gracefully add user_email column if tables already exist from previous sessions
     const tablesToAlter = ["transactions", "budgets"];
     for (const table of tablesToAlter) {
@@ -139,6 +199,15 @@ async function initDB() {
 
     try {
       await db.execute("ALTER TABLE budgets ADD COLUMN active_mode TEXT DEFAULT 'formula_50_30_20'");
+    } catch (err) {}
+    try {
+      await db.execute("ALTER TABLE budgets ADD COLUMN needs_pct REAL DEFAULT 50");
+    } catch (err) {}
+    try {
+      await db.execute("ALTER TABLE budgets ADD COLUMN wants_pct REAL DEFAULT 30");
+    } catch (err) {}
+    try {
+      await db.execute("ALTER TABLE budgets ADD COLUMN savings_pct REAL DEFAULT 20");
     } catch (err) {}
 
     // Gracefully add streak & dob columns to users table for database cross-device streak & birthday persistence
@@ -195,6 +264,9 @@ async function initDB() {
     } catch (err) {}
     try {
       await db.execute("ALTER TABLE transactions ADD COLUMN recorded_at TEXT");
+    } catch (err) {}
+    try {
+      await db.execute("ALTER TABLE transactions ADD COLUMN wallet_id TEXT");
     } catch (err) {}
 
     // Try migrating existing db.json to Turso/SQLite if tables are empty
@@ -724,7 +796,7 @@ app.post(["/api/streak/restore", "/api/users/streak/restore"], async (req: any, 
 app.post("/api/transactions", async (req, res) => {
   try {
     const db = getDb();
-    const { amount, type, category, description, created_at, id, user_email } = req.body;
+    const { amount, type, category, description, created_at, id, user_email, wallet_id } = req.body;
     const email = user_email || req.headers["user-email"];
     if (!email) {
       return res.status(400).json({ error: "Email pengguna wajib disertakan" });
@@ -735,6 +807,7 @@ app.post("/api/transactions", async (req, res) => {
       ? String(req.body.clientLocalDate)
       : serverTodayStr;
     const recordedAt = new Date().toISOString();
+    const cleanWalletId = wallet_id ? String(wallet_id).trim() : null;
 
     const newTx = {
       id: id ? String(id) : String(Date.now()),
@@ -744,12 +817,13 @@ app.post("/api/transactions", async (req, res) => {
       category: category || 'Lainnya',
       description: description || '',
       created_at: created_at ? String(created_at).split('T')[0] : clientLocalDate,
-      recorded_at: recordedAt
+      recorded_at: recordedAt,
+      wallet_id: cleanWalletId
     };
     
     await db.execute({
-      sql: "INSERT INTO transactions (id, user_email, amount, type, category, description, created_at, recorded_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-      args: [newTx.id, newTx.user_email, newTx.amount, newTx.type, newTx.category, newTx.description, newTx.created_at, newTx.recorded_at]
+      sql: "INSERT INTO transactions (id, user_email, amount, type, category, description, created_at, recorded_at, wallet_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      args: [newTx.id, newTx.user_email, newTx.amount, newTx.type, newTx.category, newTx.description, newTx.created_at, newTx.recorded_at, newTx.wallet_id]
     });
 
     // Synchronize and persist streak ONLY on transaction write
@@ -772,7 +846,7 @@ app.put("/api/transactions/:id", async (req, res) => {
   try {
     const db = getDb();
     const { id } = req.params;
-    const { amount, type, category, description, created_at, user_email } = req.body;
+    const { amount, type, category, description, created_at, user_email, wallet_id } = req.body;
     const email = user_email || req.headers["user-email"];
     if (!email) {
       return res.status(400).json({ error: "Email pengguna wajib disertakan" });
@@ -787,6 +861,7 @@ app.put("/api/transactions/:id", async (req, res) => {
     }
     
     const existing = result.rows[0];
+    const nextWalletId = wallet_id !== undefined ? (wallet_id ? String(wallet_id).trim() : null) : (existing.wallet_id ? String(existing.wallet_id) : null);
     const updated = {
       id,
       user_email: String(email),
@@ -794,12 +869,13 @@ app.put("/api/transactions/:id", async (req, res) => {
       type: type !== undefined ? (type === 'income' ? 'income' : 'expense') : String(existing.type),
       category: category !== undefined ? category : String(existing.category),
       description: description !== undefined ? description : String(existing.description),
-      created_at: created_at !== undefined ? created_at : String(existing.created_at)
+      created_at: created_at !== undefined ? created_at : String(existing.created_at),
+      wallet_id: nextWalletId
     };
     
     await db.execute({
-      sql: "UPDATE transactions SET amount = ?, type = ?, category = ?, description = ?, created_at = ? WHERE id = ? AND user_email = ?",
-      args: [updated.amount, updated.type, updated.category, updated.description, updated.created_at, id, String(email)]
+      sql: "UPDATE transactions SET amount = ?, type = ?, category = ?, description = ?, created_at = ?, wallet_id = ? WHERE id = ? AND user_email = ?",
+      args: [updated.amount, updated.type, updated.category, updated.description, updated.created_at, updated.wallet_id, id, String(email)]
     });
 
     res.json(updated);
@@ -827,6 +903,669 @@ app.delete("/api/transactions/:id", async (req, res) => {
   }
 });
 
+// ==========================================
+// DOMPET AKTIF & KANTONG MASA DEPAN HELPERS & ROUTES
+// ==========================================
+const VALID_WALLET_PRESETS = new Set(["navy", "emerald", "slate", "indigo", "crimson", "amber_dark"]);
+const normalizeWalletColor = (raw: any, fallback = "navy"): string => {
+  const val = String(raw || "").trim();
+  if (VALID_WALLET_PRESETS.has(val)) return val;
+  if (/^grad:(to-right|to-bottom|135deg|radial):#[0-9a-fA-F]{6}(,#[0-9a-fA-F]{6}){1,2}$/.test(val)) {
+    const [prefix, dir, stops] = val.split(":");
+    return `${prefix}:${dir}:${stops.toUpperCase()}`;
+  }
+  if (/^#[0-9a-fA-F]{6},#[0-9a-fA-F]{6}$/.test(val)) return val.toUpperCase();
+  if (/^#[0-9a-fA-F]{6}$/.test(val)) return val.toUpperCase();
+  return fallback;
+};
+const WALLET_SOURCE_ALIASES: Record<string, string[]> = {
+  bca: ["bca", "bank central asia", "mybca", "m-bca", "mbca", "klikbca", "blu"],
+  mandiri: ["mandiri", "livin", "bank mandiri"],
+  bri: ["bri", "brimo", "bank rakyat indonesia"],
+  bni: ["bni", "wondr", "bni mobile", "bank negara indonesia"],
+  bsi: ["bsi", "byond", "bank syariah indonesia"],
+  cimb: ["cimb", "octo", "niaga"],
+  jago: ["jago", "bank jago"],
+  seabank: ["seabank", "sea bank"],
+  jenius: ["jenius", "btpn", "smbc"],
+  permata: ["permata", "permatame"],
+  gopay: ["gopay", "go-pay", "gojek"],
+  ovo: ["ovo"],
+  dana: ["dana"],
+  shopeepay: ["shopeepay", "shopee pay", "spay", "shopee"],
+  linkaja: ["linkaja", "link aja"],
+  cash: ["tunai", "cash", "uang tunai", "dompet fisik", "kas"],
+  qris: ["qris"],
+};
+
+function matchWalletServerSide(sourceText: string | undefined | null, wallets: any[]): any | null {
+  if (!sourceText || !wallets || wallets.length === 0) return null;
+  const norm = String(sourceText).toLowerCase().trim();
+  if (!norm) return null;
+
+  const byId = wallets.find((w) => String(w.id) === String(sourceText).trim());
+  if (byId) return byId;
+
+  const direct = wallets.find((w) => {
+    const wn = String(w.name || "").toLowerCase().trim();
+    return wn && (norm.includes(wn) || wn.includes(norm));
+  });
+  if (direct) return direct;
+
+  for (const aliases of Object.values(WALLET_SOURCE_ALIASES)) {
+    if (!aliases.some((a) => norm.includes(a))) continue;
+    const match = wallets.find((w) => {
+      const wn = String(w.name || "").toLowerCase();
+      return aliases.some((a) => wn.includes(a));
+    });
+    if (match) return match;
+  }
+  return null;
+}
+
+async function getUserWalletsAndPockets(db: any, rawEmail: string) {
+  const email = String(rawEmail || "").trim();
+  if (!email) return { wallets: [], transfers: [], pockets: [], pocketMovements: [] };
+
+  const [wRes, tRes, pRes, mRes, txRes] = await Promise.all([
+    db.execute({
+      sql: "SELECT * FROM wallets WHERE LOWER(user_email) = LOWER(?) ORDER BY created_at ASC, id ASC",
+      args: [email],
+    }),
+    db.execute({
+      sql: "SELECT * FROM wallet_transfers WHERE LOWER(user_email) = LOWER(?) ORDER BY created_at DESC, id DESC",
+      args: [email],
+    }),
+    db.execute({
+      sql: "SELECT * FROM future_pockets WHERE LOWER(user_email) = LOWER(?) ORDER BY created_at ASC, id ASC",
+      args: [email],
+    }),
+    db.execute({
+      sql: "SELECT * FROM pocket_movements WHERE LOWER(user_email) = LOWER(?) ORDER BY created_at DESC, id DESC",
+      args: [email],
+    }),
+    db.execute({
+      sql: "SELECT * FROM transactions WHERE LOWER(user_email) = LOWER(?)",
+      args: [email],
+    }),
+  ]);
+
+  let pocketRows: any[] = pRes.rows || [];
+  const txRows: any[] = txRes.rows || [];
+
+  // Only migrate legacy allocation transactions into pockets if the user actually has them
+  if (pocketRows.length === 0) {
+    const legacySums = { darurat: 0, investasi: 0, tabungan: 0 };
+    for (const tx of txRows) {
+      if (tx.type !== "expense") continue;
+      const desc = String(tx.description || "").toLowerCase();
+      const amt = Number(tx.amount) || 0;
+      if (desc.includes("alokasi dana darurat")) legacySums.darurat += amt;
+      else if (desc.includes("alokasi investasi")) legacySums.investasi += amt;
+      else if (desc.includes("alokasi tabungan")) legacySums.tabungan += amt;
+    }
+    const candidates = [
+      { id: `pocket_darurat_${crypto.randomBytes(4).toString("hex")}`, name: "Dana Darurat", icon: "🚨", balance: legacySums.darurat },
+      { id: `pocket_investasi_${crypto.randomBytes(4).toString("hex")}`, name: "Investasi", icon: "📈", balance: legacySums.investasi },
+      { id: `pocket_tabungan_${crypto.randomBytes(4).toString("hex")}`, name: "Tabungan", icon: "🏦", balance: legacySums.tabungan },
+    ].filter((dp) => dp.balance > 0);
+    if (candidates.length > 0) {
+      const nowIso = new Date().toISOString();
+      for (const dp of candidates) {
+        await db.execute({
+          sql: "INSERT INTO future_pockets (id, user_email, name, icon, balance, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+          args: [dp.id, email, dp.name, dp.icon, dp.balance, nowIso],
+        });
+      }
+      const seeded = await db.execute({
+        sql: "SELECT * FROM future_pockets WHERE LOWER(user_email) = LOWER(?) ORDER BY created_at ASC, id ASC",
+        args: [email],
+      });
+      pocketRows = seeded.rows || [];
+    }
+  }
+
+  const transfers = (tRes.rows || []).map((r: any) => ({
+    id: String(r.id),
+    user_email: String(r.user_email),
+    from_wallet_id: String(r.from_wallet_id),
+    to_wallet_id: String(r.to_wallet_id),
+    amount: Number(r.amount) || 0,
+    note: String(r.note || ""),
+    created_at: String(r.created_at || ""),
+  }));
+
+  const pocketMovements = (mRes.rows || []).map((r: any) => ({
+    id: String(r.id),
+    user_email: String(r.user_email),
+    pocket_id: String(r.pocket_id),
+    wallet_id: r.wallet_id ? String(r.wallet_id) : null,
+    direction: r.direction === "out" ? "out" : "in",
+    amount: Number(r.amount) || 0,
+    note: String(r.note || ""),
+    created_at: String(r.created_at || ""),
+  }));
+
+  const walletRows: any[] = wRes.rows || [];
+  const wallets = walletRows.map((w: any, idx: number) => {
+    const isDefault = idx === 0;
+    let bal = Number(w.initial_balance) || 0;
+    const wid = String(w.id);
+
+    for (const tx of txRows) {
+      const amt = Number(tx.amount) || 0;
+      const tw = tx.wallet_id ? String(tx.wallet_id) : "";
+      if (tw ? tw !== wid : !isDefault) continue;
+      if (tx.type === "income") bal += amt;
+      else if (tx.type === "expense") bal -= amt;
+    }
+    for (const tr of transfers) {
+      if (tr.from_wallet_id === wid) bal -= tr.amount;
+      if (tr.to_wallet_id === wid) bal += tr.amount;
+    }
+    for (const mv of pocketMovements) {
+      const mw = mv.wallet_id ? String(mv.wallet_id) : "";
+      if (mw ? mw !== wid : !isDefault) continue;
+      if (mv.direction === "in") bal -= mv.amount;
+      else bal += mv.amount;
+    }
+
+    return {
+      id: wid,
+      user_email: String(w.user_email),
+      name: String(w.name || "Dompet"),
+      icon: String(w.icon || "💳"),
+      color_preset: normalizeWalletColor(w.color_preset, "navy"),
+      initial_balance: Number(w.initial_balance) || 0,
+      current_balance: Math.round(bal),
+      created_at: String(w.created_at || ""),
+    };
+  });
+
+  const pockets = pocketRows.map((p: any) => ({
+    id: String(p.id),
+    user_email: String(p.user_email),
+    name: String(p.name || "Kantong"),
+    icon: String(p.icon || "🏦"),
+    balance: Number(p.balance) || 0,
+    created_at: String(p.created_at || ""),
+  }));
+
+  return { wallets, transfers, pockets, pocketMovements };
+}
+
+app.get("/api/wallets", async (req, res) => {
+  try {
+    const db = getDb();
+    const email = String(req.query.user_email || req.headers["user-email"] || "").trim();
+    if (!email) {
+      return res.status(400).json({ error: "Email pengguna wajib disertakan" });
+    }
+    const data = await getUserWalletsAndPockets(db, email);
+    return res.json(data);
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+app.post("/api/wallets", async (req, res) => {
+  try {
+    const db = getDb();
+    const { user_email, name, icon, color_preset, initial_balance } = req.body || {};
+    const email = String(user_email || req.headers["user-email"] || "").trim();
+    if (!email) return res.status(400).json({ error: "Email pengguna wajib disertakan" });
+    const cleanName = String(name || "").trim().slice(0, 40);
+    if (!cleanName) return res.status(400).json({ error: "Nama dompet wajib diisi" });
+    const cleanIcon = icon !== undefined ? String(icon).trim().slice(0, 8) : "";
+    const cleanPreset = normalizeWalletColor(color_preset, "navy");
+    const initBal = Number(initial_balance);
+    const safeBal = Number.isFinite(initBal) && initBal >= 0 ? Math.round(initBal) : 0;
+    const id = `wallet_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
+    const createdAt = new Date().toISOString();
+
+    await db.execute({
+      sql: "INSERT INTO wallets (id, user_email, name, icon, color_preset, initial_balance, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      args: [id, email, cleanName, cleanIcon, cleanPreset, safeBal, createdAt],
+    });
+    return res.status(201).json({
+      success: true,
+      wallet: { id, user_email: email, name: cleanName, icon: cleanIcon, color_preset: cleanPreset, initial_balance: safeBal, current_balance: safeBal, created_at: createdAt },
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+app.put("/api/wallets/:id", async (req, res) => {
+  try {
+    const db = getDb();
+    const { id } = req.params;
+    const { user_email, name, icon, color_preset, initial_balance } = req.body || {};
+    const email = String(user_email || req.headers["user-email"] || "").trim();
+    if (!email) return res.status(400).json({ error: "Email pengguna wajib disertakan" });
+
+    const existing = await db.execute({
+      sql: "SELECT * FROM wallets WHERE id = ? AND LOWER(user_email) = LOWER(?)",
+      args: [id, email],
+    });
+    if (existing.rows.length === 0) return res.status(404).json({ error: "Dompet tidak ditemukan" });
+    const row: any = existing.rows[0];
+    const cleanName = name !== undefined ? String(name).trim().slice(0, 40) : String(row.name);
+    if (!cleanName) return res.status(400).json({ error: "Nama dompet wajib diisi" });
+    const cleanIcon = icon !== undefined ? String(icon).trim().slice(0, 8) : String(row.icon || "");
+    const cleanPreset = color_preset !== undefined
+      ? normalizeWalletColor(color_preset, normalizeWalletColor(row.color_preset, "navy"))
+      : normalizeWalletColor(row.color_preset, "navy");
+    const parsedBal = initial_balance !== undefined ? Number(initial_balance) : Number(row.initial_balance || 0);
+    const safeBal = Number.isFinite(parsedBal) && parsedBal >= 0 ? Math.round(parsedBal) : 0;
+
+    await db.execute({
+      sql: "UPDATE wallets SET name = ?, icon = ?, color_preset = ?, initial_balance = ? WHERE id = ? AND LOWER(user_email) = LOWER(?)",
+      args: [cleanName, cleanIcon, cleanPreset, safeBal, id, email],
+    });
+    return res.json({
+      success: true,
+      wallet: { id, user_email: email, name: cleanName, icon: cleanIcon, color_preset: cleanPreset, initial_balance: safeBal, created_at: String(row.created_at) },
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+app.delete("/api/wallets/:id", async (req, res) => {
+  try {
+    const db = getDb();
+    const { id } = req.params;
+    const email = String(req.query.user_email || req.headers["user-email"] || "").trim();
+    if (!email) return res.status(400).json({ error: "Email pengguna wajib disertakan" });
+
+    await db.execute({
+      sql: "UPDATE transactions SET wallet_id = NULL WHERE wallet_id = ? AND LOWER(user_email) = LOWER(?)",
+      args: [id, email],
+    });
+    await db.execute({
+      sql: "DELETE FROM wallet_transfers WHERE (from_wallet_id = ? OR to_wallet_id = ?) AND LOWER(user_email) = LOWER(?)",
+      args: [id, id, email],
+    });
+    await db.execute({
+      sql: "UPDATE pocket_movements SET wallet_id = NULL WHERE wallet_id = ? AND LOWER(user_email) = LOWER(?)",
+      args: [id, email],
+    });
+    await db.execute({
+      sql: "DELETE FROM wallets WHERE id = ? AND LOWER(user_email) = LOWER(?)",
+      args: [id, email],
+    });
+    return res.json({ success: true });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+app.post("/api/wallets/transfer", async (req, res) => {
+  try {
+    const db = getDb();
+    const {
+      user_email,
+      from_wallet_id,
+      to_wallet_id,
+      from_type,
+      from_id,
+      to_type,
+      to_id,
+      amount,
+      admin_fee,
+      note,
+      clientLocalDate,
+    } = req.body || {};
+    const email = String(user_email || req.headers["user-email"] || "").trim();
+    if (!email) return res.status(400).json({ error: "Email pengguna wajib disertakan" });
+
+    const srcType: "wallet" | "pocket" = from_type === "pocket" ? "pocket" : "wallet";
+    const dstType: "wallet" | "pocket" = to_type === "pocket" ? "pocket" : "wallet";
+    const srcId = String(from_id || from_wallet_id || "").trim();
+    const dstId = String(to_id || to_wallet_id || "").trim();
+    const numAmount = Math.round(Number(amount));
+    const parsedFee = admin_fee !== undefined && admin_fee !== null && admin_fee !== "" ? Math.round(Number(admin_fee)) : 0;
+    const safeAdminFee = Number.isFinite(parsedFee) && parsedFee > 0 ? parsedFee : 0;
+    const totalDeducted = numAmount + safeAdminFee;
+
+    if (!srcId || !dstId) return res.status(400).json({ error: "Pilih akun asal dan tujuan" });
+    if (srcType === dstType && srcId === dstId) {
+      return res.status(400).json({ error: "Akun asal dan tujuan tidak boleh sama" });
+    }
+    if (srcType === "pocket" && dstType === "pocket") {
+      return res.status(400).json({ error: "Transfer langsung antar Kantong belum didukung. Pilih minimal satu Dompet Aktif." });
+    }
+    if (!Number.isFinite(numAmount) || numAmount <= 0) {
+      return res.status(400).json({ error: "Nominal transfer harus lebih dari 0" });
+    }
+
+    const { wallets, pockets } = await getUserWalletsAndPockets(db, email);
+    const createdAt = new Date().toISOString();
+    const feeDate = getSafeClientLocalDate(clientLocalDate);
+
+    const recordAdminFeeTx = async (sourceWalletIdForFee: string) => {
+      if (safeAdminFee <= 0) return null;
+      const feeTxId = `tx_fee_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
+      const feeDesc = "Biaya admin/pajak transfer";
+      await db.execute({
+        sql: "INSERT INTO transactions (id, user_email, amount, type, category, description, created_at, recorded_at, wallet_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        args: [feeTxId, email, safeAdminFee, "expense", "Lainnya", feeDesc, feeDate, createdAt, sourceWalletIdForFee],
+      });
+      return {
+        id: feeTxId,
+        user_email: email,
+        nominal: safeAdminFee,
+        amount: safeAdminFee,
+        jenis: "pengeluaran",
+        type: "expense",
+        kategori: "Lainnya",
+        category: "Lainnya",
+        catatan: feeDesc,
+        description: feeDesc,
+        tanggal: feeDate,
+        created_at: feeDate,
+        recorded_at: createdAt,
+        wallet_id: sourceWalletIdForFee,
+      };
+    };
+
+    if (srcType === "wallet" && dstType === "wallet") {
+      const fromW = wallets.find((w: any) => w.id === srcId);
+      const toW = wallets.find((w: any) => w.id === dstId);
+      if (!fromW || !toW) return res.status(404).json({ error: "Dompet tidak ditemukan" });
+      const available = Number(fromW.current_balance || 0);
+      if (totalDeducted > available) {
+        return res.status(400).json({
+          error: `Saldo ${fromW.name} tidak mencukupi untuk total Rp ${totalDeducted.toLocaleString("id-ID")} (tersedia Rp ${available.toLocaleString("id-ID")})`,
+        });
+      }
+
+      const id = `tr_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
+      const cleanNote = String(note || `Transfer ${fromW.name} → ${toW.name}`).trim().slice(0, 140);
+
+      await db.execute({
+        sql: "INSERT INTO wallet_transfers (id, user_email, from_wallet_id, to_wallet_id, amount, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        args: [id, email, srcId, dstId, numAmount, cleanNote, createdAt],
+      });
+      const feeTransaction = await recordAdminFeeTx(srcId);
+
+      return res.status(201).json({
+        success: true,
+        mode: "wallet_to_wallet",
+        admin_fee: safeAdminFee,
+        feeTransaction,
+        transfer: { id, user_email: email, from_wallet_id: srcId, to_wallet_id: dstId, amount: numAmount, note: cleanNote, created_at: createdAt },
+      });
+    }
+
+    if (srcType === "wallet" && dstType === "pocket") {
+      const fromW = wallets.find((w: any) => w.id === srcId);
+      const toP = pockets.find((p: any) => p.id === dstId);
+      if (!fromW) return res.status(404).json({ error: "Dompet asal tidak ditemukan" });
+      if (!toP) return res.status(404).json({ error: "Kantong tujuan tidak ditemukan" });
+      const available = Number(fromW.current_balance || 0);
+      if (totalDeducted > available) {
+        return res.status(400).json({
+          error: `Saldo ${fromW.name} tidak mencukupi untuk total Rp ${totalDeducted.toLocaleString("id-ID")} (tersedia Rp ${available.toLocaleString("id-ID")})`,
+        });
+      }
+
+      const nextPocketBalance = (Number(toP.balance) || 0) + numAmount;
+      const mvId = `pmv_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
+      const cleanNote = String(note || `Transfer ${fromW.name} → ${toP.name}`).trim().slice(0, 140);
+
+      await db.execute({
+        sql: "UPDATE future_pockets SET balance = ? WHERE id = ? AND LOWER(user_email) = LOWER(?)",
+        args: [nextPocketBalance, toP.id, email],
+      });
+      await db.execute({
+        sql: "INSERT INTO pocket_movements (id, user_email, pocket_id, wallet_id, direction, amount, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        args: [mvId, email, toP.id, fromW.id, "in", numAmount, cleanNote, createdAt],
+      });
+      const feeTransaction = await recordAdminFeeTx(fromW.id);
+
+      return res.status(201).json({
+        success: true,
+        mode: "wallet_to_pocket",
+        admin_fee: safeAdminFee,
+        feeTransaction,
+        pocket: { ...toP, balance: nextPocketBalance },
+        movement: { id: mvId, user_email: email, pocket_id: toP.id, wallet_id: fromW.id, direction: "in", amount: numAmount, note: cleanNote, created_at: createdAt },
+      });
+    }
+
+    // pocket -> wallet
+    const fromP = pockets.find((p: any) => p.id === srcId);
+    const toW = wallets.find((w: any) => w.id === dstId);
+    if (!fromP) return res.status(404).json({ error: "Kantong asal tidak ditemukan" });
+    if (!toW) return res.status(404).json({ error: "Dompet tujuan tidak ditemukan" });
+    const available = Number(fromP.balance || 0);
+    if (totalDeducted > available) {
+      return res.status(400).json({
+        error: `Saldo kantong ${fromP.name} tidak mencukupi untuk total Rp ${totalDeducted.toLocaleString("id-ID")} (tersedia Rp ${available.toLocaleString("id-ID")})`,
+      });
+    }
+
+    const nextPocketBalance = available - totalDeducted;
+    const mvId = `pmv_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
+    const cleanNote = String(note || `Tarik ${fromP.name} → ${toW.name}`).trim().slice(0, 140);
+
+    await db.execute({
+      sql: "UPDATE future_pockets SET balance = ? WHERE id = ? AND LOWER(user_email) = LOWER(?)",
+      args: [nextPocketBalance, fromP.id, email],
+    });
+    await db.execute({
+      sql: "INSERT INTO pocket_movements (id, user_email, pocket_id, wallet_id, direction, amount, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      args: [mvId, email, fromP.id, toW.id, "out", numAmount, cleanNote, createdAt],
+    });
+    // Use pocket ID as wallet_id marker so fee expense doesn't double-deduct any Active Wallet
+    const feeTransaction = await recordAdminFeeTx(fromP.id);
+
+    return res.status(201).json({
+      success: true,
+      mode: "pocket_to_wallet",
+      admin_fee: safeAdminFee,
+      feeTransaction,
+      pocket: { ...fromP, balance: nextPocketBalance },
+      movement: { id: mvId, user_email: email, pocket_id: fromP.id, wallet_id: toW.id, direction: "out", amount: numAmount, note: cleanNote, created_at: createdAt },
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+app.delete("/api/wallets/transfer/:id", async (req, res) => {
+  try {
+    const db = getDb();
+    const { id } = req.params;
+    const email = String(req.query.user_email || req.headers["user-email"] || "").trim();
+    if (!email) return res.status(400).json({ error: "Email pengguna wajib disertakan" });
+    await db.execute({
+      sql: "DELETE FROM wallet_transfers WHERE id = ? AND LOWER(user_email) = LOWER(?)",
+      args: [id, email],
+    });
+    return res.json({ success: true });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+app.post("/api/pockets", async (req, res) => {
+  try {
+    const db = getDb();
+    const { user_email, name, icon, balance } = req.body || {};
+    const email = String(user_email || req.headers["user-email"] || "").trim();
+    if (!email) return res.status(400).json({ error: "Email pengguna wajib disertakan" });
+    const cleanName = String(name || "").trim().slice(0, 40);
+    if (!cleanName) return res.status(400).json({ error: "Nama kantong wajib diisi" });
+    const cleanIcon = String(icon || "🏦").trim().slice(0, 8) || "🏦";
+    const parsedBal = Number(balance);
+    const safeBal = Number.isFinite(parsedBal) && parsedBal >= 0 ? Math.round(parsedBal) : 0;
+    const id = `pocket_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
+    const createdAt = new Date().toISOString();
+
+    await db.execute({
+      sql: "INSERT INTO future_pockets (id, user_email, name, icon, balance, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+      args: [id, email, cleanName, cleanIcon, safeBal, createdAt],
+    });
+    return res.status(201).json({
+      success: true,
+      pocket: { id, user_email: email, name: cleanName, icon: cleanIcon, balance: safeBal, created_at: createdAt },
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+app.put("/api/pockets/:id", async (req, res) => {
+  try {
+    const db = getDb();
+    const { id } = req.params;
+    const { user_email, name, icon, balance } = req.body || {};
+    const email = String(user_email || req.headers["user-email"] || "").trim();
+    if (!email) return res.status(400).json({ error: "Email pengguna wajib disertakan" });
+
+    const existing = await db.execute({
+      sql: "SELECT * FROM future_pockets WHERE id = ? AND LOWER(user_email) = LOWER(?)",
+      args: [id, email],
+    });
+    if (existing.rows.length === 0) return res.status(404).json({ error: "Kantong tidak ditemukan" });
+    const row: any = existing.rows[0];
+    const cleanName = name !== undefined ? String(name).trim().slice(0, 40) : String(row.name);
+    if (!cleanName) return res.status(400).json({ error: "Nama kantong wajib diisi" });
+    const cleanIcon = icon !== undefined ? (String(icon).trim().slice(0, 8) || "🏦") : String(row.icon || "🏦");
+    const parsedBalance = balance !== undefined ? Number(balance) : Number(row.balance) || 0;
+    const cleanBalance = Number.isFinite(parsedBalance) && parsedBalance >= 0 ? Math.round(parsedBalance) : Number(row.balance) || 0;
+
+    await db.execute({
+      sql: "UPDATE future_pockets SET name = ?, icon = ?, balance = ? WHERE id = ? AND LOWER(user_email) = LOWER(?)",
+      args: [cleanName, cleanIcon, cleanBalance, id, email],
+    });
+    return res.json({
+      success: true,
+      pocket: { id, user_email: email, name: cleanName, icon: cleanIcon, balance: cleanBalance, created_at: String(row.created_at) },
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+app.delete("/api/pockets/:id", async (req, res) => {
+  try {
+    const db = getDb();
+    const { id } = req.params;
+    const email = String(req.query.user_email || req.headers["user-email"] || "").trim();
+    if (!email) return res.status(400).json({ error: "Email pengguna wajib disertakan" });
+    await db.execute({
+      sql: "DELETE FROM pocket_movements WHERE pocket_id = ? AND LOWER(user_email) = LOWER(?)",
+      args: [id, email],
+    });
+    await db.execute({
+      sql: "DELETE FROM future_pockets WHERE id = ? AND LOWER(user_email) = LOWER(?)",
+      args: [id, email],
+    });
+    return res.json({ success: true });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+app.post("/api/pockets/:id/move", async (req, res) => {
+  try {
+    const db = getDb();
+    const { id } = req.params;
+    const { user_email, wallet_id, direction, amount, note } = req.body || {};
+    const email = String(user_email || req.headers["user-email"] || "").trim();
+    if (!email) return res.status(400).json({ error: "Email pengguna wajib disertakan" });
+
+    const dir = direction === "out" ? "out" : "in";
+    const numAmount = Math.round(Number(amount));
+    if (!Number.isFinite(numAmount) || numAmount <= 0) {
+      return res.status(400).json({ error: "Nominal harus lebih dari 0" });
+    }
+
+    const existing = await db.execute({
+      sql: "SELECT * FROM future_pockets WHERE id = ? AND LOWER(user_email) = LOWER(?)",
+      args: [id, email],
+    });
+    if (existing.rows.length === 0) return res.status(404).json({ error: "Kantong tidak ditemukan" });
+    const row: any = existing.rows[0];
+    const currentBalance = Number(row.balance) || 0;
+    if (dir === "out" && numAmount > currentBalance) {
+      return res.status(400).json({ error: `Saldo kantong ${row.name} tidak mencukupi (tersedia Rp ${currentBalance.toLocaleString("id-ID")})` });
+    }
+
+    const nextBalance = dir === "in" ? currentBalance + numAmount : currentBalance - numAmount;
+    const cleanWalletId = wallet_id ? String(wallet_id).trim() : null;
+    if (dir === "in" && cleanWalletId) {
+      const { wallets } = await getUserWalletsAndPockets(db, email);
+      const srcWallet = wallets.find((w: any) => w.id === cleanWalletId);
+      if (srcWallet && numAmount > Number(srcWallet.current_balance || 0)) {
+        return res.status(400).json({
+          error: `Saldo ${srcWallet.name} tidak mencukupi (tersedia Rp ${Number(srcWallet.current_balance || 0).toLocaleString("id-ID")})`,
+        });
+      }
+    }
+    const mvId = `pmv_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
+    const cleanNote = String(note || (dir === "in" ? `Alokasi ke ${row.name}` : `Tarik dari ${row.name}`)).trim().slice(0, 140);
+    const createdAt = new Date().toISOString();
+
+    await db.execute({
+      sql: "UPDATE future_pockets SET balance = ? WHERE id = ? AND LOWER(user_email) = LOWER(?)",
+      args: [nextBalance, id, email],
+    });
+    await db.execute({
+      sql: "INSERT INTO pocket_movements (id, user_email, pocket_id, wallet_id, direction, amount, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      args: [mvId, email, id, cleanWalletId, dir, numAmount, cleanNote, createdAt],
+    });
+
+    return res.status(201).json({
+      success: true,
+      pocket: { id, user_email: email, name: String(row.name), icon: String(row.icon || "🏦"), balance: nextBalance, created_at: String(row.created_at) },
+      movement: { id: mvId, user_email: email, pocket_id: id, wallet_id: cleanWalletId, direction: dir, amount: numAmount, note: cleanNote, created_at: createdAt },
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+app.delete("/api/pockets/movements/:id", async (req, res) => {
+  try {
+    const db = getDb();
+    const { id } = req.params;
+    const email = String(req.query.user_email || req.headers["user-email"] || "").trim();
+    if (!email) return res.status(400).json({ error: "Email pengguna wajib disertakan" });
+
+    const mvRes = await db.execute({
+      sql: "SELECT * FROM pocket_movements WHERE id = ? AND LOWER(user_email) = LOWER(?)",
+      args: [id, email],
+    });
+    if (mvRes.rows.length === 0) return res.status(404).json({ error: "Mutasi kantong tidak ditemukan" });
+    const mv: any = mvRes.rows[0];
+    const pRes = await db.execute({
+      sql: "SELECT * FROM future_pockets WHERE id = ? AND LOWER(user_email) = LOWER(?)",
+      args: [String(mv.pocket_id), email],
+    });
+    if (pRes.rows.length > 0) {
+      const curBal = Number(pRes.rows[0].balance) || 0;
+      const amt = Number(mv.amount) || 0;
+      const reverted = mv.direction === "in" ? Math.max(0, curBal - amt) : curBal + amt;
+      await db.execute({
+        sql: "UPDATE future_pockets SET balance = ? WHERE id = ? AND LOWER(user_email) = LOWER(?)",
+        args: [reverted, String(mv.pocket_id), email],
+      });
+    }
+    await db.execute({
+      sql: "DELETE FROM pocket_movements WHERE id = ? AND LOWER(user_email) = LOWER(?)",
+      args: [id, email],
+    });
+    return res.json({ success: true });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
 app.get("/api/budgets", async (req, res) => {
   try {
     const db = getDb();
@@ -835,10 +1574,34 @@ app.get("/api/budgets", async (req, res) => {
       return res.status(400).json({ error: "Email pengguna wajib disertakan" });
     }
     const result = await db.execute({
-      sql: "SELECT * FROM budgets WHERE user_email = ?",
+      sql: "SELECT * FROM budgets WHERE LOWER(user_email) = LOWER(?)",
       args: [String(user_email)]
     });
-    res.json(result.rows[0] || null);
+    const row = result.rows[0] as any;
+    if (!row) return res.json(null);
+    const totalIncome = Number(row.total_income) || 0;
+    const inferredNeedsPct =
+      row.needs_pct !== undefined && row.needs_pct !== null && Number(row.needs_pct) > 0
+        ? Number(row.needs_pct)
+        : totalIncome > 0 && Number(row.limit_50) > 0
+          ? Math.round((Number(row.limit_50) / totalIncome) * 100)
+          : 50;
+    const inferredWantsPct =
+      row.wants_pct !== undefined && row.wants_pct !== null && Number(row.wants_pct) > 0
+        ? Number(row.wants_pct)
+        : totalIncome > 0 && Number(row.limit_30) > 0
+          ? Math.round((Number(row.limit_30) / totalIncome) * 100)
+          : 30;
+    const inferredSavingsPct =
+      row.savings_pct !== undefined && row.savings_pct !== null && Number(row.savings_pct) > 0
+        ? Number(row.savings_pct)
+        : Math.max(0, 100 - inferredNeedsPct - inferredWantsPct);
+    res.json({
+      ...row,
+      needs_pct: inferredNeedsPct,
+      wants_pct: inferredWantsPct,
+      savings_pct: inferredSavingsPct,
+    });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
@@ -847,27 +1610,71 @@ app.get("/api/budgets", async (req, res) => {
 app.post("/api/budgets", async (req, res) => {
   try {
     const db = getDb();
-    const { total_income, limit_50, limit_30, limit_20, active_mode, user_email } = req.body;
+    const {
+      total_income,
+      limit_50,
+      limit_30,
+      limit_20,
+      active_mode,
+      needs_pct,
+      wants_pct,
+      savings_pct,
+      user_email
+    } = req.body;
     const email = user_email || req.headers["user-email"];
     if (!email) {
       return res.status(400).json({ error: "Email pengguna wajib disertakan" });
     }
 
+    const totalInc = Number(total_income) || 0;
+    const nPct = Number(needs_pct);
+    const wPct = Number(wants_pct);
+    const sPct = Number(savings_pct);
+    const hasCustomRatios =
+      Number.isFinite(nPct) && Number.isFinite(wPct) && Number.isFinite(sPct) &&
+      nPct >= 0 && wPct >= 0 && sPct >= 0 && Math.round(nPct + wPct + sPct) === 100;
+
+    const finalNeedsPct = hasCustomRatios ? Math.round(nPct) : 50;
+    const finalWantsPct = hasCustomRatios ? Math.round(wPct) : 30;
+    const finalSavingsPct = hasCustomRatios ? Math.round(sPct) : 20;
+
     const newBudget = {
       id: String(email),
       user_email: String(email),
-      total_income: Number(total_income) || 0,
-      limit_50: Number(limit_50) || 0,
-      limit_30: Number(limit_30) || 0,
-      limit_20: Number(limit_20) || 0,
-      active_mode: active_mode === "custom_budget" ? "custom_budget" : "formula_50_30_20"
+      total_income: totalInc,
+      limit_50: Number(limit_50) || Math.round((totalInc * finalNeedsPct) / 100),
+      limit_30: Number(limit_30) || Math.round((totalInc * finalWantsPct) / 100),
+      limit_20: Number(limit_20) || Math.round((totalInc * finalSavingsPct) / 100),
+      active_mode: active_mode === "custom_budget" ? "custom_budget" : "formula_50_30_20",
+      needs_pct: finalNeedsPct,
+      wants_pct: finalWantsPct,
+      savings_pct: finalSavingsPct,
     };
     
     await db.execute({
-      sql: `INSERT INTO budgets (id, user_email, total_income, limit_50, limit_30, limit_20, active_mode) 
-            VALUES (?, ?, ?, ?, ?, ?, ?) 
-            ON CONFLICT(id) DO UPDATE SET total_income = excluded.total_income, limit_50 = excluded.limit_50, limit_30 = excluded.limit_30, limit_20 = excluded.limit_20, active_mode = excluded.active_mode`,
-      args: [newBudget.id, newBudget.user_email, newBudget.total_income, newBudget.limit_50, newBudget.limit_30, newBudget.limit_20, newBudget.active_mode]
+      sql: `INSERT INTO budgets (id, user_email, total_income, limit_50, limit_30, limit_20, active_mode, needs_pct, wants_pct, savings_pct) 
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) 
+            ON CONFLICT(id) DO UPDATE SET 
+              total_income = excluded.total_income, 
+              limit_50 = excluded.limit_50, 
+              limit_30 = excluded.limit_30, 
+              limit_20 = excluded.limit_20, 
+              active_mode = excluded.active_mode,
+              needs_pct = excluded.needs_pct,
+              wants_pct = excluded.wants_pct,
+              savings_pct = excluded.savings_pct`,
+      args: [
+        newBudget.id,
+        newBudget.user_email,
+        newBudget.total_income,
+        newBudget.limit_50,
+        newBudget.limit_30,
+        newBudget.limit_20,
+        newBudget.active_mode,
+        newBudget.needs_pct,
+        newBudget.wants_pct,
+        newBudget.savings_pct,
+      ]
     });
 
     res.status(200).json(newBudget);
@@ -928,7 +1735,7 @@ app.put("/api/goals/:id", async (req, res) => {
 app.delete("/api/goals/:id", async (req, res) => {
   try {
     const db = getDb();
-    const email = req.body.user_email || req.headers["user-email"];
+    const email = req.body?.user_email || req.query?.user_email || req.headers["user-email"];
     const goalId = String(req.params.id || "").trim();
 
     if (!email || !goalId) {
@@ -936,7 +1743,7 @@ app.delete("/api/goals/:id", async (req, res) => {
     }
 
     await db.execute({
-      sql: "DELETE FROM goals WHERE id = ? AND user_email = ?",
+      sql: "DELETE FROM goals WHERE id = ? AND LOWER(user_email) = LOWER(?)",
       args: [goalId, String(email)],
     });
 
@@ -1162,6 +1969,170 @@ app.post("/api/login", async (req, res) => {
     });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+// Demo Account Login (isolated sandbox account with realistic pre-seeded data for testing)
+app.post("/api/demo-login", async (req, res) => {
+  try {
+    const db = getDb();
+    await ensureDB();
+
+    const demoId = "demo_user_mooduit";
+    const demoEmail = "demo@mooduit.app";
+    const demoName = "Akun Demo";
+    const demoPicture = "https://api.dicebear.com/7.x/avataaars/svg?seed=MooduitDemo";
+
+    const existingUserRes = await db.execute({
+      sql: "SELECT * FROM users WHERE LOWER(email) = LOWER(?)",
+      args: [demoEmail],
+    });
+
+    if (existingUserRes.rows.length === 0) {
+      await db.execute({
+        sql: "INSERT INTO users (id, name, email, password, picture, authProvider, streakCount, current_streak) VALUES (?, ?, ?, '', ?, 'demo', 5, 5)",
+        args: [demoId, demoName, demoEmail, demoPicture],
+      });
+    }
+
+    // Seed sample wallets, transfers, pockets, transactions, budget, and dream targets only if empty
+    const [wCheck, txCheck, pCheck] = await Promise.all([
+      db.execute({ sql: "SELECT COUNT(*) as cnt FROM wallets WHERE LOWER(user_email) = LOWER(?)", args: [demoEmail] }),
+      db.execute({ sql: "SELECT COUNT(*) as cnt FROM transactions WHERE LOWER(user_email) = LOWER(?)", args: [demoEmail] }),
+      db.execute({ sql: "SELECT COUNT(*) as cnt FROM future_pockets WHERE LOWER(user_email) = LOWER(?)", args: [demoEmail] }),
+    ]);
+
+    const walletCount = Number(wCheck.rows[0]?.cnt || 0);
+    const txCount = Number(txCheck.rows[0]?.cnt || 0);
+    const pocketCount = Number(pCheck.rows[0]?.cnt || 0);
+    const nowIso = new Date().toISOString();
+
+    const serverTodayParts = getDatePartsInTimeZone(new Date(), process.env.BIRTHDAY_TIMEZONE || "Asia/Makassar");
+    const todayDate = new Date(Date.UTC(Number(serverTodayParts.year), Number(serverTodayParts.month) - 1, Number(serverTodayParts.day)));
+    const daysAgo = (n: number) => {
+      const d = new Date(todayDate.getTime() - n * 86400000);
+      return d.toISOString().slice(0, 10);
+    };
+
+    const demoWallets = [
+      { id: "demo_wallet_bca", name: "BCA", icon: "🏦", preset: "navy", initial_balance: 3500000 },
+      { id: "demo_wallet_gopay", name: "GoPay", icon: "📱", preset: "emerald", initial_balance: 450000 },
+      { id: "demo_wallet_mandiri", name: "Mandiri", icon: "💳", preset: "indigo", initial_balance: 1800000 },
+      { id: "demo_wallet_tunai", name: "Tunai", icon: "💵", preset: "amber_dark", initial_balance: 350000 },
+    ];
+
+    if (walletCount === 0) {
+      for (const w of demoWallets) {
+        await db.execute({
+          sql: "INSERT OR IGNORE INTO wallets (id, user_email, name, icon, color_preset, initial_balance, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+          args: [w.id, demoEmail, w.name, w.icon, w.preset, w.initial_balance, nowIso],
+        });
+      }
+      await db.execute({
+        sql: "INSERT OR IGNORE INTO wallet_transfers (id, user_email, from_wallet_id, to_wallet_id, amount, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        args: ["demo_tr_1", demoEmail, "demo_wallet_bca", "demo_wallet_gopay", 200000, "Top up GoPay bulanan", nowIso],
+      });
+    }
+
+    let shouldSeedDemoPockets = pocketCount === 0;
+    if (!shouldSeedDemoPockets) {
+      const [pRowsRes, pmCheck] = await Promise.all([
+        db.execute({ sql: "SELECT id, balance FROM future_pockets WHERE LOWER(user_email) = LOWER(?)", args: [demoEmail] }),
+        db.execute({ sql: "SELECT COUNT(*) as cnt FROM pocket_movements WHERE LOWER(user_email) = LOWER(?)", args: [demoEmail] }),
+      ]);
+      const movementCount = Number(pmCheck.rows[0]?.cnt || 0);
+      const hasOnlyZeroDefaultPockets =
+        movementCount === 0 &&
+        pRowsRes.rows.length > 0 &&
+        pRowsRes.rows.every((r: any) => String(r.id || "").startsWith("pocket_") && Number(r.balance || 0) === 0);
+      if (hasOnlyZeroDefaultPockets) {
+        await db.execute({ sql: "DELETE FROM future_pockets WHERE LOWER(user_email) = LOWER(?)", args: [demoEmail] });
+        shouldSeedDemoPockets = true;
+      }
+    }
+
+    if (shouldSeedDemoPockets) {
+      const demoPockets = [
+        { id: "demo_pocket_darurat", name: "Dana Darurat", icon: "🚨", balance: 2500000 },
+        { id: "demo_pocket_investasi", name: "Investasi", icon: "📈", balance: 1200000 },
+        { id: "demo_pocket_saham", name: "Saham", icon: "📊", balance: 850000 },
+        { id: "demo_pocket_tabungan", name: "Tabungan", icon: "🏦", balance: 600000 },
+      ];
+      for (const p of demoPockets) {
+        await db.execute({
+          sql: "INSERT OR IGNORE INTO future_pockets (id, user_email, name, icon, balance, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+          args: [p.id, demoEmail, p.name, p.icon, p.balance, nowIso],
+        });
+      }
+    }
+
+    if (txCount === 0) {
+      const demoTransactions = [
+        { id: "demo_tx_1", amount: 6500000, type: "income", category: "Gaji & Upah", desc: "Gaji Bulanan", date: daysAgo(12), wallet: "demo_wallet_bca" },
+        { id: "demo_tx_2", amount: 1000000, type: "income", category: "Bonus & THR", desc: "Bonus Project Freelance", date: daysAgo(6), wallet: "demo_wallet_mandiri" },
+        { id: "demo_tx_3", amount: 45000, type: "expense", category: "Makan & Minum", desc: "Kopi & Roti Pagi", date: daysAgo(0), wallet: "demo_wallet_gopay" },
+        { id: "demo_tx_4", amount: 35000, type: "expense", category: "Transportasi", desc: "Isi Bensin Motor", date: daysAgo(1), wallet: "demo_wallet_tunai" },
+        { id: "demo_tx_5", amount: 285000, type: "expense", category: "Kebutuhan Pokok", desc: "Belanja Mingguan Minimarket", date: daysAgo(2), wallet: "demo_wallet_bca" },
+        { id: "demo_tx_6", amount: 350000, type: "expense", category: "Tagihan", desc: "Listrik & Internet WiFi", date: daysAgo(4), wallet: "demo_wallet_bca" },
+        { id: "demo_tx_7", amount: 120000, type: "expense", category: "Hiburan", desc: "Nonton Bioskop Weekend", date: daysAgo(5), wallet: "demo_wallet_gopay" },
+        { id: "demo_tx_8", amount: 240000, type: "expense", category: "Belanja", desc: "Baju Kasual", date: daysAgo(7), wallet: "demo_wallet_mandiri" },
+        { id: "demo_tx_9", amount: 68000, type: "expense", category: "Makan & Minum", desc: "Makan Siang Bareng Tim", date: daysAgo(3), wallet: "demo_wallet_gopay" },
+        { id: "demo_tx_10", amount: 500000, type: "expense", category: "Target Impian", desc: "Tabungan Target Impian Liburan Bali", date: daysAgo(8), wallet: "demo_wallet_mandiri" },
+      ];
+      for (const t of demoTransactions) {
+        await db.execute({
+          sql: "INSERT OR IGNORE INTO transactions (id, user_email, amount, type, category, description, created_at, recorded_at, wallet_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          args: [t.id, demoEmail, t.amount, t.type, t.category, t.desc, t.date, nowIso, t.wallet],
+        });
+      }
+
+      // Smart Budget 50/30/20
+      await db.execute({
+        sql: "INSERT OR REPLACE INTO budgets (id, user_email, total_income, limit_50, limit_30, limit_20, active_mode) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        args: ["demo_budget_1", demoEmail, 7500000, 3750000, 2250000, 1500000, "formula_50_30_20"],
+      });
+
+      // Dream targets
+      await db.execute({
+        sql: "INSERT OR IGNORE INTO goals (id, user_email, name, price, nama, harga, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        args: ["demo_goal_1", demoEmail, "Liburan Bali", 4500000, "Liburan Bali", 4500000, nowIso],
+      });
+      await db.execute({
+        sql: "INSERT OR IGNORE INTO goals (id, user_email, name, price, nama, harga, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        args: ["demo_goal_2", demoEmail, "Laptop Baru", 12000000, "Laptop Baru", 12000000, nowIso],
+      });
+    }
+
+    const userRow: any = (
+      await db.execute({
+        sql: "SELECT * FROM users WHERE LOWER(email) = LOWER(?)",
+        args: [demoEmail],
+      })
+    ).rows[0];
+
+    const sessionToken = `session_demo_${Date.now()}`;
+    res.setHeader("Set-Cookie", `sessionToken=${sessionToken}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400`);
+
+    return res.json({
+      id: String(userRow?.id || demoId),
+      name: String(userRow?.name || demoName),
+      email: demoEmail,
+      picture: String(userRow?.picture || demoPicture),
+      dob: String(userRow?.dob || ""),
+      birth_date: String(userRow?.dob || ""),
+      last_birthday_year: userRow?.last_birthday_year ? Number(userRow.last_birthday_year) : null,
+      monthly_reset_enabled: Boolean(Number(userRow?.monthly_reset_enabled || 0)),
+      monthly_reset_day: Number(userRow?.monthly_reset_day || 1),
+      cycle_start_date: String(userRow?.cycle_start_date || ""),
+      cycle_reset_at: String(userRow?.cycle_reset_at || ""),
+      last_reset_period: String(userRow?.last_reset_period || ""),
+      authProvider: "demo",
+      isDemo: true,
+      sessionToken,
+    });
+  } catch (err: any) {
+    console.error("Demo login error:", err);
+    return res.status(500).json({ error: err?.message || "Gagal masuk ke akun demo" });
   }
 });
 
@@ -1742,37 +2713,52 @@ app.post("/api/reset-password", async (req, res) => {
   }
 });
 
-// Helper to fetch the Gemini API key dynamically, supporting multiple environment formats securely
-function getGeminiApiKey(customKey?: string): string {
-  // 1. Prioritize custom key explicitly passed from frontend/user settings if provided
-  if (customKey && typeof customKey === "string" && customKey.trim().length > 0) {
-    return customKey.trim();
-  }
-  // 2. Read from backend environment variables
+// Helper to validate & fetch server-side GEMINI_API_KEY (valid only if prefixed with "AIza")
+function isValidGeminiApiKey(key?: string | null): boolean {
+  if (!key || typeof key !== "string") return false;
+  const trimmed = key.trim();
+  return trimmed.startsWith("AIza") && trimmed.length >= 20;
+}
+
+function getGeminiApiKey(): string {
   if (typeof process !== "undefined" && process.env) {
-    const scannerKey = process.env.SCANNER_GEMINI_KEY;
-    if (scannerKey && typeof scannerKey === "string" && scannerKey.trim().length > 0) {
-      return scannerKey.trim();
-    }
-    const envKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
-    if (envKey && typeof envKey === "string" && envKey.trim().length > 0 && envKey !== "MY_GEMINI_API_KEY") {
-      return envKey.trim();
-    }
-    const viteKey = process.env.VITE_GEMINI_API_KEY;
-    if (viteKey && typeof viteKey === "string" && viteKey.trim().length > 0 && !viteKey.startsWith("gen-lang-client-")) {
-      return viteKey.trim();
+    const envKey = process.env.GEMINI_API_KEY;
+    if (isValidGeminiApiKey(envKey)) {
+      return String(envKey).trim();
     }
   }
   return "";
 }
 
+function isGeminiAuthError(err: any): boolean {
+  const status = Number(err?.status || err?.statusCode || 0);
+  const body = typeof err?.body === "string" ? err.body : "";
+  const combined = `${err?.name || ""} ${err?.message || ""} ${body}`.toLowerCase();
+  return (
+    status === 401 ||
+    status === 403 ||
+    combined.includes("authenticationerror") ||
+    combined.includes("unauthenticated") ||
+    combined.includes("access_token_type_unsupported") ||
+    combined.includes("api_key_invalid") ||
+    combined.includes("api key not valid") ||
+    combined.includes("permission_denied")
+  );
+}
+
+function getGeminiAuthErrorMessage(language: "id" | "en"): string {
+  return language === "en"
+    ? "Gemini API key is invalid or not configured. Please check or update GEMINI_API_KEY in Settings > Secrets."
+    : "API key Gemini tidak valid atau belum dikonfigurasi dengan benar. Silakan periksa atau perbarui GEMINI_API_KEY di panel Settings > Secrets.";
+}
+
 let aiInstance: GoogleGenAI | null = null;
 let cachedApiKey: string = "";
 
-function getAiClient(customKey?: string): GoogleGenAI {
-  const apiKey = getGeminiApiKey(customKey);
+function getAiClient(_customKey?: string): GoogleGenAI {
+  const apiKey = getGeminiApiKey();
   if (!apiKey) {
-    throw new Error("API Key Gemini tidak ditemukan atau belum dikonfigurasi");
+    throw new Error("GEMINI_API_KEY (berawalan AIza...) belum dikonfigurasi");
   }
   if (aiInstance && cachedApiKey === apiKey) {
     return aiInstance;
@@ -1792,22 +2778,22 @@ function getAiClient(customKey?: string): GoogleGenAI {
 // API Scan Receipt
 app.post("/api/scan-receipt", async (req, res) => {
   try {
-    const { image, mimeType, tempGeminiKey } = req.body;
+    const { image, mimeType, user_email } = req.body;
 
     if (!image || !mimeType) {
       return res.status(400).json({ error: "Missing image or mimeType" });
     }
 
-    const apiKey = (tempGeminiKey && tempGeminiKey.trim()) || process.env.SCANNER_GEMINI_KEY || process.env.GEMINI_API_KEY || getGeminiApiKey(tempGeminiKey);
+    const apiKey = getGeminiApiKey();
 
     if (!apiKey) {
-      return res.status(400).json({ error: 'API Key Scanner tidak ditemukan. Masukkan di pengaturan atau .env' });
+      return res.status(400).json({ error: 'GEMINI_API_KEY (berawalan AIza...) belum dikonfigurasi di Settings > Secrets.' });
     }
 
     // Sanitize Base64 image data
     const cleanBase64 = image.replace(/^data:image\/[a-zA-Z]+;base64,/, "");
 
-    const prompt = `Anda adalah asisten AI akuntan global profesional. Tugas Anda adalah mengekstrak data dari gambar struk belanja dari negara mana pun, dalam bahasa dan mata uang apa pun.
+    const prompt = `Anda adalah asisten AI akuntan global profesional. Tugas Anda adalah mengekstrak data dari gambar struk belanja atau screenshot mutasi/transfer bank/e-wallet dari negara mana pun, dalam bahasa dan mata uang apa pun.
 Berikan HANYA output berupa JSON valid tanpa tambahan teks apa pun, tanpa markdown.
 
 Format JSON yang diwajibkan:
@@ -1817,6 +2803,7 @@ Format JSON yang diwajibkan:
   "date": "Tanggal transaksi dalam format YYYY-MM-DD",
   "category": "Pilih salah satu yang paling relevan: Kebutuhan Pokok / Makan & Minum / Transportasi / Hiburan / Kesehatan / Pendidikan / Tagihan / Belanja / Lainnya",
   "cashPaid": Angka uang yang dibayarkan pelanggan (jika tidak ada, samakan dengan totalAmount),
+  "paymentSource": "Nama bank/e-wallet/metode pembayaran jika tertera pada struk atau screenshot (contoh: BCA, Mandiri, BRI, BNI, BSI, GoPay, OVO, DANA, ShopeePay, QRIS, Tunai, atau string kosong jika tidak terlihat)",
   "items": [
     { "namaItem": "Nama barang/pesanan sesuai bahasa aslinya", "harga": Angka harga barang tersebut (tipe data number) }
   ]
@@ -1826,9 +2813,10 @@ ATURAN KETAT:
 1. Abaikan informasi non-barang seperti "No. order", "Kasir", "Dine in", "Kembali", "Change", "Tax", "VAT", "Tip", atau "Terima Kasih".
 2. Jangan masukkan pajak (Tax/VAT) atau Tip sebagai item barang tersendiri.
 3. Pastikan 'totalAmount' adalah angka final (Total) yang ditagihkan/harus dibayar.
-4. Jika struk berbahasa asing, JANGAN terjemahkan nama barang atau nama toko, tetapi WAJIB pilih 'category' ke dalam salah satu kategori bahasa Indonesia di atas.`;
+4. Deteksi metode pembayaran atau nama bank/e-wallet pengirim di 'paymentSource' jika terlihat jelas.
+5. Jika struk berbahasa asing, JANGAN terjemahkan nama barang atau nama toko, tetapi WAJIB pilih 'category' ke dalam salah satu kategori bahasa Indonesia di atas.`;
 
-    const ai = getAiClient(apiKey);
+    const ai = getAiClient();
     const interaction = await ai.interactions.create({
       model: "gemini-4-hydrogen",
       input: [
@@ -1880,12 +2868,39 @@ ATURAN KETAT:
       result.items = [];
     }
 
+    let matchedWalletId: string | null = null;
+    let matchedWalletName: string | null = null;
+    const scanEmail = String(user_email || req.headers["user-email"] || "").trim();
+    if (scanEmail && result.paymentSource) {
+      try {
+        const db = getDb();
+        const { wallets } = await getUserWalletsAndPockets(db, scanEmail);
+        const matched = matchWalletServerSide(result.paymentSource, wallets);
+        if (matched) {
+          matchedWalletId = matched.id;
+          matchedWalletName = matched.name;
+        }
+      } catch (e) {
+        // Ignore non-fatal wallet lookup errors
+      }
+    }
+
     return res.status(200).json({
       isFallback: false,
-      ...result
+      ...result,
+      paymentSource: String(result.paymentSource || "").trim(),
+      matchedWalletId,
+      matchedWalletName
     });
   } catch (error: any) {
-    console.error("Error processing receipt with Gemini:", error);
+    if (isGeminiAuthError(error)) {
+      const statusCode = Number(error?.status) === 403 ? 403 : 401;
+      console.warn(`[Scanner /api/scan-receipt Auth Warning]: HTTP ${statusCode} — invalid or unsupported GEMINI_API_KEY.`);
+      return res.status(statusCode).json({
+        error: getGeminiAuthErrorMessage("id"),
+      });
+    }
+    console.warn("Warning processing receipt with Gemini:", error?.message || error);
     return res.status(500).json({ 
       error: 'Gagal menganalisis struk', 
       details: error.message 
@@ -2002,6 +3017,7 @@ function mapDbRowToFrontendTx(row: any) {
     tanggal: row.created_at ? String(row.created_at).split("T")[0] : getServerLocalDateString(),
     recorded_at: row.recorded_at ? String(row.recorded_at) : "",
     icon: MOODUIT_CATEGORY_ICONS[kategori] || "🧾",
+    wallet_id: row.wallet_id ? String(row.wallet_id) : null,
   };
 }
 
@@ -2122,7 +3138,6 @@ app.post("/api/chat", async (req, res) => {
     const body = req.body || {};
     const messages = Array.isArray(body.messages) ? body.messages : [];
     const language = body.language === "en" ? "en" : "id";
-    const tempGeminiKey = typeof body.tempGeminiKey === "string" ? body.tempGeminiKey : "";
     const userEmail = String(body.user_email || req.headers["user-email"] || "").trim();
     const clientLocalDate = getSafeClientLocalDate(body.clientLocalDate);
 
@@ -2130,12 +3145,7 @@ app.post("/api/chat", async (req, res) => {
       return res.status(400).json({ error: "Messages array is required" });
     }
 
-    const apiKey = getGeminiApiKey(tempGeminiKey);
-    if (!apiKey) {
-      return res.status(503).json({
-        error: "GEMINI_API_KEY belum dikonfigurasi di server. Tambahkan GEMINI_API_KEY pada Secrets untuk menggunakan AI Advisor.",
-      });
-    }
+    const apiKey = getGeminiApiKey();
 
     const resetSettings = userEmail
       ? await evaluateUserMonthlyReset(db, userEmail, clientLocalDate)
@@ -2160,94 +3170,191 @@ app.post("/api/chat", async (req, res) => {
     const activeExpense = activeRows.filter((t: any) => t.type === "expense").reduce((acc: number, t: any) => acc + Number(t.amount || 0), 0);
     const activeBalance = activeIncome - activeExpense;
 
+    const walletState = userEmail
+      ? await getUserWalletsAndPockets(db, userEmail)
+      : { wallets: [], transfers: [], pockets: [], pocketMovements: [] };
+    const [goalRes, budgetRes, planRes] = await Promise.all([
+      userEmail
+        ? db.execute({ sql: "SELECT * FROM goals WHERE LOWER(user_email) = LOWER(?)", args: [userEmail] })
+        : Promise.resolve({ rows: [] }),
+      userEmail
+        ? db.execute({ sql: "SELECT * FROM budgets WHERE LOWER(user_email) = LOWER(?)", args: [userEmail] })
+        : Promise.resolve({ rows: [] }),
+      userEmail
+        ? db.execute({ sql: "SELECT * FROM budget_plans WHERE LOWER(user_email) = LOWER(?)", args: [userEmail] })
+        : Promise.resolve({ rows: [] }),
+    ]);
+
+    const walletListSummary = walletState.wallets.length > 0
+      ? walletState.wallets.map((w: any) => `- ${w.name} (id: ${w.id}, initial: Rp ${Number(w.initial_balance || 0).toLocaleString("id-ID")}, saldo live: Rp ${Number(w.current_balance || 0).toLocaleString("id-ID")})`).join("\n")
+      : "- Belum ada dompet aktif terdaftar.";
+    const pocketListSummary = walletState.pockets.length > 0
+      ? walletState.pockets.map((p: any) => `- ${p.icon} ${p.name} (id: ${p.id}, saldo: Rp ${Number(p.balance || 0).toLocaleString("id-ID")})`).join("\n")
+      : "- Belum ada kantong masa depan.";
+    const goalListSummary = (goalRes.rows || []).length > 0
+      ? (goalRes.rows || []).map((g: any) => `- ${g.nama || g.name} (id: ${g.id}, target: Rp ${Number(g.harga || g.price || 0).toLocaleString("id-ID")})`).join("\n")
+      : "- Belum ada target impian.";
+    const budgetSummary = budgetRes.rows[0]
+      ? `mode=${budgetRes.rows[0].active_mode}, income=${Number(budgetRes.rows[0].total_income || 0).toLocaleString("id-ID")}, 50%=${Number(budgetRes.rows[0].limit_50 || 0).toLocaleString("id-ID")}, 30%=${Number(budgetRes.rows[0].limit_30 || 0).toLocaleString("id-ID")}, 20%=${Number(budgetRes.rows[0].limit_20 || 0).toLocaleString("id-ID")}`
+      : "Belum diatur";
+
     const systemInstruction =
-      `Kamu adalah "MOODUIT AI Agent", penasihat keuangan pribadi & asisten pencatatan cerdas untuk pengguna MOODUIT (${language === "en" ? "English" : "Bahasa Indonesia"}).\n` +
+      `Kamu adalah "MOODUIT AI Agent" — asisten keuangan pribadi dengan KONTROL PENUH atas seluruh data keuangan milik pengguna ini sendiri (${language === "en" ? "English" : "Bahasa Indonesia"}).\n` +
+      `PENTING: Kamu WAJIB mengeksekusi permintaan pengelolaan data milik user sendiri melalui tools yang tersedia dan TIDAK PERNAH menolak perintah CRUD, edit, hapus, reset saldo, atau hapus massal data milik user sendiri.\n` +
       `Tanggal lokal perangkat pengguna hari ini: ${clientLocalDate}.\n` +
-      `Status Siklus Reset Bulanan: ${resetSettings.monthly_reset_enabled ? `AKTIF (Siklus mulai ${resetSettings.cycle_start_date}, tanggal reset tiap tanggal ${resetSettings.monthly_reset_day})` : "NONAKTIF (hitung seluruh riwayat)"}.\n` +
-      `Saldo Aktif saat ini: Rp ${activeBalance.toLocaleString("id-ID")} (Pemasukan siklus aktif: Rp ${activeIncome.toLocaleString("id-ID")}, Pengeluaran siklus aktif: Rp ${activeExpense.toLocaleString("id-ID")}).\n\n` +
-      `ATURAN PENGGUNAAN TOOLS (WAJIB DIPATUHI):\n` +
-      `1. MENCATAT TRANSAKSI (add_transaction):\n` +
-      `   - Gunakan saat user meminta mencatat pengeluaran atau pemasukan, termasuk jika user menyebutkan BEBERAPA transaksi sekaligus dalam 1 pesan (panggil add_transaction berkali-kali untuk setiap item!).\n` +
-      `   - Parse nominal singkat seperti "25rb" -> 25000, "1,5jt" -> 1500000, "50k" -> 50000.\n` +
-      `   - Kategori Pengeluaran wajib salah satu dari 9 kategori standar: "Kebutuhan Pokok", "Transportasi", "Hiburan", "Makan & Minum", "Kesehatan", "Pendidikan", "Tagihan", "Belanja", "Lainnya".\n` +
-      `   - Kategori Pemasukan wajib salah satu dari: "Gaji & Upah", "Bonus & THR", "Hasil Usaha", "Investasi", "Pemberian", "Lainnya".\n` +
-      `   - Jika tanggal tidak disebut, kosongkan atau isi "${clientLocalDate}". Jika menyebut "kemarin", kurangi 1 hari dari ${clientLocalDate}.\n` +
-      `2. MENCARI / MENGEDIT TRANSAKSI (search_transactions -> edit_transaction):\n` +
-      `   - SEBELUM memanggil edit_transaction atau delete_transaction, WAJIB panggil search_transactions terlebih dahulu untuk menemukan ID transaksi yang akurat!\n` +
-      `   - Jika hasil search_transactions menemukan lebih dari 1 kandidat transaksi yang ambigu dan tidak jelas mana yang dimaksud user, JANGAN langsung mengubah atau menghapus; tampilkan daftar kandidat (tanggal, nominal, kategori, catatan) dan tanya user mana yang dimaksud.\n` +
-      `3. MENGHAPUS TRANSAKSI (delete_transaction):\n` +
-      `   - Cari transaksi dulu dengan search_transactions, lalu panggil delete_transaction(id) jika kandidat jelas (atau setelah user memilih).\n` +
-      `   - delete_transaction TIDAK menghapus langsung; backend akan menyiapkan kartu konfirmasi. Jika hasilnya status "confirmation_required", JANGAN klaim transaksi sudah terhapus! Beritahu user untuk menekan tombol "Konfirmasi Hapus" pada kartu konfirmasi di chat.\n` +
-      `4. RINGKASAN & KONSULTASI (get_financial_summary):\n` +
-      `   - Gunakan get_financial_summary untuk pertanyaan kondisi keuangan, pengeluaran harian/mingguan/bulanan, sisa saldo, Smart Budget, atau perbandingan wishlist/target impian agar angka 100% akurat dari database.\n` +
-      `   - Jika user berkonsultasi rencana pembelian barang konsumtif, hitung persentase harga terhadap Saldo Aktif saat ini. Jika > 10% saldo aktif, berikan teguran ramah ala Gen Z.\n` +
-      `5. Bahasa jawaban harus ringkas, jelas, natural, dan akurat berdasarkan hasil tool.`;
+      `Status Siklus Reset Bulanan: ${resetSettings.monthly_reset_enabled ? `AKTIF (Siklus mulai ${resetSettings.cycle_start_date}, reset tiap tanggal ${resetSettings.monthly_reset_day})` : "NONAKTIF (hitung seluruh riwayat)"}.\n` +
+      `Saldo Aktif (siklus): Rp ${activeBalance.toLocaleString("id-ID")} (Pemasukan: Rp ${activeIncome.toLocaleString("id-ID")}, Pengeluaran: Rp ${activeExpense.toLocaleString("id-ID")}).\n` +
+      `Total Transaksi tersimpan: ${allUserRows.length}.\n` +
+      `Daftar Dompet Aktif:\n${walletListSummary}\n` +
+      `Daftar Kantong Masa Depan:\n${pocketListSummary}\n` +
+      `Daftar Target Impian:\n${goalListSummary}\n` +
+      `Smart Budget: ${budgetSummary}${planRes.rows[0] ? ` (Custom Plan aktif)` : ""}.\n\n` +
+      `PANDUAN PENGGUNAAN TOOLS:\n` +
+      `1. manage_transactions: tambah (add), cari (search), edit (edit), hapus satuan (delete -> kartu konfirmasi), atau hapus semua transaksi (delete_all -> kartu konfirmasi massal).\n` +
+      `   - Parse nominal: "25rb"/"25k" = 25000, "1,5jt" = 1500000.\n` +
+      `   - Kategori Pengeluaran: "Kebutuhan Pokok", "Transportasi", "Hiburan", "Makan & Minum", "Kesehatan", "Pendidikan", "Tagihan", "Belanja", "Lainnya".\n` +
+      `   - Kategori Pemasukan: "Gaji & Upah", "Bonus & THR", "Hasil Usaha", "Investasi", "Pemberian", "Lainnya".\n` +
+      `   - Sebelum edit/delete satuan, panggil action "search" dulu untuk mendapatkan ID yang akurat. Jika ada >1 kandidat ambigu, tanyakan ke user.\n` +
+      `   - Jika user menyebut banyak transaksi sekaligus dalam 1 pesan, panggil manage_transactions(action: "add") berkali-kali!\n` +
+      `2. manage_wallets: list, create, edit (nama/warna/saldo awal), delete (satuan), reset_balance (set saldo dompet ke Rp 0), atau delete_all (hapus semua dompet -> kartu konfirmasi massal).\n` +
+      `3. manage_pockets: list, create, edit (nama/ikon), delete (satuan), reset_balance (set saldo kantong ke Rp 0), allocate (isi dari dompet), withdraw (tarik ke dompet), atau delete_all (hapus semua kantong -> kartu konfirmasi massal).\n` +
+      `4. manage_targets_budget: add_target, edit_target, installment_target (cicil target impian -> catat transaksi kategori Target Impian), delete_target, delete_all_targets (kartu konfirmasi massal), update_budget (ubah Smart Budget 50/30/20 atau Custom Plan), reset_budget.\n` +
+      `5. transfer_funds: transfer 2 arah antar Dompet Aktif <-> Dompet Aktif atau Dompet Aktif <-> Kantong Masa Depan. Dukung parameter opsional admin_fee (biaya admin/pajak; otomatis dicatat sebagai Pengeluaran kategori Lainnya).\n` +
+      `6. reset_all_finances: untuk perintah reset total/massal (misal "reset semua uang dan hapus semua dompet & kantong", "mulai dari nol", "kosongkan semua data keuangan"). Alat ini TIDAK menghapus langsung — backend membuat kartu konfirmasi cepat ("Ya, Reset & Hapus Semua" / "Batal") dengan snapshot Undo 1 klik. JANGAN klaim data sudah terhapus sebelum user menekan tombol konfirmasi!\n` +
+      `7. get_wallets & get_financial_summary: untuk membaca saldo, rincian kategori, dan analisa akurat dari database.\n` +
+      `8. Jika user meminta saran pembelian barang konsumtif, hitung persentase harga terhadap Saldo Aktif saat ini. Beri teguran santai jika > 10% saldo aktif.\n` +
+      `9. Jawab singkat, jelas, natural, dan akurat sesuai hasil tool.`;
 
     const aiTools = [
       {
         type: "function" as const,
-        name: "add_transaction",
-        description: "Mencatat satu transaksi keuangan baru (pengeluaran atau pemasukan) ke database MOODUIT. Panggil beberapa kali jika user menyebutkan banyak transaksi sekaligus.",
+        name: "manage_transactions",
+        description: "Kontrol penuh transaksi keuangan user: tambah (add), cari (search), edit (edit), hapus satuan (delete - konfirmasi), atau hapus semua transaksi (delete_all - konfirmasi massal).",
         parameters: {
           type: "object",
           properties: {
+            action: { type: "string", enum: ["add", "search", "edit", "delete", "delete_all"], description: "Aksi yang dijalankan" },
+            id: { type: "string", description: "ID transaksi untuk edit/delete satuan" },
             jenis: { type: "string", enum: ["pengeluaran", "pemasukan"], description: "Jenis transaksi" },
-            nominal: { type: "number", description: "Nominal integer positif dalam Rupiah (misal 25rb = 25000, 1.5jt = 1500000)" },
+            nominal: { type: "number", description: "Nominal integer positif dalam Rupiah" },
             kategori: { type: "string", description: "Kategori resmi MOODUIT" },
             tanggal: { type: "string", description: `Tanggal YYYY-MM-DD (default ${clientLocalDate})` },
-            catatan: { type: "string", description: "Ringkasan nama transaksi singkat (2-5 kata)" },
-          },
-          required: ["jenis", "nominal", "kategori", "catatan"],
-        },
-      },
-      {
-        type: "function" as const,
-        name: "search_transactions",
-        description: "Mencari daftar transaksi pengguna di database berdasarkan kata kunci, jenis, kategori, atau rentang tanggal untuk mendapatkan ID sebelum edit atau hapus.",
-        parameters: {
-          type: "object",
-          properties: {
-            keyword: { type: "string", description: "Kata kunci di catatan atau kategori" },
-            jenis: { type: "string", enum: ["pengeluaran", "pemasukan"] },
-            kategori: { type: "string", description: "Nama kategori" },
+            catatan: { type: "string", description: "Ringkasan nama transaksi singkat" },
+            wallet: { type: "string", description: "Nama atau ID Dompet Aktif terkait" },
+            keyword: { type: "string", description: "Kata kunci pencarian" },
             start_date: { type: "string", description: "Tanggal awal YYYY-MM-DD" },
             end_date: { type: "string", description: "Tanggal akhir YYYY-MM-DD" },
           },
+          required: ["action"],
         },
       },
       {
         type: "function" as const,
-        name: "edit_transaction",
-        description: "Mengubah detail transaksi yang sudah ada berdasarkan ID hasil search_transactions.",
+        name: "manage_wallets",
+        description: "Kontrol penuh Dompet Aktif user: list, create, edit, delete (satuan), reset_balance (nol-kan saldo dompet tertentu atau semua), atau delete_all (hapus semua dompet - konfirmasi massal).",
         parameters: {
           type: "object",
           properties: {
-            id: { type: "string", description: "ID transaksi unik dari search_transactions" },
-            jenis: { type: "string", enum: ["pengeluaran", "pemasukan"] },
-            nominal: { type: "number", description: "Nominal baru" },
-            kategori: { type: "string", description: "Kategori baru" },
-            tanggal: { type: "string", description: "Tanggal baru YYYY-MM-DD" },
-            catatan: { type: "string", description: "Catatan baru" },
+            action: { type: "string", enum: ["list", "create", "edit", "delete", "reset_balance", "delete_all"], description: "Aksi dompet" },
+            id: { type: "string", description: "ID atau nama dompet untuk edit/delete/reset_balance" },
+            name: { type: "string", description: "Nama dompet baru atau pengganti" },
+            color_preset: { type: "string", description: "Tema warna (navy, emerald, slate, indigo, crimson, amber_dark, #HEX, atau grad:135deg:#HEX1,#HEX2)" },
+            initial_balance: { type: "number", description: "Saldo awal / saldo baru dalam Rupiah" },
+            reset_all: { type: "boolean", description: "Set true jika action=reset_balance untuk mereset saldo semua dompet ke Rp 0" },
           },
-          required: ["id"],
+          required: ["action"],
         },
       },
       {
         type: "function" as const,
-        name: "delete_transaction",
-        description: "Meminta konfirmasi penghapusan satu transaksi berdasarkan ID hasil search_transactions. Menghasilkan kartu konfirmasi bagi user.",
+        name: "manage_pockets",
+        description: "Kontrol penuh Kantong Masa Depan user: list, create, edit, delete (satuan), reset_balance (nol-kan saldo), allocate (isi dari dompet), withdraw (tarik ke dompet), atau delete_all (hapus semua kantong - konfirmasi massal).",
         parameters: {
           type: "object",
           properties: {
-            id: { type: "string", description: "ID transaksi unik dari search_transactions" },
+            action: { type: "string", enum: ["list", "create", "edit", "delete", "reset_balance", "allocate", "withdraw", "delete_all"], description: "Aksi kantong" },
+            id: { type: "string", description: "ID kantong jika ada" },
+            pocket_name: { type: "string", description: "Nama kantong saat ini / nama baru" },
+            new_name: { type: "string", description: "Nama baru saat edit kantong" },
+            icon: { type: "string", description: "Emoji ikon kantong" },
+            wallet: { type: "string", description: "Nama atau ID Dompet Aktif untuk allocate/withdraw" },
+            nominal: { type: "number", description: "Nominal Rupiah untuk allocate/withdraw" },
+            note: { type: "string", description: "Catatan opsional" },
+            reset_all: { type: "boolean", description: "Set true jika action=reset_balance untuk mereset saldo semua kantong ke Rp 0" },
           },
-          required: ["id"],
+          required: ["action"],
+        },
+      },
+      {
+        type: "function" as const,
+        name: "manage_targets_budget",
+        description: "Kelola Target Impian (tambah/edit/cicil/hapus/hapus semua) dan Smart Budget (ubah nominal/persentase 50-30-20 atau reset).",
+        parameters: {
+          type: "object",
+          properties: {
+            action: { type: "string", enum: ["add_target", "edit_target", "installment_target", "delete_target", "delete_all_targets", "update_budget", "reset_budget"], description: "Aksi target/budget" },
+            id: { type: "string", description: "ID Target Impian" },
+            target_name: { type: "string", description: "Nama Target Impian" },
+            new_name: { type: "string", description: "Nama baru Target Impian (saat edit)" },
+            price: { type: "number", description: "Harga target impian (Rupiah)" },
+            nominal: { type: "number", description: "Nominal cicilan target impian (Rupiah)" },
+            wallet: { type: "string", description: "Opsional: Dompet Aktif sumber cicilan" },
+            total_income: { type: "number", description: "Total pemasukan acuan Smart Budget" },
+            limit_50: { type: "number", description: "Alokasi Kebutuhan (Rupiah)" },
+            limit_30: { type: "number", description: "Alokasi Keinginan (Rupiah)" },
+            limit_20: { type: "number", description: "Alokasi Tabungan (Rupiah)" },
+            active_mode: { type: "string", enum: ["formula_50_30_20", "custom_budget"], description: "Mode Smart Budget" },
+          },
+          required: ["action"],
+        },
+      },
+      {
+        type: "function" as const,
+        name: "transfer_funds",
+        description: "Transfer saldo 2 arah tanpa dihitung sebagai pemasukan/pengeluaran: Dompet Aktif <-> Dompet Aktif atau Dompet Aktif <-> Kantong Masa Depan, dengan opsi admin_fee (biaya admin/pajak).",
+        parameters: {
+          type: "object",
+          properties: {
+            from_account: { type: "string", description: "Nama atau ID Dompet Aktif atau Kantong Masa Depan asal" },
+            to_account: { type: "string", description: "Nama atau ID Dompet Aktif atau Kantong Masa Depan tujuan" },
+            nominal: { type: "number", description: "Nominal transfer positif dalam Rupiah" },
+            admin_fee: { type: "number", description: "Opsional: Biaya admin / pajak transfer (dicatat sbg Pengeluaran Lainnya)" },
+            note: { type: "string", description: "Catatan opsional" },
+          },
+          required: ["from_account", "to_account", "nominal"],
+        },
+      },
+      {
+        type: "function" as const,
+        name: "reset_all_finances",
+        description: "Meminta konfirmasi cepat di chat untuk mereset seluruh keuangan / menghapus semua transaksi, dompet, kantong, target impian, dan/atau budget sekaligus (dilengkapi snapshot Undo 1 klik).",
+        parameters: {
+          type: "object",
+          properties: {
+            delete_transactions: { type: "boolean", description: "Hapus semua riwayat transaksi (default true)" },
+            delete_wallets: { type: "boolean", description: "Hapus semua Dompet Aktif (default true)" },
+            reset_wallet_balances: { type: "boolean", description: "Jika delete_wallets false, reset saldo awal semua dompet ke Rp 0" },
+            delete_pockets: { type: "boolean", description: "Hapus semua Kantong Masa Depan (default true)" },
+            reset_pocket_balances: { type: "boolean", description: "Jika delete_pockets false, reset saldo semua kantong ke Rp 0" },
+            delete_targets: { type: "boolean", description: "Hapus semua Target Impian" },
+            reset_budgets: { type: "boolean", description: "Reset pengaturan Smart Budget" },
+            summary: { type: "string", description: "Ringkasan singkat aksi reset untuk ditampilkan di kartu konfirmasi" },
+          },
+        },
+      },
+      {
+        type: "function" as const,
+        name: "get_wallets",
+        description: "Mengambil daftar seluruh Dompet Aktif beserta saldo live per dompet, serta daftar Kantong Masa Depan beserta saldonya.",
+        parameters: {
+          type: "object",
+          properties: {},
         },
       },
       {
         type: "function" as const,
         name: "get_financial_summary",
-        description: "Mengambil ringkasan pemasukan, pengeluaran, rincian per kategori, saldo aktif, Smart Budget, dan Target Impian langsung dari database.",
+        description: "Mengambil ringkasan pemasukan, pengeluaran, rincian per kategori, saldo aktif, Dompet Aktif, Kantong Masa Depan, Smart Budget, dan Target Impian langsung dari database.",
         parameters: {
           type: "object",
           properties: {
@@ -2261,6 +3368,47 @@ app.post("/api/chat", async (req, res) => {
 
     const executedActions: any[] = [];
     const pendingDeletes: any[] = [];
+    const pendingBulkActions: any[] = [];
+
+    const resolveWalletFuzzy = (raw: any, walletsList: any[]) => {
+      const q = String(raw || "").trim();
+      if (!q) return null;
+      const ql = q.toLowerCase();
+      return (
+        walletsList.find((w: any) => String(w.id) === q || String(w.name).toLowerCase() === ql) ||
+        matchWalletServerSide(q, walletsList) ||
+        null
+      );
+    };
+
+    const resolvePocketFuzzy = (raw: any, pocketsList: any[]) => {
+      const q = String(raw || "").trim();
+      if (!q) return null;
+      const ql = q.toLowerCase();
+      return (
+        pocketsList.find((p: any) => String(p.id) === q || String(p.name).toLowerCase() === ql) ||
+        pocketsList.find((p: any) => {
+          const pn = String(p.name).toLowerCase();
+          return pn.includes(ql) || ql.includes(pn);
+        }) ||
+        null
+      );
+    };
+
+    const queueBulkConfirmation = (title: string, description: string, payload: any) => {
+      const item = {
+        id: `bulk_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`,
+        title,
+        description,
+        payload,
+      };
+      pendingBulkActions.push(item);
+      return {
+        status: "confirmation_required",
+        message: "Aksi massal menunggu konfirmasi user melalui kartu konfirmasi di chat ('Ya, Reset & Hapus Semua' / 'Batal').",
+        bulkAction: item,
+      };
+    };
 
     const executeToolCall = async (callName: string, rawArgs: any) => {
       const args = typeof rawArgs === "string" ? JSON.parse(rawArgs) : (rawArgs || {});
@@ -2268,179 +3416,642 @@ app.post("/api/chat", async (req, res) => {
         return { success: false, error: "Email pengguna tidak tersedia. Silakan login ulang." };
       }
 
-      if (callName === "add_transaction") {
-        const jenis: "pengeluaran" | "pemasukan" = args.jenis === "pemasukan" ? "pemasukan" : "pengeluaran";
-        const nominal = parseFlexibleNominal(args.nominal);
-        if (nominal <= 0) {
-          return { success: false, error: "Nominal transaksi harus lebih dari 0." };
-        }
-        const catatan = String(args.catatan || "").trim().slice(0, 140) || (jenis === "pemasukan" ? "Pemasukan" : "Pengeluaran");
-        const kategori = normalizeMooduitCategory(args.kategori, jenis, catatan);
-        const tanggal = getSafeClientLocalDate(args.tanggal || clientLocalDate);
-        const id = `${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
-        const recordedAt = new Date().toISOString();
+      // 1. manage_transactions
+      if (callName === "manage_transactions") {
+        const act = String(args.action || "").toLowerCase();
+        if (act === "add") {
+          const jenis: "pengeluaran" | "pemasukan" = args.jenis === "pemasukan" ? "pemasukan" : "pengeluaran";
+          const nominal = parseFlexibleNominal(args.nominal);
+          if (nominal <= 0) return { success: false, error: "Nominal transaksi harus lebih dari 0." };
+          const catatan = String(args.catatan || "").trim().slice(0, 140) || (jenis === "pemasukan" ? "Pemasukan" : "Pengeluaran");
+          const kategori = normalizeMooduitCategory(args.kategori, jenis, catatan);
+          const tanggal = getSafeClientLocalDate(args.tanggal || clientLocalDate);
+          const id = `${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
+          const recordedAt = new Date().toISOString();
 
-        await db.execute({
-          sql: "INSERT INTO transactions (id, user_email, amount, type, category, description, created_at, recorded_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-          args: [id, userEmail, nominal, jenis === "pemasukan" ? "income" : "expense", kategori, catatan, tanggal, recordedAt],
-        });
+          let resolvedWalletId: string | null = null;
+          let resolvedWalletName: string | null = null;
+          if (args.wallet) {
+            const latestState = await getUserWalletsAndPockets(db, userEmail);
+            const matchedW = resolveWalletFuzzy(args.wallet, latestState.wallets);
+            if (matchedW) {
+              resolvedWalletId = matchedW.id;
+              resolvedWalletName = matchedW.name;
+            }
+          }
 
-        const streakInfo = await syncUserStreakInDB(db, userEmail, true, clientLocalDate);
-        const frontendTx = {
-          id,
-          nominal,
-          jenis,
-          kategori,
-          catatan,
-          tanggal,
-          recorded_at: recordedAt,
-          icon: MOODUIT_CATEGORY_ICONS[kategori] || "🧾",
-          currentStreak: streakInfo.streakCount,
-          streakIncreasedToday: streakInfo.streakIncreasedToday,
-        };
+          await db.execute({
+            sql: "INSERT INTO transactions (id, user_email, amount, type, category, description, created_at, recorded_at, wallet_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            args: [id, userEmail, nominal, jenis === "pemasukan" ? "income" : "expense", kategori, catatan, tanggal, recordedAt, resolvedWalletId],
+          });
 
-        executedActions.push({
-          action: "add",
-          transaction: frontendTx,
-          streakInfo,
-        });
+          const streakInfo = await syncUserStreakInDB(db, userEmail, true, clientLocalDate);
+          const frontendTx = {
+            id,
+            nominal,
+            jenis,
+            kategori,
+            catatan,
+            tanggal,
+            recorded_at: recordedAt,
+            icon: MOODUIT_CATEGORY_ICONS[kategori] || "🧾",
+            wallet_id: resolvedWalletId,
+            wallet_name: resolvedWalletName,
+            currentStreak: streakInfo.streakCount,
+            streakIncreasedToday: streakInfo.streakIncreasedToday,
+          };
+          executedActions.push({ action: "add", transaction: frontendTx, streakInfo });
+          return { success: true, transaction: frontendTx, streakCount: streakInfo.streakCount };
+        }
 
-        return {
-          success: true,
-          transaction: frontendTx,
-          streakCount: streakInfo.streakCount,
-        };
-      }
+        if (act === "search") {
+          const [resTx, wState] = await Promise.all([
+            db.execute({
+              sql: "SELECT * FROM transactions WHERE LOWER(user_email) = LOWER(?) ORDER BY created_at DESC, recorded_at DESC, id DESC",
+              args: [userEmail],
+            }),
+            getUserWalletsAndPockets(db, userEmail),
+          ]);
+          const walletMap = new Map<string, string>(wState.wallets.map((w: any) => [String(w.id), String(w.name)]));
+          let rows = resTx.rows || [];
+          if (args.jenis === "pemasukan" || args.jenis === "pengeluaran") {
+            const targetType = args.jenis === "pemasukan" ? "income" : "expense";
+            rows = rows.filter((r: any) => r.type === targetType);
+          }
+          if (args.kategori) {
+            const catKw = String(args.kategori).trim().toLowerCase();
+            rows = rows.filter((r: any) => String(r.category || "").toLowerCase().includes(catKw));
+          }
+          if (args.start_date && /^\d{4}-\d{2}-\d{2}$/.test(String(args.start_date))) {
+            rows = rows.filter((r: any) => String(r.created_at || "").split("T")[0] >= String(args.start_date));
+          }
+          if (args.end_date && /^\d{4}-\d{2}-\d{2}$/.test(String(args.end_date))) {
+            rows = rows.filter((r: any) => String(r.created_at || "").split("T")[0] <= String(args.end_date));
+          }
+          if (args.keyword) {
+            const kw = String(args.keyword).trim().toLowerCase();
+            rows = rows.filter((r: any) =>
+              String(r.description || "").toLowerCase().includes(kw) ||
+              String(r.category || "").toLowerCase().includes(kw) ||
+              String(r.amount || "").includes(kw)
+            );
+          }
+          const matched = rows.slice(0, 30).map((r: any) => {
+            const m = mapDbRowToFrontendTx(r);
+            return { ...m, wallet_name: m.wallet_id ? walletMap.get(m.wallet_id) || null : null };
+          });
+          return { success: true, totalFound: rows.length, transactions: matched };
+        }
 
-      if (callName === "search_transactions") {
-        const resTx = await db.execute({
-          sql: "SELECT * FROM transactions WHERE LOWER(user_email) = LOWER(?) ORDER BY created_at DESC, recorded_at DESC, id DESC",
-          args: [userEmail],
-        });
-        let rows = resTx.rows || [];
-        if (args.jenis === "pemasukan" || args.jenis === "pengeluaran") {
-          const targetType = args.jenis === "pemasukan" ? "income" : "expense";
-          rows = rows.filter((r: any) => r.type === targetType);
+        if (act === "edit") {
+          const txId = String(args.id || "").trim();
+          if (!txId) return { success: false, error: "ID transaksi wajib disertakan." };
+          const existingRes = await db.execute({
+            sql: "SELECT * FROM transactions WHERE id = ? AND LOWER(user_email) = LOWER(?)",
+            args: [txId, userEmail],
+          });
+          if (existingRes.rows.length === 0) return { success: false, error: `Transaksi ID ${txId} tidak ditemukan.` };
+          const previousData = mapDbRowToFrontendTx(existingRes.rows[0]);
+          const nextJenis: "pengeluaran" | "pemasukan" =
+            args.jenis === "pemasukan" || args.jenis === "pengeluaran" ? args.jenis : previousData.jenis;
+          const nextNominal = args.nominal !== undefined ? parseFlexibleNominal(args.nominal) : previousData.nominal;
+          if (nextNominal <= 0) return { success: false, error: "Nominal transaksi harus lebih dari 0." };
+          const nextCatatan = args.catatan !== undefined ? String(args.catatan).trim().slice(0, 140) : previousData.catatan;
+          const nextKategori =
+            args.kategori !== undefined || args.jenis !== undefined
+              ? normalizeMooduitCategory(args.kategori || previousData.kategori, nextJenis, nextCatatan)
+              : previousData.kategori;
+          const nextTanggal =
+            args.tanggal && /^\d{4}-\d{2}-\d{2}$/.test(String(args.tanggal))
+              ? String(args.tanggal)
+              : previousData.tanggal;
+          let nextWalletId = previousData.wallet_id;
+          let nextWalletName: string | null = null;
+          if (args.wallet !== undefined) {
+            const latestState = await getUserWalletsAndPockets(db, userEmail);
+            const matchedW = resolveWalletFuzzy(args.wallet, latestState.wallets);
+            if (matchedW) {
+              nextWalletId = matchedW.id;
+              nextWalletName = matchedW.name;
+            }
+          }
+          await db.execute({
+            sql: "UPDATE transactions SET amount = ?, type = ?, category = ?, description = ?, created_at = ?, wallet_id = ? WHERE id = ? AND LOWER(user_email) = LOWER(?)",
+            args: [nextNominal, nextJenis === "pemasukan" ? "income" : "expense", nextKategori, nextCatatan, nextTanggal, nextWalletId, txId, userEmail],
+          });
+          const updatedTx = {
+            id: txId, nominal: nextNominal, jenis: nextJenis, kategori: nextKategori,
+            catatan: nextCatatan, tanggal: nextTanggal, recorded_at: previousData.recorded_at,
+            icon: MOODUIT_CATEGORY_ICONS[nextKategori] || "🧾", wallet_id: nextWalletId, wallet_name: nextWalletName,
+          };
+          executedActions.push({ action: "edit", transaction: updatedTx, previousData });
+          return { success: true, transaction: updatedTx, previousData };
         }
-        if (args.kategori) {
-          const catKw = String(args.kategori).trim().toLowerCase();
-          rows = rows.filter((r: any) => String(r.category || "").toLowerCase().includes(catKw));
+
+        if (act === "delete") {
+          const txId = String(args.id || "").trim();
+          if (!txId) return { success: false, error: "ID transaksi wajib disertakan." };
+          const existingRes = await db.execute({
+            sql: "SELECT * FROM transactions WHERE id = ? AND LOWER(user_email) = LOWER(?)",
+            args: [txId, userEmail],
+          });
+          if (existingRes.rows.length === 0) return { success: false, error: `Transaksi ID ${txId} tidak ditemukan.` };
+          const targetTx = mapDbRowToFrontendTx(existingRes.rows[0]);
+          if (!pendingDeletes.some((item) => item.id === targetTx.id)) pendingDeletes.push(targetTx);
+          return { status: "confirmation_required", message: "Menunggu konfirmasi hapus satuan di chat.", transaction: targetTx };
         }
-        if (args.start_date && /^\d{4}-\d{2}-\d{2}$/.test(String(args.start_date))) {
-          rows = rows.filter((r: any) => String(r.created_at || "").split("T")[0] >= String(args.start_date));
-        }
-        if (args.end_date && /^\d{4}-\d{2}-\d{2}$/.test(String(args.end_date))) {
-          rows = rows.filter((r: any) => String(r.created_at || "").split("T")[0] <= String(args.end_date));
-        }
-        if (args.keyword) {
-          const kw = String(args.keyword).trim().toLowerCase();
-          rows = rows.filter((r: any) =>
-            String(r.description || "").toLowerCase().includes(kw) ||
-            String(r.category || "").toLowerCase().includes(kw) ||
-            String(r.amount || "").includes(kw)
+
+        if (act === "delete_all") {
+          return queueBulkConfirmation(
+            language === "en" ? "Delete All Transactions?" : "Hapus Semua Transaksi?",
+            language === "en"
+              ? `All ${allUserRows.length} transactions will be deleted permanently (1-step Undo snapshot saved).`
+              : `Seluruh ${allUserRows.length} riwayat transaksi akan dihapus (snapshot Undo 1 klik disiapkan).`,
+            { deleteTransactions: true }
           );
         }
-        const matched = rows.slice(0, 30).map(mapDbRowToFrontendTx);
-        return {
-          success: true,
-          totalFound: rows.length,
-          transactions: matched,
-        };
+
+        return { success: false, error: `Aksi manage_transactions tidak dikenal: ${act}` };
       }
 
-      if (callName === "edit_transaction") {
-        const txId = String(args.id || "").trim();
-        if (!txId) {
-          return { success: false, error: "ID transaksi wajib disertakan." };
-        }
-        const existingRes = await db.execute({
-          sql: "SELECT * FROM transactions WHERE id = ? AND LOWER(user_email) = LOWER(?)",
-          args: [txId, userEmail],
-        });
-        if (existingRes.rows.length === 0) {
-          return { success: false, error: `Transaksi dengan ID ${txId} tidak ditemukan.` };
-        }
-        const existingRow = existingRes.rows[0];
-        const previousData = mapDbRowToFrontendTx(existingRow);
+      // 2. manage_wallets
+      if (callName === "manage_wallets") {
+        const act = String(args.action || "").toLowerCase();
+        const latestState = await getUserWalletsAndPockets(db, userEmail);
 
-        const nextJenis: "pengeluaran" | "pemasukan" =
-          args.jenis === "pemasukan" || args.jenis === "pengeluaran"
-            ? args.jenis
-            : previousData.jenis;
-        const nextNominal = args.nominal !== undefined ? parseFlexibleNominal(args.nominal) : previousData.nominal;
-        if (nextNominal <= 0) {
-          return { success: false, error: "Nominal transaksi harus lebih dari 0." };
+        if (act === "list") {
+          return {
+            success: true,
+            wallets: latestState.wallets.map((w: any) => ({
+              id: w.id, name: w.name, color_preset: w.color_preset,
+              initial_balance: w.initial_balance, current_balance: w.current_balance,
+            })),
+          };
         }
-        const nextCatatan = args.catatan !== undefined ? String(args.catatan).trim().slice(0, 140) : previousData.catatan;
-        const nextKategori =
-          args.kategori !== undefined || args.jenis !== undefined
-            ? normalizeMooduitCategory(args.kategori || previousData.kategori, nextJenis, nextCatatan)
-            : previousData.kategori;
-        const nextTanggal =
-          args.tanggal && /^\d{4}-\d{2}-\d{2}$/.test(String(args.tanggal))
-            ? String(args.tanggal)
-            : previousData.tanggal;
 
+        if (act === "create") {
+          const cleanName = String(args.name || "").trim().slice(0, 40);
+          if (!cleanName) return { success: false, error: "Nama dompet wajib diisi." };
+          const id = `wal_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
+          const color = normalizeWalletColor(args.color_preset, "navy");
+          const initBal = Math.max(0, parseFlexibleNominal(args.initial_balance || 0));
+          const createdAt = new Date().toISOString();
+          await db.execute({
+            sql: "INSERT INTO wallets (id, user_email, name, icon, color_preset, initial_balance, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            args: [id, userEmail, cleanName, "", color, initBal, createdAt],
+          });
+          const wallet = { id, name: cleanName, icon: "", color_preset: color, initial_balance: initBal, current_balance: initBal };
+          executedActions.push({ action: "wallet_create", wallet });
+          return { success: true, wallet };
+        }
+
+        if (act === "edit") {
+          const matched = resolveWalletFuzzy(args.id || args.name, latestState.wallets);
+          if (!matched) return { success: false, error: `Dompet "${args.id || args.name}" tidak ditemukan.` };
+          const prev = { ...matched };
+          const nextName = args.name ? String(args.name).trim().slice(0, 40) : matched.name;
+          const nextColor = args.color_preset ? normalizeWalletColor(args.color_preset, matched.color_preset) : matched.color_preset;
+          const nextInit = args.initial_balance !== undefined ? parseFlexibleNominal(args.initial_balance) : Number(matched.initial_balance || 0);
+          await db.execute({
+            sql: "UPDATE wallets SET name = ?, color_preset = ?, initial_balance = ? WHERE id = ? AND LOWER(user_email) = LOWER(?)",
+            args: [nextName, nextColor, nextInit, matched.id, userEmail],
+          });
+          const updated = { ...matched, name: nextName, color_preset: nextColor, initial_balance: nextInit };
+          executedActions.push({ action: "wallet_edit", wallet: updated, previousData: prev });
+          return { success: true, wallet: updated };
+        }
+
+        if (act === "reset_balance") {
+          if (args.reset_all) {
+            return queueBulkConfirmation(
+              language === "en" ? "Reset All Wallet Balances to Rp 0?" : "Reset Semua Saldo Dompet ke Rp 0?",
+              language === "en"
+                ? "Initial balances for all Active Wallets will be set to Rp 0 (with 1-step Undo)."
+                : "Saldo awal seluruh Dompet Aktif akan diubah ke Rp 0 (dengan snapshot Undo 1 klik).",
+              { resetWalletBalances: true }
+            );
+          }
+          const matched = resolveWalletFuzzy(args.id || args.name, latestState.wallets);
+          if (!matched) return { success: false, error: `Dompet "${args.id || args.name}" tidak ditemukan.` };
+          const prev = { ...matched };
+          // Adjust initial_balance so current live balance becomes exactly 0
+          const txDelta = Number(matched.current_balance || 0) - Number(matched.initial_balance || 0);
+          const nextInit = -txDelta;
+          await db.execute({
+            sql: "UPDATE wallets SET initial_balance = ? WHERE id = ? AND LOWER(user_email) = LOWER(?)",
+            args: [nextInit, matched.id, userEmail],
+          });
+          const updated = { ...matched, initial_balance: nextInit, current_balance: 0 };
+          executedActions.push({ action: "wallet_edit", wallet: updated, previousData: prev, label: `Reset saldo ${matched.name} → Rp 0` });
+          return { success: true, wallet: updated, message: `Saldo dompet ${matched.name} telah direset ke Rp 0.` };
+        }
+
+        if (act === "delete") {
+          const matched = resolveWalletFuzzy(args.id || args.name, latestState.wallets);
+          if (!matched) return { success: false, error: `Dompet "${args.id || args.name}" tidak ditemukan.` };
+          const prev = { ...matched };
+          await db.execute({ sql: "UPDATE transactions SET wallet_id = NULL WHERE wallet_id = ? AND LOWER(user_email) = LOWER(?)", args: [matched.id, userEmail] });
+          await db.execute({ sql: "DELETE FROM wallet_transfers WHERE (from_wallet_id = ? OR to_wallet_id = ?) AND LOWER(user_email) = LOWER(?)", args: [matched.id, matched.id, userEmail] });
+          await db.execute({ sql: "DELETE FROM wallets WHERE id = ? AND LOWER(user_email) = LOWER(?)", args: [matched.id, userEmail] });
+          executedActions.push({ action: "wallet_delete", wallet: prev });
+          return { success: true, deletedWallet: prev };
+        }
+
+        if (act === "delete_all") {
+          return queueBulkConfirmation(
+            language === "en" ? "Delete All Active Wallets?" : "Hapus Semua Dompet Aktif?",
+            language === "en"
+              ? `All ${latestState.wallets.length} Active Wallets and their transfers will be deleted (1-step Undo snapshot saved).`
+              : `Seluruh ${latestState.wallets.length} Dompet Aktif dan riwayat transfernya akan dihapus (snapshot Undo 1 klik disiapkan).`,
+            { deleteWallets: true }
+          );
+        }
+
+        return { success: false, error: `Aksi manage_wallets tidak dikenal: ${act}` };
+      }
+
+      // 3. manage_pockets
+      if (callName === "manage_pockets") {
+        const act = String(args.action || "").toLowerCase();
+        const latestState = await getUserWalletsAndPockets(db, userEmail);
+
+        if (act === "list") {
+          return {
+            success: true,
+            pockets: latestState.pockets.map((p: any) => ({ id: p.id, name: p.name, icon: p.icon, balance: p.balance })),
+          };
+        }
+
+        if (act === "create") {
+          const pocketNameInput = String(args.pocket_name || args.new_name || "").trim().slice(0, 40);
+          if (!pocketNameInput) return { success: false, error: "Nama kantong wajib diisi." };
+          const id = `pocket_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
+          const icon = String(args.icon || "🏦").trim().slice(0, 8) || "🏦";
+          const createdAt = new Date().toISOString();
+          await db.execute({
+            sql: "INSERT INTO future_pockets (id, user_email, name, icon, balance, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            args: [id, userEmail, pocketNameInput, icon, 0, createdAt],
+          });
+          const created = { id, name: pocketNameInput, icon, balance: 0 };
+          executedActions.push({ action: "pocket_create", pocket: created });
+          return { success: true, pocket: created };
+        }
+
+        if (act === "edit") {
+          const matched = resolvePocketFuzzy(args.id || args.pocket_name, latestState.pockets);
+          if (!matched) return { success: false, error: `Kantong "${args.id || args.pocket_name}" tidak ditemukan.` };
+          const prev = { ...matched };
+          const nextName = String(args.new_name || matched.name).trim().slice(0, 40);
+          const nextIcon = String(args.icon || matched.icon || "🏦").trim().slice(0, 8);
+          await db.execute({
+            sql: "UPDATE future_pockets SET name = ?, icon = ? WHERE id = ? AND LOWER(user_email) = LOWER(?)",
+            args: [nextName, nextIcon, matched.id, userEmail],
+          });
+          const updated = { ...matched, name: nextName, icon: nextIcon };
+          executedActions.push({ action: "pocket_edit", pocket: updated, previousData: prev });
+          return { success: true, pocket: updated };
+        }
+
+        if (act === "reset_balance") {
+          if (args.reset_all) {
+            return queueBulkConfirmation(
+              language === "en" ? "Reset All Pocket Balances to Rp 0?" : "Reset Semua Saldo Kantong ke Rp 0?",
+              language === "en"
+                ? "Balances of all Future Pockets will be reset to Rp 0 (1-step Undo snapshot saved)."
+                : "Saldo seluruh Kantong Masa Depan akan direset ke Rp 0 (snapshot Undo 1 klik disiapkan).",
+              { resetPocketBalances: true }
+            );
+          }
+          const matched = resolvePocketFuzzy(args.id || args.pocket_name, latestState.pockets);
+          if (!matched) return { success: false, error: `Kantong "${args.id || args.pocket_name}" tidak ditemukan.` };
+          const prev = { ...matched };
+          await db.execute({
+            sql: "UPDATE future_pockets SET balance = 0 WHERE id = ? AND LOWER(user_email) = LOWER(?)",
+            args: [matched.id, userEmail],
+          });
+          const updated = { ...matched, balance: 0 };
+          executedActions.push({ action: "pocket_edit", pocket: updated, previousData: prev, label: `Reset saldo ${matched.name} → Rp 0` });
+          return { success: true, pocket: updated };
+        }
+
+        if (act === "delete") {
+          const matched = resolvePocketFuzzy(args.id || args.pocket_name, latestState.pockets);
+          if (!matched) return { success: false, error: `Kantong "${args.id || args.pocket_name}" tidak ditemukan.` };
+          const prev = { ...matched };
+          await db.execute({ sql: "DELETE FROM pocket_movements WHERE pocket_id = ? AND LOWER(user_email) = LOWER(?)", args: [matched.id, userEmail] });
+          await db.execute({ sql: "DELETE FROM future_pockets WHERE id = ? AND LOWER(user_email) = LOWER(?)", args: [matched.id, userEmail] });
+          executedActions.push({ action: "pocket_delete", pocket: prev });
+          return { success: true, deletedPocket: prev };
+        }
+
+        if (act === "delete_all") {
+          return queueBulkConfirmation(
+            language === "en" ? "Delete All Future Pockets?" : "Hapus Semua Kantong Masa Depan?",
+            language === "en"
+              ? `All ${latestState.pockets.length} Future Pockets and their movements will be deleted (1-step Undo snapshot saved).`
+              : `Seluruh ${latestState.pockets.length} Kantong Masa Depan akan dihapus (snapshot Undo 1 klik disiapkan).`,
+            { deletePockets: true }
+          );
+        }
+
+        if (act === "allocate" || act === "withdraw") {
+          const nominal = parseFlexibleNominal(args.nominal);
+          if (nominal <= 0) return { success: false, error: "Nominal harus lebih dari 0." };
+          const matchedPocket = resolvePocketFuzzy(args.id || args.pocket_name, latestState.pockets);
+          if (!matchedPocket) return { success: false, error: `Kantong "${args.pocket_name}" tidak ditemukan.` };
+          if (act === "withdraw" && nominal > Number(matchedPocket.balance || 0)) {
+            return { success: false, error: `Saldo kantong ${matchedPocket.name} tidak cukup (tersedia Rp ${Number(matchedPocket.balance || 0).toLocaleString("id-ID")}).` };
+          }
+          const matchedWallet = args.wallet ? resolveWalletFuzzy(args.wallet, latestState.wallets) : latestState.wallets[0] || null;
+          if (act === "allocate" && matchedWallet && nominal > Number(matchedWallet.current_balance || 0)) {
+            return { success: false, error: `Saldo ${matchedWallet.name} tidak mencukupi (tersedia Rp ${Number(matchedWallet.current_balance || 0).toLocaleString("id-ID")}).` };
+          }
+          const direction = act === "allocate" ? "in" : "out";
+          const nextBal = direction === "in" ? Number(matchedPocket.balance || 0) + nominal : Number(matchedPocket.balance || 0) - nominal;
+          const mvId = `pmv_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
+          const note = String(args.note || (direction === "in" ? `Alokasi ke ${matchedPocket.name}` : `Tarik dari ${matchedPocket.name}`)).trim().slice(0, 140);
+          const createdAt = new Date().toISOString();
+          await db.execute({ sql: "UPDATE future_pockets SET balance = ? WHERE id = ? AND LOWER(user_email) = LOWER(?)", args: [nextBal, matchedPocket.id, userEmail] });
+          await db.execute({
+            sql: "INSERT INTO pocket_movements (id, user_email, pocket_id, wallet_id, direction, amount, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            args: [mvId, userEmail, matchedPocket.id, matchedWallet ? matchedWallet.id : null, direction, nominal, note, createdAt],
+          });
+          const pocketMove = {
+            id: mvId, pocket_id: matchedPocket.id, pocket_name: matchedPocket.name, pocket_icon: matchedPocket.icon,
+            wallet_id: matchedWallet ? matchedWallet.id : null, wallet_name: matchedWallet ? matchedWallet.name : null,
+            direction, amount: nominal, new_balance: nextBal,
+          };
+          executedActions.push({ action: "pocket_move", movement: pocketMove });
+          return { success: true, movement: pocketMove };
+        }
+
+        return { success: false, error: `Aksi manage_pockets tidak dikenal: ${act}` };
+      }
+
+      // 4. manage_targets_budget
+      if (callName === "manage_targets_budget") {
+        const act = String(args.action || "").toLowerCase();
+        const goalsRows = (await db.execute({ sql: "SELECT * FROM goals WHERE LOWER(user_email) = LOWER(?)", args: [userEmail] })).rows || [];
+        const findGoal = () => {
+          const q = String(args.id || args.target_name || "").trim();
+          if (!q) return null;
+          const ql = q.toLowerCase();
+          return (
+            goalsRows.find((g: any) => String(g.id) === q || String(g.nama || g.name || "").toLowerCase() === ql) ||
+            goalsRows.find((g: any) => {
+              const gn = String(g.nama || g.name || "").toLowerCase();
+              return gn.includes(ql) || ql.includes(gn);
+            }) ||
+            null
+          );
+        };
+
+        if (act === "add_target") {
+          const name = String(args.target_name || args.new_name || "").trim().slice(0, 60);
+          const price = parseFlexibleNominal(args.price || args.nominal);
+          if (!name || price <= 0) return { success: false, error: "Nama dan harga target impian wajib diisi (> 0)." };
+          const id = `goal_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
+          await db.execute({
+            sql: "INSERT INTO goals (id, user_email, name, price, nama, harga, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            args: [id, userEmail, name, price, name, price, new Date().toISOString()],
+          });
+          executedActions.push({ action: "target_update", target: { id, name, price }, label: `Target Impian ditambah: ${name}` });
+          return { success: true, target: { id, nama: name, harga: price } };
+        }
+
+        if (act === "edit_target") {
+          const matched = findGoal();
+          if (!matched) return { success: false, error: `Target Impian "${args.id || args.target_name}" tidak ditemukan.` };
+          const nextName = String(args.new_name || matched.nama || matched.name || "").trim().slice(0, 60);
+          const nextPrice = args.price !== undefined || args.nominal !== undefined
+            ? parseFlexibleNominal(args.price ?? args.nominal)
+            : Number(matched.harga || matched.price || 0);
+          if (!nextName || nextPrice <= 0) return { success: false, error: "Nama dan harga target tidak valid." };
+          await db.execute({
+            sql: "UPDATE goals SET name = ?, nama = ?, price = ?, harga = ? WHERE id = ? AND LOWER(user_email) = LOWER(?)",
+            args: [nextName, nextName, nextPrice, nextPrice, matched.id, userEmail],
+          });
+          executedActions.push({ action: "target_update", target: { id: matched.id, name: nextName, price: nextPrice }, label: `Target Impian diperbarui: ${nextName}` });
+          return { success: true, target: { id: matched.id, nama: nextName, harga: nextPrice } };
+        }
+
+        if (act === "installment_target") {
+          const matched = findGoal();
+          const targetName = matched ? String(matched.nama || matched.name) : String(args.target_name || "").trim();
+          const nominal = parseFlexibleNominal(args.nominal || args.price);
+          if (!targetName || nominal <= 0) return { success: false, error: "Nama target dan nominal cicilan wajib valid." };
+          let resolvedWalletId: string | null = null;
+          let resolvedWalletName: string | null = null;
+          if (args.wallet) {
+            const latestState = await getUserWalletsAndPockets(db, userEmail);
+            const matchedW = resolveWalletFuzzy(args.wallet, latestState.wallets);
+            if (matchedW) {
+              resolvedWalletId = matchedW.id;
+              resolvedWalletName = matchedW.name;
+            }
+          }
+          const txId = `nyicil_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
+          const recordedAt = new Date().toISOString();
+          const desc = `Cicilan Impian: ${targetName}`;
+          await db.execute({
+            sql: "INSERT INTO transactions (id, user_email, amount, type, category, description, created_at, recorded_at, wallet_id) VALUES (?, ?, ?, 'expense', 'Target Impian', ?, ?, ?, ?)",
+            args: [txId, userEmail, nominal, desc, clientLocalDate, recordedAt, resolvedWalletId],
+          });
+          const streakInfo = await syncUserStreakInDB(db, userEmail, true, clientLocalDate);
+          const txObj = {
+            id: txId, nominal, jenis: "pengeluaran", kategori: "Target Impian",
+            catatan: desc, tanggal: clientLocalDate, recorded_at: recordedAt, icon: "🎯",
+            wallet_id: resolvedWalletId, wallet_name: resolvedWalletName,
+          };
+          executedActions.push({ action: "add", transaction: txObj, streakInfo });
+          return { success: true, transaction: txObj };
+        }
+
+        if (act === "delete_target") {
+          const matched = findGoal();
+          if (!matched) return { success: false, error: `Target Impian "${args.id || args.target_name}" tidak ditemukan.` };
+          await db.execute({ sql: "DELETE FROM goals WHERE id = ? AND LOWER(user_email) = LOWER(?)", args: [matched.id, userEmail] });
+          executedActions.push({ action: "target_update", target: { id: matched.id, name: matched.nama || matched.name }, label: `Target Impian dihapus: ${matched.nama || matched.name}` });
+          return { success: true, deletedTargetId: matched.id };
+        }
+
+        if (act === "delete_all_targets") {
+          return queueBulkConfirmation(
+            language === "en" ? "Delete All Dream Targets?" : "Hapus Semua Target Impian?",
+            language === "en"
+              ? `All ${goalsRows.length} Dream Targets will be deleted (1-step Undo snapshot saved).`
+              : `Seluruh ${goalsRows.length} Target Impian akan dihapus (snapshot Undo 1 klik disiapkan).`,
+            { deleteGoals: true }
+          );
+        }
+
+        if (act === "update_budget") {
+          const income = parseFlexibleNominal(args.total_income ?? 0);
+          const l50 = args.limit_50 !== undefined ? parseFlexibleNominal(args.limit_50) : Math.round(income * 0.5);
+          const l30 = args.limit_30 !== undefined ? parseFlexibleNominal(args.limit_30) : Math.round(income * 0.3);
+          const l20 = args.limit_20 !== undefined ? parseFlexibleNominal(args.limit_20) : Math.round(income * 0.2);
+          const mode = args.active_mode === "custom_budget" ? "custom_budget" : "formula_50_30_20";
+          await db.execute({
+            sql: `INSERT INTO budgets (id, user_email, total_income, limit_50, limit_30, limit_20, active_mode)
+                  VALUES (?, ?, ?, ?, ?, ?, ?)
+                  ON CONFLICT(id) DO UPDATE SET total_income = excluded.total_income, limit_50 = excluded.limit_50, limit_30 = excluded.limit_30, limit_20 = excluded.limit_20, active_mode = excluded.active_mode`,
+            args: [userEmail, userEmail, income, l50, l30, l20, mode],
+          });
+          executedActions.push({ action: "budget_update", budget: { total_income: income, limit_50: l50, limit_30: l30, limit_20: l20, active_mode: mode }, label: "Smart Budget diperbarui" });
+          return { success: true, budget: { total_income: income, limit_50: l50, limit_30: l30, limit_20: l20, active_mode: mode } };
+        }
+
+        if (act === "reset_budget") {
+          return queueBulkConfirmation(
+            language === "en" ? "Reset Smart Budget?" : "Reset Smart Budget?",
+            language === "en"
+              ? "Your Smart Budget and custom budget plan will be cleared (1-step Undo snapshot saved)."
+              : "Pengaturan Smart Budget & Custom Plan akan direset (snapshot Undo 1 klik disiapkan).",
+            { resetBudgets: true }
+          );
+        }
+
+        return { success: false, error: `Aksi manage_targets_budget tidak dikenal: ${act}` };
+      }
+
+      // 5. transfer_funds (2-way + optional admin_fee)
+      if (callName === "transfer_funds") {
+        const nominal = parseFlexibleNominal(args.nominal);
+        const adminFee = Math.max(0, parseFlexibleNominal(args.admin_fee || 0));
+        if (nominal <= 0) return { success: false, error: "Nominal transfer harus lebih dari 0." };
+        const latestState = await getUserWalletsAndPockets(db, userEmail);
+        const resolveAccount = (raw: any): { type: "wallet" | "pocket"; item: any } | null => {
+          const w = resolveWalletFuzzy(raw, latestState.wallets);
+          const p = resolvePocketFuzzy(raw, latestState.pockets);
+          const text = String(raw || "").trim().toLowerCase();
+          if (w && String(w.name).toLowerCase() === text) return { type: "wallet", item: w };
+          if (p && String(p.name).toLowerCase() === text) return { type: "pocket", item: p };
+          if (w) return { type: "wallet", item: w };
+          if (p) return { type: "pocket", item: p };
+          return null;
+        };
+
+        const src = resolveAccount(args.from_account);
+        const dst = resolveAccount(args.to_account);
+        if (!src) return { success: false, error: `Akun asal "${args.from_account}" tidak ditemukan.` };
+        if (!dst) return { success: false, error: `Akun tujuan "${args.to_account}" tidak ditemukan.` };
+        if (src.type === dst.type && src.item.id === dst.item.id) return { success: false, error: "Akun asal dan tujuan tidak boleh sama." };
+        if (src.type === "pocket" && dst.type === "pocket") return { success: false, error: "Transfer langsung antar Kantong Masa Depan belum didukung. Gunakan Dompet Aktif sebagai perantara." };
+
+        const available = src.type === "wallet" ? Number(src.item.current_balance || 0) : Number(src.item.balance || 0);
+        const totalNeeded = nominal + adminFee;
+        if (totalNeeded > available) {
+          return {
+            success: false,
+            error: `Saldo ${src.item.name} tidak cukup (butuh Rp ${totalNeeded.toLocaleString("id-ID")}, tersedia Rp ${available.toLocaleString("id-ID")}).`,
+          };
+        }
+
+        const createdAt = new Date().toISOString();
+        let feeTx: any = null;
+        const recordAdminFee = async (walletIdForFee: string | null) => {
+          if (adminFee <= 0) return;
+          const feeId = `fee_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
+          const feeDesc = "Biaya admin/pajak transfer";
+          await db.execute({
+            sql: "INSERT INTO transactions (id, user_email, amount, type, category, description, created_at, recorded_at, wallet_id) VALUES (?, ?, ?, 'expense', 'Lainnya', ?, ?, ?, ?)",
+            args: [feeId, userEmail, adminFee, feeDesc, clientLocalDate, createdAt, walletIdForFee],
+          });
+          feeTx = {
+            id: feeId, nominal: adminFee, jenis: "pengeluaran", kategori: "Lainnya",
+            catatan: feeDesc, tanggal: clientLocalDate, recorded_at: createdAt, icon: "📦", wallet_id: walletIdForFee,
+          };
+        };
+
+        if (src.type === "wallet" && dst.type === "wallet") {
+          const id = `tr_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
+          const note = String(args.note || `Transfer ${src.item.name} → ${dst.item.name}`).trim().slice(0, 140);
+          await db.execute({
+            sql: "INSERT INTO wallet_transfers (id, user_email, from_wallet_id, to_wallet_id, amount, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            args: [id, userEmail, src.item.id, dst.item.id, nominal, note, createdAt],
+          });
+          await recordAdminFee(src.item.id);
+          const transferRecord = {
+            id, from_wallet_id: src.item.id, from_wallet_name: src.item.name,
+            to_wallet_id: dst.item.id, to_wallet_name: dst.item.name,
+            amount: nominal, admin_fee: adminFee, note, created_at: createdAt,
+          };
+          executedActions.push({ action: "transfer", transfer: transferRecord });
+          if (feeTx) executedActions.push({ action: "add", transaction: feeTx });
+          return { success: true, mode: "wallet_to_wallet", transfer: transferRecord, feeTransaction: feeTx };
+        }
+
+        const isToPocket = src.type === "wallet" && dst.type === "pocket";
+        const walletItem = isToPocket ? src.item : dst.item;
+        const pocketItem = isToPocket ? dst.item : src.item;
+        const direction = isToPocket ? "in" : "out";
+        const pocketDelta = isToPocket ? nominal : -(nominal + adminFee);
+        const nextBal = Number(pocketItem.balance || 0) + pocketDelta;
+        const mvId = `pmv_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
+        const note = String(
+          args.note || (isToPocket ? `Transfer ${walletItem.name} → ${pocketItem.name}` : `Tarik ${pocketItem.name} → ${walletItem.name}`)
+        ).trim().slice(0, 140);
+        await db.execute({ sql: "UPDATE future_pockets SET balance = ? WHERE id = ? AND LOWER(user_email) = LOWER(?)", args: [nextBal, pocketItem.id, userEmail] });
         await db.execute({
-          sql: "UPDATE transactions SET amount = ?, type = ?, category = ?, description = ?, created_at = ? WHERE id = ? AND LOWER(user_email) = LOWER(?)",
-          args: [
-            nextNominal,
-            nextJenis === "pemasukan" ? "income" : "expense",
-            nextKategori,
-            nextCatatan,
-            nextTanggal,
-            txId,
-            userEmail,
-          ],
+          sql: "INSERT INTO pocket_movements (id, user_email, pocket_id, wallet_id, direction, amount, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+          args: [mvId, userEmail, pocketItem.id, walletItem.id, direction, nominal, note, createdAt],
         });
-
-        const updatedTx = {
-          id: txId,
-          nominal: nextNominal,
-          jenis: nextJenis,
-          kategori: nextKategori,
-          catatan: nextCatatan,
-          tanggal: nextTanggal,
-          recorded_at: previousData.recorded_at,
-          icon: MOODUIT_CATEGORY_ICONS[nextKategori] || "🧾",
+        await recordAdminFee(isToPocket ? walletItem.id : null);
+        const pocketMove = {
+          id: mvId, pocket_id: pocketItem.id, pocket_name: pocketItem.name, pocket_icon: pocketItem.icon,
+          wallet_id: walletItem.id, wallet_name: walletItem.name, direction, amount: nominal, admin_fee: adminFee, new_balance: nextBal,
         };
+        executedActions.push({ action: "pocket_move", movement: pocketMove });
+        if (feeTx) executedActions.push({ action: "add", transaction: feeTx });
+        return { success: true, mode: isToPocket ? "wallet_to_pocket" : "pocket_to_wallet", movement: pocketMove, feeTransaction: feeTx };
+      }
 
-        executedActions.push({
-          action: "edit",
-          transaction: updatedTx,
-          previousData,
-        });
+      // 6. reset_all_finances (always routes to fast confirmation card with 1-step Undo snapshot)
+      if (callName === "reset_all_finances") {
+        const payload = {
+          deleteTransactions: args.delete_transactions !== false,
+          deleteWallets: args.delete_wallets !== false,
+          resetWalletBalances: Boolean(args.reset_wallet_balances),
+          deletePockets: args.delete_pockets !== false,
+          resetPocketBalances: Boolean(args.reset_pocket_balances),
+          deleteGoals: Boolean(args.delete_targets),
+          resetBudgets: Boolean(args.reset_budgets),
+        };
+        const items: string[] = [];
+        if (payload.deleteTransactions) items.push(language === "en" ? "all transactions" : "semua transaksi");
+        if (payload.deleteWallets) items.push(language === "en" ? "all Active Wallets" : "semua Dompet Aktif");
+        else if (payload.resetWalletBalances) items.push(language === "en" ? "reset wallet balances to Rp 0" : "reset saldo dompet ke Rp 0");
+        if (payload.deletePockets) items.push(language === "en" ? "all Future Pockets" : "semua Kantong Masa Depan");
+        else if (payload.resetPocketBalances) items.push(language === "en" ? "reset pocket balances to Rp 0" : "reset saldo kantong ke Rp 0");
+        if (payload.deleteGoals) items.push(language === "en" ? "all Dream Targets" : "semua Target Impian");
+        if (payload.resetBudgets) items.push(language === "en" ? "Smart Budget" : "Smart Budget");
 
+        return queueBulkConfirmation(
+          language === "en" ? "Confirm Full Financial Reset?" : "Konfirmasi Reset & Hapus Semua?",
+          String(args.summary || (items.length > 0
+            ? (language === "en" ? `Will reset/delete: ${items.join(", ")}.` : `Akan mereset/menghapus: ${items.join(", ")}.`)
+            : (language === "en" ? "Selected financial data will be reset." : "Data keuangan terpilih akan direset."))),
+          payload
+        );
+      }
+
+      // 7. get_wallets
+      if (callName === "get_wallets") {
+        const latestState = await getUserWalletsAndPockets(db, userEmail);
         return {
           success: true,
-          transaction: updatedTx,
-          previousData,
+          wallets: latestState.wallets.map((w: any) => ({
+            id: w.id, name: w.name, color_preset: w.color_preset,
+            initial_balance: w.initial_balance, current_balance: w.current_balance,
+          })),
+          totalWalletsBalance: latestState.wallets.reduce((sum: number, w: any) => sum + Number(w.current_balance || 0), 0),
+          futurePockets: latestState.pockets.map((p: any) => ({
+            id: p.id, name: p.name, icon: p.icon, balance: p.balance,
+          })),
         };
       }
 
-      if (callName === "delete_transaction") {
-        const txId = String(args.id || "").trim();
-        if (!txId) {
-          return { success: false, error: "ID transaksi wajib disertakan." };
-        }
-        const existingRes = await db.execute({
-          sql: "SELECT * FROM transactions WHERE id = ? AND LOWER(user_email) = LOWER(?)",
-          args: [txId, userEmail],
-        });
-        if (existingRes.rows.length === 0) {
-          return { success: false, error: `Transaksi dengan ID ${txId} tidak ditemukan.` };
-        }
-        const targetTx = mapDbRowToFrontendTx(existingRes.rows[0]);
-        if (!pendingDeletes.some((item) => item.id === targetTx.id)) {
-          pendingDeletes.push(targetTx);
-        }
-        return {
-          status: "confirmation_required",
-          message: "Penghapusan menunggu konfirmasi user melalui kartu konfirmasi di layar chat.",
-          transaction: targetTx,
-        };
-      }
-
+      // 8. get_financial_summary
       if (callName === "get_financial_summary") {
         const period = ["daily", "weekly", "monthly", "custom"].includes(args.period) ? args.period : "monthly";
         const refRaw = String(args.date || clientLocalDate).trim();
@@ -2453,7 +4064,6 @@ app.post("/api/chat", async (req, res) => {
         });
         const rows = resTx.rows || [];
         let filtered = rows;
-
         if (period === "daily") {
           filtered = rows.filter((r: any) => String(r.created_at || "").split("T")[0] === refDate);
         } else if (period === "weekly") {
@@ -2479,7 +4089,6 @@ app.post("/api/chat", async (req, res) => {
         let periodExpense = 0;
         const expenseByCategory: Record<string, number> = {};
         const incomeByCategory: Record<string, number> = {};
-
         for (const r of filtered) {
           const amt = Number(r.amount) || 0;
           const cat = String(r.category || "Lainnya");
@@ -2496,9 +4105,12 @@ app.post("/api/chat", async (req, res) => {
         const curIncome = latestActiveRows.filter((r: any) => r.type === "income").reduce((s: number, r: any) => s + (Number(r.amount) || 0), 0);
         const curExpense = latestActiveRows.filter((r: any) => r.type === "expense").reduce((s: number, r: any) => s + (Number(r.amount) || 0), 0);
 
-        const budgetRes = await db.execute({ sql: "SELECT * FROM budgets WHERE LOWER(user_email) = LOWER(?)", args: [userEmail] });
-        const planRes = await db.execute({ sql: "SELECT * FROM budget_plans WHERE LOWER(user_email) = LOWER(?)", args: [userEmail] });
-        const goalsRes = await db.execute({ sql: "SELECT * FROM goals WHERE LOWER(user_email) = LOWER(?)", args: [userEmail] });
+        const [bRes, pRes, gRes, wLatest] = await Promise.all([
+          db.execute({ sql: "SELECT * FROM budgets WHERE LOWER(user_email) = LOWER(?)", args: [userEmail] }),
+          db.execute({ sql: "SELECT * FROM budget_plans WHERE LOWER(user_email) = LOWER(?)", args: [userEmail] }),
+          db.execute({ sql: "SELECT * FROM goals WHERE LOWER(user_email) = LOWER(?)", args: [userEmail] }),
+          getUserWalletsAndPockets(db, userEmail),
+        ]);
 
         return {
           success: true,
@@ -2511,10 +4123,12 @@ app.post("/api/chat", async (req, res) => {
           expenseByCategory,
           incomeByCategory,
           saldoAktifSiklusSaatIni: curIncome - curExpense,
+          wallets: wLatest.wallets.map((w: any) => ({ id: w.id, name: w.name, balance: w.current_balance })),
+          futurePockets: wLatest.pockets.map((p: any) => ({ id: p.id, name: p.name, icon: p.icon, balance: p.balance })),
           monthlyResetCycle: resetSettings,
-          smartBudget: budgetRes.rows[0] || null,
-          customBudgetPlan: planRes.rows[0] || null,
-          dreamTargets: (goalsRes.rows || []).map((g: any) => ({
+          smartBudget: bRes.rows[0] || null,
+          customBudgetPlan: pRes.rows[0] || null,
+          dreamTargets: (gRes.rows || []).map((g: any) => ({
             id: g.id,
             nama: g.nama || g.name,
             harga: Number(g.harga || g.price) || 0,
@@ -2525,6 +4139,241 @@ app.post("/api/chat", async (req, res) => {
       return { error: `Tool tidak dikenal: ${callName}` };
     };
 
+    // Local deterministic command parser for CRUD, transfers, and bulk resets
+    const tryExecuteLocalCommand = async (rawMessage: string): Promise<{ handled: boolean; reply: string }> => {
+      const msg = String(rawMessage || "").trim();
+      const lower = msg.toLowerCase();
+      if (!msg) return { handled: false, reply: "" };
+
+      const isDeleteAllWallets =
+        /(hapus|delete|buang|bersihkan|kosongkan)\s+(semua|all|seluruh)\s+(dompet|wallet|rekening)/i.test(lower);
+      const isResetAllWalletBalances =
+        /(reset|nolkan|kosongkan|set\s*0)\s+(semua|all|seluruh)?\s*(saldo)\s+(semua|all|seluruh)?\s*(dompet|wallet)/i.test(lower) ||
+        /(reset|nolkan)\s+(semua|all|seluruh)\s+(saldo\s+)?(dompet|wallet)/i.test(lower);
+      const isDeleteAllPockets =
+        /(hapus|delete|buang|bersihkan|kosongkan)\s+(semua|all|seluruh)\s+(kantong|pocket)/i.test(lower);
+      const isResetAllPocketBalances =
+        /(reset|nolkan|kosongkan|set\s*0)\s+(semua|all|seluruh)?\s*(saldo)\s+(semua|all|seluruh)?\s*(kantong|pocket)/i.test(lower) ||
+        /(reset|nolkan)\s+(semua|all|seluruh)\s+(saldo\s+)?(kantong|pocket)/i.test(lower);
+      const isDeleteAllTx =
+        /(hapus|delete|buang|bersihkan|kosongkan)\s+(semua|all|seluruh)\s+(transaksi|transaction|riwayat|pengeluaran|pemasukan)/i.test(lower);
+      const isDeleteAllTargets =
+        /(hapus|delete|buang|bersihkan)\s+(semua|all|seluruh)\s+(target|impian|wishlist|goal)/i.test(lower);
+      const isResetBudget =
+        /(reset|hapus|kosongkan)\s+(semua\s+)?(smart\s+)?(budget|anggaran)/i.test(lower);
+      const isResetAllFinances =
+        /(reset|hapus|bersihkan|kosongkan)\s+(semua|all|seluruh|total)\s+(data|keuangan|finansial|finance|akun)/i.test(lower) ||
+        /^reset\s+(total|semua|all)$/i.test(lower);
+
+      // 1. Combined or single bulk reset/delete commands (route to confirmation card + 1-step Undo snapshot)
+      if (isResetAllFinances) {
+        await executeToolCall("reset_all_finances", {
+          delete_transactions: true,
+          delete_wallets: true,
+          delete_pockets: true,
+          delete_targets: true,
+          reset_budgets: true,
+        });
+        return {
+          handled: true,
+          reply: language === "en"
+            ? "Ready! Please confirm the full financial reset on the card below (includes 1-click Undo snapshot)."
+            : "Siap! Silakan konfirmasi reset & hapus seluruh data keuangan pada kartu di bawah ini (tersedia snapshot Undo 1 klik).",
+        };
+      }
+
+      const bulkFlags: Record<string, boolean> = {};
+      const bulkLabels: string[] = [];
+      if (isDeleteAllTx) { bulkFlags.deleteTransactions = true; bulkLabels.push(language === "en" ? "all transactions" : "semua transaksi"); }
+      if (isDeleteAllWallets) { bulkFlags.deleteWallets = true; bulkLabels.push(language === "en" ? "all Active Wallets" : "semua Dompet Aktif"); }
+      else if (isResetAllWalletBalances) { bulkFlags.resetWalletBalances = true; bulkLabels.push(language === "en" ? "reset all wallet balances to Rp 0" : "reset saldo semua dompet ke Rp 0"); }
+      if (isDeleteAllPockets) { bulkFlags.deletePockets = true; bulkLabels.push(language === "en" ? "all Future Pockets" : "semua Kantong Masa Depan"); }
+      else if (isResetAllPocketBalances) { bulkFlags.resetPocketBalances = true; bulkLabels.push(language === "en" ? "reset all pocket balances to Rp 0" : "reset saldo semua kantong ke Rp 0"); }
+      if (isDeleteAllTargets) { bulkFlags.deleteGoals = true; bulkLabels.push(language === "en" ? "all Dream Targets" : "semua Target Impian"); }
+      if (isResetBudget) { bulkFlags.resetBudgets = true; bulkLabels.push(language === "en" ? "Smart Budget" : "pengaturan Budget"); }
+
+      if (bulkLabels.length > 0) {
+        queueBulkConfirmation(
+          language === "en" ? "Confirm Reset / Delete?" : "Konfirmasi Reset & Hapus?",
+          language === "en"
+            ? `Will execute: ${bulkLabels.join(", ")} (1-click Undo snapshot saved).`
+            : `Akan memproses: ${bulkLabels.join(", ")} (snapshot Undo 1 klik disiapkan).`,
+          bulkFlags
+        );
+        return {
+          handled: true,
+          reply: language === "en"
+            ? `Got it! Please confirm on the card below to process: ${bulkLabels.join(", ")}.`
+            : `Siap! Silakan tekan konfirmasi pada kartu di bawah untuk memproses: ${bulkLabels.join(", ")}.`,
+        };
+      }
+
+      // 2. 2-way Transfer command: transfer/pindah/kirim 100rb dari BCA ke GoPay [admin 2500]
+      const transferMatch = msg.match(/(?:transfer|pindah(?:kan)?|kirim|alokasi(?:kan)?|tarik)\s+(?:rp\.?\s*)?([\d.,]+\s*(?:jt|juta|m|rb|ribu|k)?)\s+dari\s+(.+?)\s+ke\s+(.+?)(?:\s+(?:admin|biaya|pajak|fee)\s+(?:rp\.?\s*)?([\d.,]+\s*(?:jt|juta|m|rb|ribu|k)?))?$/i);
+      if (transferMatch) {
+        const nominal = parseFlexibleNominal(transferMatch[1]);
+        const fromAcc = transferMatch[2].trim();
+        const toAcc = transferMatch[3].trim();
+        const adminFee = transferMatch[4] ? parseFlexibleNominal(transferMatch[4]) : 0;
+        const result: any = await executeToolCall("transfer_funds", {
+          from_account: fromAcc,
+          to_account: toAcc,
+          nominal,
+          admin_fee: adminFee,
+        });
+        if (!result?.success) {
+          return { handled: true, reply: `⚠️ ${result?.error || "Gagal melakukan transfer."}` };
+        }
+        return {
+          handled: true,
+          reply: language === "en"
+            ? `Transfer of Rp ${nominal.toLocaleString("id-ID")} from ${fromAcc} to ${toAcc} completed!`
+            : `Berhasil! Transfer Rp ${nominal.toLocaleString("id-ID")} dari ${fromAcc} ke ${toAcc}${adminFee > 0 ? ` (biaya admin Rp ${adminFee.toLocaleString("id-ID")})` : ""} sudah diproses.`,
+        };
+      }
+
+      // 3. Create / Delete / Reset Single Wallet
+      const createWalletMatch = msg.match(/(?:buat|tambah|bikin|create|add)\s+(?:dompet|wallet)\s+(.+?)(?:\s+(?:saldo|balance|awal)\s+(?:rp\.?\s*)?([\d.,]+\s*(?:jt|juta|m|rb|ribu|k)?))?$/i);
+      if (createWalletMatch) {
+        const name = createWalletMatch[1].replace(/\b(baru|aktif|new)\b/gi, "").trim();
+        const initBal = createWalletMatch[2] ? parseFlexibleNominal(createWalletMatch[2]) : 0;
+        const result: any = await executeToolCall("manage_wallets", { action: "create", name, initial_balance: initBal });
+        return {
+          handled: true,
+          reply: result?.success
+            ? `Dompet **${result.wallet.name}** berhasil dibuat dengan saldo awal Rp ${Number(result.wallet.initial_balance || 0).toLocaleString("id-ID")}.`
+            : `⚠️ ${result?.error || "Gagal membuat dompet."}`,
+        };
+      }
+      const resetWalletMatch = msg.match(/(?:reset|nolkan)\s+(?:saldo\s+)?(?:dompet|wallet)\s+(.+)$/i);
+      if (resetWalletMatch) {
+        const result: any = await executeToolCall("manage_wallets", { action: "reset_balance", name: resetWalletMatch[1].trim() });
+        return {
+          handled: true,
+          reply: result?.success
+            ? `Saldo dompet **${result.wallet.name}** berhasil direset ke Rp 0.`
+            : `⚠️ ${result?.error || "Dompet tidak ditemukan."}`,
+        };
+      }
+      const deleteWalletMatch = msg.match(/(?:hapus|delete)\s+(?:dompet|wallet)\s+(.+)$/i);
+      if (deleteWalletMatch) {
+        const result: any = await executeToolCall("manage_wallets", { action: "delete", name: deleteWalletMatch[1].trim() });
+        return {
+          handled: true,
+          reply: result?.success
+            ? `Dompet **${result.deletedWallet.name}** berhasil dihapus.`
+            : `⚠️ ${result?.error || "Dompet tidak ditemukan."}`,
+        };
+      }
+
+      // 4. Create / Delete / Reset Single Pocket
+      const createPocketMatch = msg.match(/(?:buat|tambah|bikin|create|add)\s+(?:kantong|pocket)\s+(.+)$/i);
+      if (createPocketMatch) {
+        const pocketName = createPocketMatch[1].replace(/\b(baru|masa depan|new)\b/gi, "").trim();
+        const result: any = await executeToolCall("manage_pockets", { action: "create", pocket_name: pocketName });
+        return {
+          handled: true,
+          reply: result?.success
+            ? `Kantong **${result.pocket.name}** berhasil dibuat.`
+            : `⚠️ ${result?.error || "Gagal membuat kantong."}`,
+        };
+      }
+      const resetPocketMatch = msg.match(/(?:reset|nolkan)\s+(?:saldo\s+)?(?:kantong|pocket)\s+(.+)$/i);
+      if (resetPocketMatch) {
+        const result: any = await executeToolCall("manage_pockets", { action: "reset_balance", pocket_name: resetPocketMatch[1].trim() });
+        return {
+          handled: true,
+          reply: result?.success
+            ? `Saldo kantong **${result.pocket.name}** berhasil direset ke Rp 0.`
+            : `⚠️ ${result?.error || "Kantong tidak ditemukan."}`,
+        };
+      }
+      const deletePocketMatch = msg.match(/(?:hapus|delete)\s+(?:kantong|pocket)\s+(.+)$/i);
+      if (deletePocketMatch) {
+        const result: any = await executeToolCall("manage_pockets", { action: "delete", pocket_name: deletePocketMatch[1].trim() });
+        return {
+          handled: true,
+          reply: result?.success
+            ? `Kantong **${result.deletedPocket.name}** berhasil dihapus.`
+            : `⚠️ ${result?.error || "Kantong tidak ditemukan."}`,
+        };
+      }
+
+      // 5. List Wallets & Pockets
+      if (/(lihat|daftar|cek|list|tampilkan|show)\s+(semua\s+)?(dompet|wallet|kantong|pocket|saldo)/i.test(lower)) {
+        const result: any = await executeToolCall("get_wallets", {});
+        const wText = (result.wallets || []).map((w: any) => `- ${w.name}: Rp ${Number(w.current_balance || 0).toLocaleString("id-ID")}`).join("\n");
+        const pText = (result.futurePockets || []).map((p: any) => `- ${p.icon} ${p.name}: Rp ${Number(p.balance || 0).toLocaleString("id-ID")}`).join("\n");
+        return {
+          handled: true,
+          reply: `**Dompet Aktif:**\n${wText || "- Belum ada dompet"}\n\n**Kantong Masa Depan:**\n${pText || "- Belum ada kantong"}`,
+        };
+      }
+
+      // 6. Quick Add Transaction: catat/tambah pemasukan/pengeluaran <desc> <nominal> [dari/pakai/di <wallet>]
+      const txMatch = msg.match(/^(?:catat|tambah|input|add)?\s*(pemasukan|pengeluaran|gaji|bonus|beli|bayar|jajan|makan|minum|income|expense)\s+(.+?)\s+(?:rp\.?\s*)?([\d.,]+\s*(?:jt|juta|m|rb|ribu|k)?)(?:\s+(?:pakai|dari|di|via|ke)\s+(.+))?$/i);
+      if (txMatch) {
+        const kw = txMatch[1].toLowerCase();
+        const isIncome = kw === "pemasukan" || kw === "gaji" || kw === "bonus" || kw === "income";
+        const desc = txMatch[2].trim();
+        const nominal = parseFlexibleNominal(txMatch[3]);
+        const walletRef = txMatch[4]?.trim();
+        if (nominal > 0) {
+          const result: any = await executeToolCall("manage_transactions", {
+            action: "add",
+            jenis: isIncome ? "pemasukan" : "pengeluaran",
+            nominal,
+            catatan: `${kw === "pemasukan" || kw === "pengeluaran" || kw === "income" || kw === "expense" ? "" : `${txMatch[1]} `}${desc}`.trim(),
+            kategori: isIncome ? (kw === "gaji" ? "Gaji" : "Lainnya") : "Lainnya",
+            wallet: walletRef || undefined,
+          });
+          if (result?.success) {
+            return {
+              handled: true,
+              reply: `Tercatat! **${result.transaction.catatan}** sebesar Rp ${nominal.toLocaleString("id-ID")}${result.transaction.wallet_name ? ` (${result.transaction.wallet_name})` : ""}.`,
+            };
+          }
+        }
+      }
+
+      // 7. Quick Financial Summary
+      if (/(ringkasan|rekap|laporan|summary|total\s+saldo)/i.test(lower)) {
+        const sum: any = await executeToolCall("get_financial_summary", { period: "monthly" });
+        return {
+          handled: true,
+          reply: `**Ringkasan Bulan Ini (${sum.referenceDate}):**\n- Pemasukan: Rp ${Number(sum.totalPemasukan || 0).toLocaleString("id-ID")}\n- Pengeluaran: Rp ${Number(sum.totalPengeluaran || 0).toLocaleString("id-ID")}\n- Selisih: Rp ${Number(sum.selisih || 0).toLocaleString("id-ID")}\n- Jumlah Transaksi: ${sum.transactionCount}`,
+        };
+      }
+
+      return { handled: false, reply: "" };
+    };
+
+    const lastUserMessage = [...messages].reverse().find((m: any) => !m?.isAi && typeof m?.text === "string")?.text || "";
+
+    // If no valid GEMINI_API_KEY (AIza...), run deterministic local command parser seamlessly
+    if (!apiKey) {
+      const localResult = await tryExecuteLocalCommand(lastUserMessage);
+      if (localResult.handled) {
+        return res.json({
+          reply: localResult.reply,
+          text: localResult.reply,
+          executedActions,
+          pendingDeletes,
+          pendingBulkActions,
+        });
+      }
+      const guideReply = language === "en"
+        ? "Quick commands work right away even without an AI key! Try:\n- `delete all wallets` / `reset all wallet balances`\n- `delete all pockets` / `reset all pocket balances`\n- `create wallet BCA balance 500rb`\n- `transfer 100rb from BCA to GoPay`\n- `reset all data`\n\n(For free-form AI conversations, add a valid `GEMINI_API_KEY` starting with `AIza...` in **Settings > Secrets**.)"
+        : "Perintah cepat sudah langsung aktif! Coba ketik:\n- `hapus semua dompet` / `reset semua saldo dompet`\n- `hapus semua kantong` / `reset semua saldo kantong`\n- `buat dompet BCA saldo 500rb`\n- `transfer 100rb dari BCA ke GoPay`\n- `reset semua keuangan`\n\n*(Untuk obrolan bebas dengan Gemini AI, tambahkan `GEMINI_API_KEY` yang valid berawalan `AIza...` di panel **Settings > Secrets**.)*";
+      return res.json({
+        reply: guideReply,
+        text: guideReply,
+        executedActions: [],
+        pendingDeletes: [],
+        pendingBulkActions: [],
+      });
+    }
+
     const conversationSteps: any[] = messages
       .filter((m: any) => typeof m?.text === "string" && m.text.trim().length > 0)
       .map((m: any) => ({
@@ -2532,7 +4381,7 @@ app.post("/api/chat", async (req, res) => {
         content: [{ type: "text", text: String(m.text) }],
       }));
 
-    const ai = getAiClient(tempGeminiKey);
+    const ai = getAiClient();
     let runningInput: any[] = conversationSteps;
     let finalReply = "";
 
@@ -2587,10 +4436,14 @@ app.post("/api/chat", async (req, res) => {
     }
 
     if (!finalReply) {
-      if (pendingDeletes.length > 0) {
+      if (pendingBulkActions.length > 0) {
+        finalReply = language === "en"
+          ? "Please confirm the bulk reset action on the card below."
+          : "Silakan konfirmasi aksi reset/hapus massal pada kartu di bawah ini ya.";
+      } else if (pendingDeletes.length > 0) {
         finalReply = "Silakan konfirmasi penghapusan transaksi pada kartu di bawah ini ya.";
       } else if (executedActions.length > 0) {
-        finalReply = `Sip! ${executedActions.length} aksi transaksi sudah diproses ke database kamu.`;
+        finalReply = `Sip! ${executedActions.length} aksi sudah diproses ke database kamu.`;
       } else {
         finalReply = "Ada yang bisa saya bantu lagi seputar keuanganmu?";
       }
@@ -2601,13 +4454,273 @@ app.post("/api/chat", async (req, res) => {
       text: finalReply,
       executedActions,
       pendingDeletes,
+      pendingBulkActions,
     });
   } catch (error: any) {
-    console.error("[AI Agent /api/chat Error]:", error);
+    const language = req.body?.language === "en" ? "en" : "id";
+    if (isGeminiAuthError(error)) {
+      const statusCode = Number(error?.status) === 403 ? 403 : 401;
+      console.warn(`[AI Agent /api/chat Auth Warning]: HTTP ${statusCode} — invalid or unsupported GEMINI_API_KEY.`);
+      return res.status(statusCode).json({
+        error: getGeminiAuthErrorMessage(language),
+      });
+    }
+    console.warn("[AI Agent /api/chat Warning]:", error?.message || error);
     const statusCode = Number(error?.status) >= 400 && Number(error?.status) < 600 ? Number(error.status) : 500;
     return res.status(statusCode).json({
       error: error?.message || "Gagal memproses permintaan AI Agent",
     });
+  }
+});
+
+// Helper: safely restore snapshot rows using strict table/column allowlists
+const restoreTableRows = async (
+  db: any,
+  table: string,
+  allowedCols: string[],
+  rows: any[]
+) => {
+  if (!Array.isArray(rows) || rows.length === 0) return 0;
+  let restored = 0;
+  for (const rawRow of rows) {
+    if (!rawRow || typeof rawRow !== "object") continue;
+    const cols = allowedCols.filter((c) => Object.prototype.hasOwnProperty.call(rawRow, c));
+    if (cols.length === 0) continue;
+    const placeholders = cols.map(() => "?").join(", ");
+    const args = cols.map((c) => (rawRow[c] === undefined ? null : rawRow[c]));
+    await db.execute({
+      sql: `INSERT OR REPLACE INTO ${table} (${cols.join(", ")}) VALUES (${placeholders})`,
+      args,
+    });
+    restored++;
+  }
+  return restored;
+};
+
+// AI Bulk Action Execution with 1-step Undo Snapshot
+app.post("/api/ai/execute-bulk-action", async (req, res) => {
+  try {
+    const db = await getDb();
+    const { user_email, payload } = req.body || {};
+    const userEmail = String(user_email || "").trim();
+    if (!userEmail) {
+      return res.status(400).json({ error: "user_email wajib diisi." });
+    }
+    const flags = payload && typeof payload === "object" ? payload : {};
+
+    const deleteTransactions = Boolean(flags.deleteTransactions);
+    const deleteWallets = Boolean(flags.deleteWallets);
+    const resetWalletBalances = Boolean(flags.resetWalletBalances);
+    const deletePockets = Boolean(flags.deletePockets);
+    const resetPocketBalances = Boolean(flags.resetPocketBalances);
+    const deleteGoals = Boolean(flags.deleteGoals);
+    const resetBudgets = Boolean(flags.resetBudgets);
+
+    // 1. Capture full user snapshot before mutating anything
+    const [txRes, wRes, wtRes, pRes, pmRes, gRes, bRes, bpRes] = await Promise.all([
+      db.execute({ sql: "SELECT * FROM transactions WHERE LOWER(user_email) = LOWER(?)", args: [userEmail] }),
+      db.execute({ sql: "SELECT * FROM wallets WHERE LOWER(user_email) = LOWER(?)", args: [userEmail] }),
+      db.execute({ sql: "SELECT * FROM wallet_transfers WHERE LOWER(user_email) = LOWER(?)", args: [userEmail] }),
+      db.execute({ sql: "SELECT * FROM future_pockets WHERE LOWER(user_email) = LOWER(?)", args: [userEmail] }),
+      db.execute({ sql: "SELECT * FROM pocket_movements WHERE LOWER(user_email) = LOWER(?)", args: [userEmail] }),
+      db.execute({ sql: "SELECT * FROM goals WHERE LOWER(user_email) = LOWER(?)", args: [userEmail] }),
+      db.execute({ sql: "SELECT * FROM budgets WHERE LOWER(user_email) = LOWER(?)", args: [userEmail] }),
+      db.execute({ sql: "SELECT * FROM budget_plans WHERE LOWER(user_email) = LOWER(?)", args: [userEmail] }),
+    ]);
+
+    const snapshotPayload = {
+      transactions: txRes.rows || [],
+      wallets: wRes.rows || [],
+      wallet_transfers: wtRes.rows || [],
+      future_pockets: pRes.rows || [],
+      pocket_movements: pmRes.rows || [],
+      goals: gRes.rows || [],
+      budgets: bRes.rows || [],
+      budget_plans: bpRes.rows || [],
+      flags: {
+        deleteTransactions,
+        deleteWallets,
+        resetWalletBalances,
+        deletePockets,
+        resetPocketBalances,
+        deleteGoals,
+        resetBudgets,
+      },
+    };
+
+    const snapshotId = `snap_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
+    await db.execute({
+      sql: "INSERT INTO ai_undo_snapshots (id, user_email, payload_json, created_at) VALUES (?, ?, ?, ?)",
+      args: [snapshotId, userEmail, JSON.stringify(snapshotPayload), new Date().toISOString()],
+    });
+
+    const deletedCounts: Record<string, number> = {};
+    const summaryParts: string[] = [];
+
+    // 2. Execute selected bulk operations strictly scoped to userEmail
+    if (deleteTransactions) {
+      deletedCounts.transactions = snapshotPayload.transactions.length;
+      await db.execute({ sql: "DELETE FROM transactions WHERE LOWER(user_email) = LOWER(?)", args: [userEmail] });
+      summaryParts.push(`${deletedCounts.transactions} transaksi`);
+    }
+
+    if (deleteWallets) {
+      deletedCounts.wallets = snapshotPayload.wallets.length;
+      deletedCounts.wallet_transfers = snapshotPayload.wallet_transfers.length;
+      if (!deleteTransactions) {
+        await db.execute({ sql: "UPDATE transactions SET wallet_id = NULL WHERE LOWER(user_email) = LOWER(?)", args: [userEmail] });
+      }
+      if (!deletePockets) {
+        await db.execute({ sql: "UPDATE pocket_movements SET wallet_id = NULL WHERE LOWER(user_email) = LOWER(?)", args: [userEmail] });
+      }
+      await db.execute({ sql: "DELETE FROM wallet_transfers WHERE LOWER(user_email) = LOWER(?)", args: [userEmail] });
+      await db.execute({ sql: "DELETE FROM wallets WHERE LOWER(user_email) = LOWER(?)", args: [userEmail] });
+      summaryParts.push(`${deletedCounts.wallets} dompet aktif`);
+    } else if (resetWalletBalances) {
+      // Set initial_balance so live current_balance becomes Rp 0 (or literally 0 if transactions were wiped)
+      const latestState = await getUserWalletsAndPockets(db, userEmail);
+      for (const w of latestState.wallets || []) {
+        const txDelta = Number(w.current_balance || 0) - Number(w.initial_balance || 0);
+        const nextInit = deleteTransactions ? 0 : -txDelta;
+        await db.execute({
+          sql: "UPDATE wallets SET initial_balance = ? WHERE id = ? AND LOWER(user_email) = LOWER(?)",
+          args: [nextInit, w.id, userEmail],
+        });
+      }
+      deletedCounts.resetWalletBalances = (latestState.wallets || []).length;
+      summaryParts.push(`reset saldo ${deletedCounts.resetWalletBalances} dompet ke Rp 0`);
+    }
+
+    if (deletePockets) {
+      deletedCounts.future_pockets = snapshotPayload.future_pockets.length;
+      deletedCounts.pocket_movements = snapshotPayload.pocket_movements.length;
+      await db.execute({ sql: "DELETE FROM pocket_movements WHERE LOWER(user_email) = LOWER(?)", args: [userEmail] });
+      await db.execute({ sql: "DELETE FROM future_pockets WHERE LOWER(user_email) = LOWER(?)", args: [userEmail] });
+      summaryParts.push(`${deletedCounts.future_pockets} kantong masa depan`);
+    } else if (resetPocketBalances) {
+      deletedCounts.resetPocketBalances = snapshotPayload.future_pockets.length;
+      await db.execute({ sql: "UPDATE future_pockets SET balance = 0 WHERE LOWER(user_email) = LOWER(?)", args: [userEmail] });
+      summaryParts.push(`reset saldo ${deletedCounts.resetPocketBalances} kantong ke Rp 0`);
+    }
+
+    if (deleteGoals) {
+      deletedCounts.goals = snapshotPayload.goals.length;
+      await db.execute({ sql: "DELETE FROM goals WHERE LOWER(user_email) = LOWER(?)", args: [userEmail] });
+      summaryParts.push(`${deletedCounts.goals} target impian`);
+    }
+
+    if (resetBudgets) {
+      deletedCounts.budgets = snapshotPayload.budgets.length + snapshotPayload.budget_plans.length;
+      await db.execute({ sql: "DELETE FROM budgets WHERE LOWER(user_email) = LOWER(?)", args: [userEmail] });
+      await db.execute({ sql: "DELETE FROM budget_plans WHERE LOWER(user_email) = LOWER(?)", args: [userEmail] });
+      summaryParts.push("pengaturan budget");
+    }
+
+    return res.json({
+      success: true,
+      snapshotId,
+      deletedCounts,
+      summary: summaryParts.length > 0 ? `Berhasil diproses: ${summaryParts.join(", ")}.` : "Tidak ada data yang diubah.",
+    });
+  } catch (error: any) {
+    console.error("[AI Execute Bulk Action Error]:", error);
+    return res.status(500).json({ error: error?.message || "Gagal mengeksekusi aksi massal." });
+  }
+});
+
+// AI 1-Step Snapshot Restore Endpoint
+app.post("/api/ai/restore-snapshot", async (req, res) => {
+  try {
+    const db = await getDb();
+    const { user_email, snapshotId } = req.body || {};
+    const userEmail = String(user_email || "").trim();
+    const snapId = String(snapshotId || "").trim();
+    if (!userEmail || !snapId) {
+      return res.status(400).json({ error: "user_email dan snapshotId wajib diisi." });
+    }
+
+    const snapRes = await db.execute({
+      sql: "SELECT payload_json FROM ai_undo_snapshots WHERE id = ? AND LOWER(user_email) = LOWER(?)",
+      args: [snapId, userEmail],
+    });
+    if (!snapRes.rows || snapRes.rows.length === 0) {
+      return res.status(404).json({ error: "Snapshot Undo tidak ditemukan atau sudah digunakan." });
+    }
+
+    const data = JSON.parse(String(snapRes.rows[0].payload_json || "{}"));
+
+    // Clear current rows for the user across snapshotted tables to prevent duplicates/orphans
+    await Promise.all([
+      db.execute({ sql: "DELETE FROM transactions WHERE LOWER(user_email) = LOWER(?)", args: [userEmail] }),
+      db.execute({ sql: "DELETE FROM wallet_transfers WHERE LOWER(user_email) = LOWER(?)", args: [userEmail] }),
+      db.execute({ sql: "DELETE FROM wallets WHERE LOWER(user_email) = LOWER(?)", args: [userEmail] }),
+      db.execute({ sql: "DELETE FROM pocket_movements WHERE LOWER(user_email) = LOWER(?)", args: [userEmail] }),
+      db.execute({ sql: "DELETE FROM future_pockets WHERE LOWER(user_email) = LOWER(?)", args: [userEmail] }),
+      db.execute({ sql: "DELETE FROM goals WHERE LOWER(user_email) = LOWER(?)", args: [userEmail] }),
+      db.execute({ sql: "DELETE FROM budgets WHERE LOWER(user_email) = LOWER(?)", args: [userEmail] }),
+      db.execute({ sql: "DELETE FROM budget_plans WHERE LOWER(user_email) = LOWER(?)", args: [userEmail] }),
+    ]);
+
+    const restoredCounts = {
+      wallets: await restoreTableRows(
+        db,
+        "wallets",
+        ["id", "user_email", "name", "icon", "color_preset", "initial_balance", "created_at"],
+        data.wallets
+      ),
+      transactions: await restoreTableRows(
+        db,
+        "transactions",
+        ["id", "user_email", "amount", "type", "category", "description", "created_at", "recorded_at", "wallet_id"],
+        data.transactions
+      ),
+      wallet_transfers: await restoreTableRows(
+        db,
+        "wallet_transfers",
+        ["id", "user_email", "from_wallet_id", "to_wallet_id", "amount", "note", "created_at"],
+        data.wallet_transfers
+      ),
+      future_pockets: await restoreTableRows(
+        db,
+        "future_pockets",
+        ["id", "user_email", "name", "icon", "balance", "created_at"],
+        data.future_pockets
+      ),
+      pocket_movements: await restoreTableRows(
+        db,
+        "pocket_movements",
+        ["id", "user_email", "pocket_id", "wallet_id", "direction", "amount", "note", "created_at"],
+        data.pocket_movements
+      ),
+      goals: await restoreTableRows(
+        db,
+        "goals",
+        ["id", "user_email", "name", "price", "nama", "harga", "created_at"],
+        data.goals
+      ),
+      budgets: await restoreTableRows(
+        db,
+        "budgets",
+        ["id", "user_email", "total_income", "limit_50", "limit_30", "limit_20", "active_mode"],
+        data.budgets
+      ),
+      budget_plans: await restoreTableRows(
+        db,
+        "budget_plans",
+        ["user_email", "income", "expenses", "emergency_target", "savings_target"],
+        data.budget_plans
+      ),
+    };
+
+    await db.execute({
+      sql: "DELETE FROM ai_undo_snapshots WHERE id = ? AND LOWER(user_email) = LOWER(?)",
+      args: [snapId, userEmail],
+    });
+
+    return res.json({ success: true, restoredCounts });
+  } catch (error: any) {
+    console.error("[AI Restore Snapshot Error]:", error);
+    return res.status(500).json({ error: error?.message || "Gagal memulihkan data dari snapshot." });
   }
 });
 
@@ -2631,12 +4744,12 @@ app.post("/api/streak/motivation", async (req, res) => {
       ? `Generate 1 short motivational sentence for logging this transaction.`
       : `Buatkan 1 kalimat motivasi singkat untuk transaksi yang baru saja dicatat.`;
 
-    const apiKey = getGeminiApiKey(tempGeminiKey);
+    const apiKey = getGeminiApiKey();
     let motivationText = "";
 
     if (apiKey) {
       try {
-        const ai = getAiClient(tempGeminiKey);
+        const ai = getAiClient();
         const interaction = await ai.interactions.create({
           model: "gemini-4-hydrogen",
           input: prompt,
@@ -2696,12 +4809,12 @@ app.post("/api/ambient/advice", async (req, res) => {
       ? `Give 1 sentence financial advice for user with balance Rp ${formattedSaldo}.`
       : `Berikan 1 kalimat nasihat keuangan untuk pengguna dengan sisa saldo Rp ${formattedSaldo}.`;
 
-    const apiKey = getGeminiApiKey(tempGeminiKey);
+    const apiKey = getGeminiApiKey();
     let adviceText = "";
 
     if (apiKey) {
       try {
-        const ai = getAiClient(tempGeminiKey);
+        const ai = getAiClient();
         const interaction = await ai.interactions.create({
           model: "gemini-4-hydrogen",
           input: prompt,
@@ -3417,7 +5530,15 @@ app.post("/api/birthday/message", async (req: any, res: any) => {
     }
     return res.json({ message });
   } catch (err: any) {
-    console.error("Birthday AI message error:", err);
+    const language = req.body?.language === "en" ? "en" : "id";
+    if (isGeminiAuthError(err)) {
+      const statusCode = Number(err?.status) === 403 ? 403 : 401;
+      console.warn(`[Birthday /api/birthday/message Auth Warning]: HTTP ${statusCode} — invalid or unsupported GEMINI_API_KEY.`);
+      return res.status(statusCode).json({
+        error: getGeminiAuthErrorMessage(language),
+      });
+    }
+    console.warn("Birthday AI message warning:", err?.message || err);
     return res.status(500).json({ error: err?.message || "Gagal membuat ucapan ulang tahun AI" });
   }
 });
@@ -3597,6 +5718,225 @@ app.post("/api/birthday/send-email", async (req: any, res: any) => {
   } catch (err: any) {
     console.error("Birthday send-email endpoint error:", err);
     return res.status(500).json({ error: err?.message || "Gagal memproses email ulang tahun" });
+  }
+});
+
+// AI Budget Simulation Endpoint (uses Gemini API with smart local fallback)
+app.post("/api/ai/budget-simulation", async (req, res) => {
+  try {
+    const {
+      income = 0,
+      scenario = "custom",
+      customNote = "",
+      spendingNeeds = 0,
+      spendingWants = 0,
+      spendingSavings = 0,
+      topCategories = [],
+      targetName = "",
+      targetPrice = 0,
+      language = "id",
+    } = req.body || {};
+
+    const numIncome = Math.max(0, Number(income) || 0);
+    const numNeeds = Math.max(0, Number(spendingNeeds) || 0);
+    const numWants = Math.max(0, Number(spendingWants) || 0);
+    const numTargetPrice = Math.max(0, Number(targetPrice) || 0);
+    const isEn = language === "en";
+
+    const buildFallback = () => {
+      let n = 50, w = 30, s = 20;
+      let rationale = isEn
+        ? "Balanced 50/30/20 keeps essentials safe while reserving steady savings."
+        : "Rasio seimbang 50/30/20 menjaga kebutuhan harian tetap aman sambil menabung rutin.";
+      const noteLow = String(customNote || "").toLowerCase();
+
+      if (scenario === "hemat") {
+        n = 40; w = 15; s = 45;
+        rationale = isEn
+          ? "Extreme Saving Mode trims Wants to 15% and directs 45% straight to savings."
+          : "Mode Hemat Ekstrem menekan Keinginan menjadi 15% dan mengamankan 45% ke tabungan.";
+      } else if (scenario === "target") {
+        n = 45; w = 15; s = 40;
+        rationale = isEn
+          ? "Goal Chase Mode puts 40% into savings to hit your Dream Target faster."
+          : "Mode Kejar Target memfokuskan 40% tabungan untuk mempercepat pencapaian Target Impian.";
+      } else if (scenario === "custom") {
+        if (noteLow.includes("hemat") || noteLow.includes("nabung") || noteLow.includes("target") || noteLow.includes("cepat") || noteLow.includes("save")) {
+          n = 45; w = 15; s = 40;
+          rationale = isEn
+            ? `Based on "${customNote || "saving goal"}", savings jump to 40% by trimming Wants to 15%.`
+            : `Sesuai kondisi "${customNote || "fokus menabung"}", tabungan ditingkatkan ke 40% dengan menekan Keinginan ke 15%.`;
+        } else if (noteLow.includes("sewa") || noteLow.includes("kos") || noteLow.includes("keluarga") || noteLow.includes("tagihan") || noteLow.includes("rent") || noteLow.includes("family")) {
+          n = 60; w = 15; s = 25;
+          rationale = isEn
+            ? `Needs are lifted to 60% to cover fixed costs while keeping 25% disciplined savings.`
+            : `Kebutuhan dinaikkan ke 60% untuk menutup biaya tetap sambil mempertahankan 25% tabungan.`;
+        } else if (numIncome > 0 && numWants / numIncome > 0.3) {
+          n = 48; w = 20; s = 32;
+          rationale = isEn
+            ? "Your Wants spending is above 30%. Trimming Wants to 20% raises savings to 32%."
+            : "Pengeluaran Keinginanmu melewati 30%. Menekan Keinginan ke 20% meningkatkan tabungan ke 32%.";
+        } else {
+          n = 45; w = 25; s = 30;
+          rationale = isEn
+            ? "A 45/25/30 plan adapts smoothly to your actual cashflow while boosting savings."
+            : "Rasio 45/25/30 menyesuaikan pola kas aktualmu sambil menaikkan porsi tabungan ke 30%.";
+        }
+      }
+
+      const monthlySave = Math.round((numIncome * s) / 100);
+      return {
+        needsPct: n,
+        wantsPct: w,
+        savingsPct: s,
+        rationale,
+        estimatedMonths: monthlySave > 0 && numTargetPrice > 0 ? Math.ceil(numTargetPrice / monthlySave) : null,
+        targetName,
+        source: "local",
+      };
+    };
+
+    const apiKey = getGeminiApiKey();
+    if (!apiKey) {
+      return res.json(buildFallback());
+    }
+
+    try {
+      const ai = getAiClient();
+      const prompt = isEn
+        ? `Analyze this user's monthly budget and recommend an optimal Needs/Wants/Savings percentage split totaling exactly 100.
+Income: Rp ${numIncome.toLocaleString("id-ID")}
+Actual Needs spent: Rp ${numNeeds.toLocaleString("id-ID")}
+Actual Wants spent: Rp ${numWants.toLocaleString("id-ID")}
+Actual Savings: Rp ${Number(spendingSavings || 0).toLocaleString("id-ID")}
+Top categories: ${JSON.stringify(topCategories)}
+Scenario preset: ${scenario}
+Custom condition: ${customNote || "none"}
+Dream Target: ${targetName || "none"} (Rp ${numTargetPrice.toLocaleString("id-ID")})
+Respond concisely in English JSON.`
+        : `Analisa kondisi anggaran bulanan pengguna ini dan rekomendasikan rasio persentase Kebutuhan/Keinginan/Tabungan yang totalnya TEPAT 100.
+Pemasukan: Rp ${numIncome.toLocaleString("id-ID")}
+Pengeluaran Kebutuhan aktual: Rp ${numNeeds.toLocaleString("id-ID")}
+Pengeluaran Keinginan aktual: Rp ${numWants.toLocaleString("id-ID")}
+Tabungan aktual: Rp ${Number(spendingSavings || 0).toLocaleString("id-ID")}
+Kategori terbesar: ${JSON.stringify(topCategories)}
+Preset skenario: ${scenario}
+Kondisi kustom: ${customNote || "tidak ada"}
+Target Impian: ${targetName || "belum ada"} (Rp ${numTargetPrice.toLocaleString("id-ID")})
+Jawab ringkas dalam Bahasa Indonesia berbentuk JSON.`;
+
+      const interaction = await ai.interactions.create({
+        model: "gemini-helium",
+        input: prompt,
+        system_instruction: "You are MOODUIT Smart Budget Advisor. Return realistic integer percentages summing to 100 and a concise 1-2 sentence rationale.",
+        store: false,
+        response_format: {
+          type: "text",
+          mime_type: "application/json",
+          schema: {
+            type: "object",
+            properties: {
+              needsPct: { type: "integer" },
+              wantsPct: { type: "integer" },
+              savingsPct: { type: "integer" },
+              rationale: { type: "string" },
+            },
+            required: ["needsPct", "wantsPct", "savingsPct", "rationale"],
+          },
+        },
+      });
+
+      const parsed = JSON.parse(interaction.output_text?.trim() || "{}");
+      let n = Math.max(10, Math.min(80, Math.round(Number(parsed.needsPct) || 50)));
+      let w = Math.max(5, Math.min(70, Math.round(Number(parsed.wantsPct) || 30)));
+      let s = 100 - n - w;
+      if (s < 5) {
+        const diff = 5 - s;
+        s = 5;
+        if (w - diff >= 5) w -= diff;
+        else n = Math.max(10, n - diff);
+      }
+      const monthlySave = Math.round((numIncome * s) / 100);
+      return res.json({
+        needsPct: n,
+        wantsPct: w,
+        savingsPct: s,
+        rationale: String(parsed.rationale || buildFallback().rationale),
+        estimatedMonths: monthlySave > 0 && numTargetPrice > 0 ? Math.ceil(numTargetPrice / monthlySave) : null,
+        targetName,
+        source: "gemini",
+      });
+    } catch (err: any) {
+      console.warn("[Budget Simulation Gemini Warning]:", err?.message || err);
+      return res.json(buildFallback());
+    }
+  } catch (err: any) {
+    console.warn("[Budget Simulation Endpoint Warning]:", err?.message || err);
+    return res.status(500).json({ error: err?.message || "Gagal menjalankan simulasi budget" });
+  }
+});
+
+// AI Analysis Insights Endpoint (uses Gemini API with smart local fallback)
+app.post("/api/ai/analysis-insights", async (req, res) => {
+  try {
+    const { tab = "pengeluaran", summary = {}, language = "id" } = req.body || {};
+    const isEn = language === "en";
+    const apiKey = getGeminiApiKey();
+
+    if (!apiKey) {
+      return res.json({ insights: null, source: "local" });
+    }
+
+    try {
+      const ai = getAiClient();
+      const prompt = isEn
+        ? `Based on this user's live financial analysis (${tab} tab), provide exactly 3 short, specific, actionable suggestions in English citing real Rupiah numbers:
+${JSON.stringify(summary)}`
+        : `Berdasarkan data analisa keuangan live pengguna berikut (tab ${tab}), berikan TEPAT 3 saran singkat, spesifik, dan actionable dalam Bahasa Indonesia dengan menyebutkan angka Rupiah nyata:
+${JSON.stringify(summary)}`;
+
+      const interaction = await ai.interactions.create({
+        model: "gemini-helium",
+        input: prompt,
+        system_instruction: "You are MOODUIT Live Financial Analyst. Always produce exactly 3 concise insight items: (1) top category observation, (2) budget absorption/warning or savings ratio, (3) concrete Dream Target acceleration tip. Never invent fake numbers.",
+        store: false,
+        response_format: {
+          type: "text",
+          mime_type: "application/json",
+          schema: {
+            type: "object",
+            properties: {
+              insights: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    title: { type: "string" },
+                    detail: { type: "string" },
+                    type: { type: "string", enum: ["warning", "tip", "info"] },
+                  },
+                  required: ["title", "detail", "type"],
+                },
+              },
+            },
+            required: ["insights"],
+          },
+        },
+      });
+
+      const parsed = JSON.parse(interaction.output_text?.trim() || "{}");
+      const items = Array.isArray(parsed.insights) ? parsed.insights.slice(0, 3) : [];
+      if (items.length === 0) {
+        return res.json({ insights: null, source: "local" });
+      }
+      return res.json({ insights: items, source: "gemini" });
+    } catch (err: any) {
+      console.warn("[Analysis Insights Gemini Warning]:", err?.message || err);
+      return res.json({ insights: null, source: "local" });
+    }
+  } catch (err: any) {
+    console.warn("[Analysis Insights Endpoint Warning]:", err?.message || err);
+    return res.status(500).json({ error: err?.message || "Gagal memuat analisa AI" });
   }
 });
 

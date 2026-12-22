@@ -9,15 +9,18 @@ import {
   AlertCircle,
   Download,
   Calendar,
-  Filter
+  Filter,
+  Wallet as WalletIcon
 } from 'lucide-react';
 import { useThemeLanguage } from '../context/ThemeLanguageContext';
 import { updateTransactionDB, deleteTransactionDB, fetchAllTransactions } from '../utils/api';
 import { getDeviceLocalDate } from '../utils/monthlyCycle';
+import { Wallet, fetchWalletsData, dispatchWalletsUpdated } from '../utils/wallets';
 
 interface TransactionsProps {
   transactions?: any[];
   setTransactions?: React.Dispatch<React.SetStateAction<any[]>>;
+  wallets?: Wallet[];
 }
 
 const getCurrentMonthKey = () => {
@@ -25,7 +28,7 @@ const getCurrentMonthKey = () => {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 };
 
-export default function Transactions({ transactions: propsTransactions, setTransactions: propsSetTransactions }: TransactionsProps = {}) {
+export default function Transactions({ transactions: propsTransactions, setTransactions: propsSetTransactions, wallets: propWallets }: TransactionsProps = {}) {
   const { t, language } = useThemeLanguage();
   const [localTransactions, setLocalTransactions] = useState<any[]>([]);
   
@@ -52,6 +55,22 @@ export default function Transactions({ transactions: propsTransactions, setTrans
   const [editKategori, setEditKategori] = useState('');
   const [editTanggal, setEditTanggal] = useState('');
   const [editJenis, setEditJenis] = useState<'pengeluaran' | 'pemasukan'>('pengeluaran');
+  const [editWalletId, setEditWalletId] = useState('');
+  const [localWallets, setLocalWallets] = useState<Wallet[]>([]);
+
+  const availableWallets = propWallets && propWallets.length > 0 ? propWallets : localWallets;
+
+  useEffect(() => {
+    const loadW = async () => {
+      const email = localStorage.getItem('userEmail') || '';
+      if (!email) return;
+      const d = await fetchWalletsData(email);
+      setLocalWallets(d.wallets);
+    };
+    if (!propWallets) loadW();
+    window.addEventListener('walletsUpdated', loadW);
+    return () => window.removeEventListener('walletsUpdated', loadW);
+  }, [propWallets]);
 
   const kategoriPengeluaran = [
     { id: "Kebutuhan Pokok", icon: "🛒" },
@@ -139,6 +158,7 @@ export default function Transactions({ transactions: propsTransactions, setTrans
     setEditKategori(t.kategori || '');
     setEditTanggal(t.tanggal || getDeviceLocalDate());
     setEditJenis(t.jenis || 'pengeluaran');
+    setEditWalletId(t.wallet_id || '');
     setIsEditModalOpen(true);
     setMenuTerbuka(null);
   };
@@ -159,6 +179,7 @@ export default function Transactions({ transactions: propsTransactions, setTrans
       kategori: editKategori,
       tanggal: editTanggal,
       jenis: editJenis,
+      wallet_id: editWalletId || null,
       icon: kategoriAktif.find(k => k.id === editKategori)?.icon || "🧾"
     };
 
@@ -168,7 +189,9 @@ export default function Transactions({ transactions: propsTransactions, setTrans
     setTransaksiDiedit(null);
 
     const user_email = localStorage.getItem("userEmail") || "";
-    updateTransactionDB(transaksiDiedit.id, updatedPayload, user_email).catch(err => console.error(err));
+    updateTransactionDB(transaksiDiedit.id, updatedPayload, user_email)
+      .then(() => dispatchWalletsUpdated())
+      .catch(err => console.error(err));
   };
 
   const executeHardDelete = async (transaction: any) => {
@@ -444,16 +467,19 @@ export default function Transactions({ transactions: propsTransactions, setTrans
                 <motion.div 
                   key={tx.id} 
                   onClick={() => platformNativeEditFunction(tx)}
-                  className="w-full bg-white dark:bg-slate-800 !rounded-[16px] p-4 shadow-sm border border-[#CBD5E1] dark:border-slate-700 flex flex-col gap-3 box-border hover:bg-slate-50 dark:hover:bg-slate-700/60 transition-all duration-300 cursor-pointer group"
+                  className="w-full bg-white dark:bg-slate-800 !rounded-[16px] p-4 shadow-sm border border-[#CBD5E1] dark:border-slate-700 flex flex-row items-center justify-between gap-2 sm:gap-3 box-border hover:bg-slate-50 dark:hover:bg-slate-700/60 transition-all duration-300 cursor-pointer group"
                   initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(i * 0.05, 0.2) }}
                 >
-                  <div className="transaction-card-main w-full pointer-events-none">
-                    <div className="transaction-card-icon w-12 h-12 flex-shrink-0 bg-slate-50 dark:bg-slate-700 rounded-xl flex items-center justify-center text-xl border border-[#CBD5E1] dark:border-slate-600">
-                      {tx.icon || (isPemasukan ? '💼' : '🛒')}
-                    </div>
+                  <div className="transaction-card-main flex-1 min-w-0 pointer-events-none">
                     <div className="transaction-card-copy min-w-0">
                       <h4 className="transaction-card-title font-bold text-[#0A192F] dark:text-white m-0 transition-colors">{(tx.catatan || tx.kategori)}</h4>
-                      <p className="transaction-card-meta text-[#334155] dark:text-[#CBD5E1] font-medium mt-0.5 mb-0">{formatTanggalIndo(tx.tanggal)} • {tx.kategori}</p>
+                      <p className="transaction-card-meta text-[#334155] dark:text-[#CBD5E1] font-medium mt-0.5 mb-0">
+                        {formatTanggalIndo(tx.tanggal)} • {tx.kategori}
+                        {(() => {
+                          const w = tx.wallet_id ? availableWallets.find(aw => String(aw.id) === String(tx.wallet_id)) : null;
+                          return w ? ` • ${w.name}` : '';
+                        })()}
+                      </p>
                     </div>
                     <div className="transaction-card-value flex shrink-0">
                       <span className={`transaction-card-amount font-bold ${isPemasukan ? 'text-[#047857] dark:text-[#34D399]' : 'text-[#B91C1C] dark:text-[#F87171]'}`}>
@@ -464,26 +490,18 @@ export default function Transactions({ transactions: propsTransactions, setTrans
                       </span>
                     </div>
                   </div>
-                  
-                  <div className="flex justify-end items-center gap-2 pt-2 border-t border-[#CBD5E1] dark:border-slate-700">
-                    <button 
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        platformNativeEditFunction(tx);
-                      }} 
-                      className="p-1.5 text-[#334155] dark:text-[#CBD5E1] hover:text-[#0A192F] dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg transition-all border-0 bg-transparent flex items-center justify-center cursor-pointer pointer-events-auto"
-                      title={t('Edit Transaksi', 'Edit Transaction')}
-                    >
-                      <Edit2 size={16} />
-                    </button>
-                    <button 
-                      onClick={(e) => platformNativeDeleteFunction(tx.id, e)} 
-                      className="p-1.5 text-[#334155] dark:text-[#CBD5E1] hover:text-[#B91C1C] dark:hover:text-[#F87171] hover:bg-red-50 dark:hover:bg-red-900/30 rounded-lg transition-all border-0 bg-transparent flex items-center justify-center cursor-pointer pointer-events-auto"
-                      title={t('Hapus Transaksi', 'Delete Transaction')}
-                    >
-                      <Trash2 size={16} />
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      platformNativeDeleteFunction(tx.id, e);
+                    }}
+                    className="shrink-0 text-slate-400 hover:text-red-600 dark:text-slate-400 dark:hover:text-red-400 p-1.5 rounded-lg transition-colors border-0 bg-transparent flex items-center justify-center cursor-pointer pointer-events-auto"
+                    title={t('Hapus Transaksi', 'Delete Transaction')}
+                    aria-label={t('Hapus Transaksi', 'Delete Transaction')}
+                  >
+                    <Trash2 size={16} />
+                  </button>
                 </motion.div>
               );
             })
@@ -613,12 +631,12 @@ export default function Transactions({ transactions: propsTransactions, setTrans
                         className={`flex flex-col items-center justify-center gap-1 sm:gap-2 p-2.5 sm:p-3.5 rounded-xl border transition-all duration-200 cursor-pointer group ${
                           editKategori === kat.id 
                             ? "bg-[#112F58] border-[#112F58] text-white shadow-md" 
-                            : "bg-white dark:bg-slate-800 border-[#CBD5E1] dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700"
+                            : "bg-white dark:bg-slate-800 border-[#CBD5E1] dark:border-slate-600 text-[#0A192F] dark:text-white hover:bg-blue-50 hover:border-blue-400 hover:text-[#0A192F] dark:hover:bg-slate-700 dark:hover:border-sky-400 dark:hover:text-white"
                         }`}
                       >
                         <span className="text-xl sm:text-2xl drop-shadow-sm">{kat.icon}</span>
                         <span className={`text-[9px] sm:text-[10px] text-center font-extrabold leading-tight break-words uppercase transition-colors ${
-                          editKategori === kat.id ? 'text-white' : 'text-[#334155] dark:text-[#CBD5E1]'
+                          editKategori === kat.id ? 'text-white' : 'text-[#334155] dark:text-[#CBD5E1] group-hover:text-[#0A192F] dark:group-hover:text-white'
                         }`}>
                           {kat.id}
                         </span>
@@ -650,14 +668,48 @@ export default function Transactions({ transactions: propsTransactions, setTrans
                     />
                   </div>
                 </div>
+
+                {availableWallets.length > 0 && (
+                  <div>
+                    <label className="text-[#334155] dark:text-[#CBD5E1] text-[10px] sm:text-[11px] font-bold uppercase tracking-widest mb-1 sm:mb-2 flex items-center gap-1.5 px-1">
+                      <WalletIcon size={13} />
+                      <span>{t('Dompet Aktif', 'Active Wallet')}</span>
+                    </label>
+                    <select
+                      value={editWalletId}
+                      onChange={(e) => setEditWalletId(e.target.value)}
+                      className="w-full bg-slate-50 dark:bg-[#0F172A] text-[#0A192F] dark:text-white border border-[#CBD5E1] dark:border-slate-600 rounded-lg sm:rounded-xl p-2.5 sm:p-3.5 text-xs sm:text-sm font-semibold focus:border-[#112F58] dark:focus:border-sky-400 focus:outline-none transition-all cursor-pointer"
+                    >
+                      <option value="">{t('-- Tanpa Dompet Tertentu --', '-- No Specific Wallet --')}</option>
+                      {availableWallets.map((w) => (
+                        <option key={w.id} value={w.id}>{w.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
               </div>
 
-              <div className="shrink-0 p-4 sm:p-6 pt-3 sm:pt-4 bg-white dark:bg-slate-900 border-t border-[#CBD5E1] dark:border-slate-700">
+              <div className="shrink-0 p-4 sm:p-6 pt-3 sm:pt-4 bg-white dark:bg-slate-900 border-t border-[#CBD5E1] dark:border-slate-700 flex items-center justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!transaksiDiedit?.id) return;
+                    const targetId = transaksiDiedit.id;
+                    setIsEditModalOpen(false);
+                    setTransaksiDiedit(null);
+                    platformNativeDeleteFunction(targetId);
+                  }}
+                  className="px-4 py-3 sm:py-4 rounded-xl sm:rounded-2xl bg-red-50 dark:bg-red-950/40 text-[#B91C1C] dark:text-[#F87171] border border-red-200 dark:border-red-900/50 hover:bg-red-100 dark:hover:bg-red-900/60 font-bold text-sm sm:text-base transition-all inline-flex items-center justify-center gap-2 shrink-0 cursor-pointer"
+                >
+                  <Trash2 size={18} />
+                  <span>{t('Hapus', 'Delete')}</span>
+                </button>
                 <button 
-                  className="w-full py-3 sm:py-4 rounded-xl sm:rounded-2xl bg-[#112F58] text-white font-bold text-base sm:text-lg shadow-lg hover:bg-[#0c2240] active:scale-95 transition-all flex items-center justify-center gap-2 border-0 cursor-pointer"
+                  type="button"
+                  className="flex-1 py-3 sm:py-4 rounded-xl sm:rounded-2xl bg-[#112F58] text-white font-bold text-sm sm:text-lg shadow-lg hover:bg-[#0c2240] active:scale-95 transition-all flex items-center justify-center gap-2 border-0 cursor-pointer"
                   onClick={handleSimpanEdit}
                 >
-                  <Edit2 size={20} strokeWidth={2.5} />
+                  <Edit2 size={18} strokeWidth={2.5} />
                   <span>{t('Simpan Perubahan', 'Save Changes')}</span>
                 </button>
               </div>
@@ -818,12 +870,12 @@ export default function Transactions({ transactions: propsTransactions, setTrans
                           className={`flex flex-col items-center justify-center gap-1 sm:gap-2 p-2.5 sm:p-3.5 rounded-xl border transition-all duration-200 cursor-pointer group ${
                             isActive 
                               ? 'bg-[#112F58] border-[#112F58] text-white shadow-md scale-[1.02]' 
-                              : 'bg-white dark:bg-slate-800 border-[#CBD5E1] dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700'
+                              : 'bg-white dark:bg-slate-800 border-[#CBD5E1] dark:border-slate-600 text-[#0A192F] dark:text-white hover:bg-blue-50 hover:border-blue-400 hover:text-[#0A192F] dark:hover:bg-slate-700 dark:hover:border-sky-400 dark:hover:text-white'
                           }`}
                         >
                           <span className="text-xl sm:text-2xl drop-shadow-sm">{cat.icon}</span>
                           <span className={`text-[9px] sm:text-[10px] text-center font-extrabold leading-tight break-words uppercase transition-colors ${
-                            isActive ? 'text-white' : 'text-[#334155] dark:text-[#CBD5E1]'
+                            isActive ? 'text-white' : 'text-[#334155] dark:text-[#CBD5E1] group-hover:text-[#0A192F] dark:group-hover:text-white'
                           }`}>
                             {cat.id}
                           </span>

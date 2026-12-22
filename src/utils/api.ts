@@ -81,6 +81,7 @@ export function mapDBToFrontend(dt: any): any {
     tanggal: dt.created_at ? dt.created_at.split('T')[0] : new Date().toLocaleDateString('en-CA'),
     recorded_at: dt.recorded_at || '',
     icon: icon,
+    wallet_id: dt.wallet_id || null,
     currentStreak: dt.currentStreak,
     streakIncreasedToday: dt.streakIncreasedToday
   };
@@ -93,7 +94,8 @@ export function mapFrontendToDB(ft: any): any {
     type: ft.jenis === 'pemasukan' ? 'income' : 'expense',
     category: ft.kategori || 'Lainnya',
     description: ft.catatan || '',
-    created_at: ft.tanggal || new Date().toLocaleDateString('en-CA')
+    created_at: ft.tanggal || new Date().toLocaleDateString('en-CA'),
+    wallet_id: ft.wallet_id || null
   };
 }
 
@@ -177,13 +179,20 @@ export async function fetchBudgetPlan(user_email?: string): Promise<any | null> 
     if (!response.ok) throw new Error('Failed to fetch budget');
     const budget = await response.json();
     if (!budget) return null;
+    const totalIncome = Number(budget.total_income) || 0;
+    const needsPct = Number(budget.needs_pct) > 0 ? Number(budget.needs_pct) : 50;
+    const wantsPct = Number(budget.wants_pct) > 0 ? Number(budget.wants_pct) : 30;
+    const savingsPct = Number(budget.savings_pct) > 0 ? Number(budget.savings_pct) : Math.max(0, 100 - needsPct - wantsPct);
     return {
-      pendapatan: String(budget.total_income),
+      pendapatan: String(totalIncome),
       hasilBudget: {
-        kebutuhan: budget.limit_50,
-        keinginan: budget.limit_30,
-        tabungan: budget.limit_20
+        kebutuhan: Number(budget.limit_50) || Math.round((totalIncome * needsPct) / 100),
+        keinginan: Number(budget.limit_30) || Math.round((totalIncome * wantsPct) / 100),
+        tabungan: Number(budget.limit_20) || Math.round((totalIncome * savingsPct) / 100),
       },
+      needsPct,
+      wantsPct,
+      savingsPct,
       activeMode: budget.active_mode || 'formula_50_30_20'
     };
   } catch (err) {
@@ -192,16 +201,31 @@ export async function fetchBudgetPlan(user_email?: string): Promise<any | null> 
   }
 }
 
-export async function saveBudgetPlanDB(pendapatan: number, user_email?: string): Promise<any> {
+export async function saveBudgetPlanDB(
+  pendapatan: number,
+  user_email?: string,
+  options?: { needsPct?: number; wantsPct?: number; savingsPct?: number; activeMode?: 'formula_50_30_20' | 'custom_budget' }
+): Promise<any> {
   try {
     if (!user_email) throw new Error('user_email is required');
+    const needsPct = options?.needsPct ?? 50;
+    const wantsPct = options?.wantsPct ?? 30;
+    const savingsPct = options?.savingsPct ?? 20;
+    const activeMode = options?.activeMode ?? 'formula_50_30_20';
+    const limitNeeds = Math.round((pendapatan * needsPct) / 100);
+    const limitWants = Math.round((pendapatan * wantsPct) / 100);
+    const limitSavings = Math.round((pendapatan * savingsPct) / 100);
+
     const payload = {
       user_email,
       total_income: pendapatan,
-      limit_50: pendapatan * 0.5,
-      limit_30: pendapatan * 0.3,
-      limit_20: pendapatan * 0.2,
-      active_mode: 'formula_50_30_20'
+      limit_50: limitNeeds,
+      limit_30: limitWants,
+      limit_20: limitSavings,
+      needs_pct: needsPct,
+      wants_pct: wantsPct,
+      savings_pct: savingsPct,
+      active_mode: activeMode,
     };
     const response = await fetch('/api/budgets', {
       method: 'POST',
@@ -211,15 +235,33 @@ export async function saveBudgetPlanDB(pendapatan: number, user_email?: string):
     });
     if (!response.ok) throw new Error('Failed to save budget plan');
     const budget = await response.json();
-    return {
+    const saved = {
       pendapatan: String(budget.total_income),
       hasilBudget: {
-        kebutuhan: budget.limit_50,
-        keinginan: budget.limit_30,
-        tabungan: budget.limit_20
+        kebutuhan: Number(budget.limit_50) || limitNeeds,
+        keinginan: Number(budget.limit_30) || limitWants,
+        tabungan: Number(budget.limit_20) || limitSavings,
       },
-      activeMode: budget.active_mode || 'formula_50_30_20'
+      needsPct: Number(budget.needs_pct) || needsPct,
+      wantsPct: Number(budget.wants_pct) || wantsPct,
+      savingsPct: Number(budget.savings_pct) || savingsPct,
+      activeMode: (budget.active_mode || activeMode) as 'formula_50_30_20' | 'custom_budget',
     };
+    try {
+      localStorage.setItem('mooduit_active_budget_plan', JSON.stringify({
+        pendapatan: Number(saved.pendapatan) || 0,
+        needsPct: saved.needsPct,
+        wantsPct: saved.wantsPct,
+        savingsPct: saved.savingsPct,
+        limitNeeds: saved.hasilBudget.kebutuhan,
+        limitWants: saved.hasilBudget.keinginan,
+        limitSavings: saved.hasilBudget.tabungan,
+        activeMode: saved.activeMode,
+      }));
+      localStorage.setItem('mooduitBudgetMode', saved.activeMode);
+      window.dispatchEvent(new Event('budgetsUpdated'));
+    } catch {}
+    return saved;
   } catch (err) {
     console.error("Error saving budget plan to DB:", err);
     return null;
@@ -343,6 +385,43 @@ export async function saveBudgetPlanCustom(user_email: string, data: any): Promi
     console.error("Error saving custom budget plan:", err);
     return false;
   }
+}
+
+export async function requestAiBudgetSimulation(payload: {
+  income: number;
+  scenario: 'hemat' | 'target' | 'seimbang' | 'custom';
+  customNote?: string;
+  spendingNeeds: number;
+  spendingWants: number;
+  spendingSavings: number;
+  topCategories?: Array<{ name: string; value: number }>;
+  targetName?: string;
+  targetPrice?: number;
+  language: 'id' | 'en';
+}) {
+  const response = await fetch('/api/ai/budget-simulation', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) throw new Error('Failed to run AI budget simulation');
+  return response.json();
+}
+
+export async function requestAiAnalysisInsights(payload: {
+  tab: 'pengeluaran' | 'pemasukan';
+  summary: Record<string, any>;
+  language: 'id' | 'en';
+}) {
+  const response = await fetch('/api/ai/analysis-insights', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) throw new Error('Failed to refresh AI analysis insights');
+  return response.json();
 }
 
 // Fetch real-time AI streak motivation quote

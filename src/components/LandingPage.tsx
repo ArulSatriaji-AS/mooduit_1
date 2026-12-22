@@ -14,7 +14,8 @@ import {
   Menu,
   TrendingUp,
   AlertTriangle,
-  Wallet
+  Wallet,
+  Loader2
 } from 'lucide-react';
 import Logo from './Logo';
 import { useThemeLanguage } from '../context/ThemeLanguageContext';
@@ -391,11 +392,11 @@ export default function LandingPage({ onStart }: LandingPageProps) {
             }}
           >
             {[
-              { label: '🏠 Beranda', id: 'beranda' },
-              { label: '⚠️ Krisis Finansial', id: 'krisis' },
-              { label: '💡 Fitur Unggulan', id: 'fitur' },
-              { label: '🧘‍♂️ Manfaat Nyata', id: 'manfaat' },
-              { label: '🛡️ Keamanan Kelas Dunia', id: 'keamanan' },
+              { label: language === 'id' ? 'Beranda' : 'Home', id: 'beranda' },
+              { label: language === 'id' ? 'Krisis Finansial' : 'Financial Crisis', id: 'krisis' },
+              { label: language === 'id' ? 'Fitur Unggulan' : 'Core Features', id: 'fitur' },
+              { label: language === 'id' ? 'Manfaat' : 'Benefits', id: 'manfaat' },
+              { label: language === 'id' ? 'Keamanan' : 'Security', id: 'keamanan' },
             ].map((item) => (
               <a 
                 key={item.id}
@@ -473,7 +474,7 @@ export default function LandingPage({ onStart }: LandingPageProps) {
             : 'An AI-powered smart financial assistant ready to help you budget, achieve your dreams, and enjoy life without the guilt.'}
         </p>
         <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap', justifyContent: 'center' }}>
-          <button 
+          <button
             style={{ backgroundColor: '#112f58', color: '#ffffff', padding: '14px 32px', fontSize: '16px', fontWeight: 'bold', borderRadius: '12px', border: 'none', cursor: 'pointer' }}
             onClick={() => onStart('register')}
           >
@@ -542,7 +543,7 @@ export default function LandingPage({ onStart }: LandingPageProps) {
         >
           {[
             { 
-              icon: '🧠', 
+              icon: <Sparkles size={36} className="mx-auto text-[#112F58] dark:text-[#B9AB8C]" />, 
               title: 'Ambient AI Advisor', 
               desc: language === 'id' ? 'Bukan sekadar pencatat kas. AI kami menganalisa kebiasaanmu dan memberi saran personal secara real-time.' : 'Not just an expense logger. Our AI analyzes your habits and provides real-time personal advice.'
             },
@@ -562,7 +563,7 @@ export default function LandingPage({ onStart }: LandingPageProps) {
               className="landing-horizontal-card transition-all duration-300 hover:-translate-y-3 hover:shadow-[0_20px_40px_-15px_rgba(17,47,88,0.15)] dark:hover:shadow-[0_20px_40px_-15px_rgba(0,0,0,0.3)] cursor-pointer"
               style={{ backgroundColor: darkMode ? '#0f172a' : '#f8fafc', padding: '40px 32px', borderRadius: '24px', border: darkMode ? '1px solid #334155' : '1px solid #CBD5E1', textAlign: 'center' }}
             >
-              <div style={{ fontSize: '40px', marginBottom: '20px' }}>{f.icon}</div>
+              <div className="flex items-center justify-center" style={{ fontSize: '40px', marginBottom: '20px', minHeight: '44px' }}>{f.icon}</div>
               <h3 style={{ color: darkMode ? '#ffffff' : '#0A192F', fontSize: '20px', fontWeight: '800', marginBottom: '16px' }}>{f.title}</h3>
               <p style={{ color: darkMode ? '#CBD5E1' : '#334155', fontSize: '15px', lineHeight: '1.6' }}>{f.desc}</p>
             </div>
@@ -604,14 +605,14 @@ export default function LandingPage({ onStart }: LandingPageProps) {
       {/* --- SEKSI MANFAAT (BENEFITS) --- */}
       <section id="manfaat" className="py-20 px-6 md:px-12 bg-white dark:bg-slate-900/40 w-full flex flex-col items-center mooduit-landing-section-benefits">
         <div className="max-w-6xl w-full">
-          <div className="text-center mb-16">
+          <div className="text-center mb-14">
             <h2 className="text-3xl md:text-4xl font-bold text-[#0A192F] dark:text-white mb-4">
-              {t('Lebih dari Sekadar Pencatat Keuangan', 'More Than Just a Finance Tracker')}
+              {t('Uang Terkelola, Pikiran Lebih Tenang', 'Clear Finances, Calmer Mind')}
             </h2>
-            <p className="text-[#334155] dark:text-[#CBD5E1] max-w-2xl mx-auto text-lg">
+            <p className="text-[#334155] dark:text-[#CBD5E1] max-w-2xl mx-auto text-lg leading-relaxed">
               {t(
-                'MOODUIT dirancang untuk mengubah cara kamu melihat uang, membantumu mengambil kendali penuh tanpa perlu pusing memikirkan rumus rumit.',
-                'MOODUIT is designed to transform the way you see money, helping you take full control without worrying about complicated formulas.'
+                'MOODUIT menyatukan pencatatan, anggaran, dan target tabungan dalam satu alur sederhana agar setiap keputusan finansial terasa lebih pasti.',
+                'MOODUIT brings tracking, budgeting, and savings goals into one clean workflow so every money decision feels clearer.'
               )}
             </p>
           </div>
@@ -627,49 +628,43 @@ export default function LandingPage({ onStart }: LandingPageProps) {
             className="landing-horizontal-track landing-benefits-track grid grid-cols-1 md:grid-cols-3 gap-8"
           >
             {/* Manfaat 1 */}
-            <div className="landing-horizontal-card bg-white dark:bg-slate-800 p-8 rounded-[24px] shadow-[0_15px_40px_-5px_rgba(17,47,88,0.08)] dark:shadow-none border border-[#CBD5E1] dark:border-slate-700 hover:shadow-[0_25px_50px_-10px_rgba(17,47,88,0.14)] dark:hover:border-slate-600 hover:-translate-y-2 transition-all duration-300 text-center flex flex-col items-center">
-              <div className="w-16 h-16 bg-blue-50 dark:bg-blue-900/30 text-[#0A192F] dark:text-blue-300 rounded-2xl flex items-center justify-center text-3xl mb-6">
-                🧘‍♂️
-              </div>
+            <div className="landing-horizontal-card bg-white dark:bg-slate-800 p-8 rounded-[24px] shadow-[0_15px_40px_-5px_rgba(17,47,88,0.08)] dark:shadow-none border border-[#CBD5E1] dark:border-slate-700 hover:shadow-[0_25px_50px_-10px_rgba(17,47,88,0.14)] dark:hover:border-slate-600 hover:-translate-y-2 transition-all duration-300 text-left flex flex-col">
+              <div className="w-10 h-1 rounded-full bg-[#112F58] dark:bg-[#B9AB8C] mb-5" />
               <h3 className="text-xl font-bold text-[#0A192F] dark:text-white mb-3">
-                {t('Bebas Stres Finansial', 'Freedom from Financial Stress')}
+                {t('Tahu Persis Sisa Dana Aman', 'Always Know Your Safe Spend')}
               </h3>
-              <p className="text-[#334155] dark:text-[#CBD5E1] leading-relaxed">
+              <p className="text-[#334155] dark:text-[#CBD5E1] leading-relaxed mb-0">
                 {t(
-                  'Tidak perlu lagi cemas memikirkan sisa uang. AI Advisor siap memberikan saran kontekstual agar kondisi dompetmu tetap sehat setiap hari.',
-                  'No more worrying about how much money is left. AI Advisor provides contextual guidance to keep your finances healthy every day.'
+                  'Pantau arus kas dari seluruh dompet dalam satu tampilan dan lihat langsung jatah harian yang aman dipakai tanpa takut kehabisan di akhir bulan.',
+                  'Track cashflow across all your wallets in one view and see your exact safe daily allowance without risking an end-of-month shortfall.'
                 )}
               </p>
             </div>
 
             {/* Manfaat 2 */}
-            <div className="landing-horizontal-card bg-white dark:bg-slate-800 p-8 rounded-[24px] shadow-[0_15px_40px_-5px_rgba(17,47,88,0.08)] dark:shadow-none border border-[#CBD5E1] dark:border-slate-700 hover:shadow-[0_25px_50px_-10px_rgba(17,47,88,0.14)] dark:hover:border-slate-600 hover:-translate-y-2 transition-all duration-300 text-center flex flex-col items-center">
-              <div className="w-16 h-16 bg-emerald-50 dark:bg-emerald-900/30 text-[#047857] dark:text-[#34D399] rounded-2xl flex items-center justify-center text-3xl mb-6">
-                🚀
-              </div>
+            <div className="landing-horizontal-card bg-white dark:bg-slate-800 p-8 rounded-[24px] shadow-[0_15px_40px_-5px_rgba(17,47,88,0.08)] dark:shadow-none border border-[#CBD5E1] dark:border-slate-700 hover:shadow-[0_25px_50px_-10px_rgba(17,47,88,0.14)] dark:hover:border-slate-600 hover:-translate-y-2 transition-all duration-300 text-left flex flex-col">
+              <div className="w-10 h-1 rounded-full bg-[#B9AB8C] mb-5" />
               <h3 className="text-xl font-bold text-[#0A192F] dark:text-white mb-3">
-                {t('Impian Cepat Terwujud', 'Reach Your Dreams Faster')}
+                {t('Target Impian Lebih Terukur', 'Measurable Savings Goals')}
               </h3>
-              <p className="text-[#334155] dark:text-[#CBD5E1] leading-relaxed">
+              <p className="text-[#334155] dark:text-[#CBD5E1] leading-relaxed mb-0">
                 {t(
-                  'Pisahkan uangmu ke Kantong Masa Depan. Lacak target impianmu dan nikmati sensasi menabung yang menyenangkan dan terarah.',
-                  'Set money aside in your Future Pocket, track your goals, and enjoy a saving journey that feels rewarding and purposeful.'
+                  'Pisahkan dana darurat dan tujuan jangka panjang di Kantong Masa Depan lengkap dengan estimasi waktu tercapai sesuai kemampuan menabungmu.',
+                  'Separate emergency reserves and long-term goals inside Future Pockets with realistic completion estimates based on your saving pace.'
                 )}
               </p>
             </div>
 
             {/* Manfaat 3 */}
-            <div className="landing-horizontal-card bg-white dark:bg-slate-800 p-8 rounded-[24px] shadow-[0_15px_40px_-5px_rgba(17,47,88,0.08)] dark:shadow-none border border-[#CBD5E1] dark:border-slate-700 hover:shadow-[0_25px_50px_-10px_rgba(17,47,88,0.14)] dark:hover:border-slate-600 hover:-translate-y-2 transition-all duration-300 text-center flex flex-col items-center">
-              <div className="w-16 h-16 bg-purple-50 dark:bg-purple-900/30 text-purple-700 dark:text-purple-300 rounded-2xl flex items-center justify-center text-3xl mb-6">
-                ⚖️
-              </div>
+            <div className="landing-horizontal-card bg-white dark:bg-slate-800 p-8 rounded-[24px] shadow-[0_15px_40px_-5px_rgba(17,47,88,0.08)] dark:shadow-none border border-[#CBD5E1] dark:border-slate-700 hover:shadow-[0_25px_50px_-10px_rgba(17,47,88,0.14)] dark:hover:border-slate-600 hover:-translate-y-2 transition-all duration-300 text-left flex flex-col">
+              <div className="w-10 h-1 rounded-full bg-[#112F58] dark:bg-[#B9AB8C] mb-5" />
               <h3 className="text-xl font-bold text-[#0A192F] dark:text-white mb-3">
-                {t('Disiplin Tanpa Ribet', 'Effortless Financial Discipline')}
+                {t('Kebiasaan Finansial Konsisten', 'Consistent Money Habits')}
               </h3>
-              <p className="text-[#334155] dark:text-[#CBD5E1] leading-relaxed">
+              <p className="text-[#334155] dark:text-[#CBD5E1] leading-relaxed mb-0">
                 {t(
-                  'Metode 50/30/20 otomatis memilah uangmu. Kamu tetap bisa nongkrong dan belanja tanpa rasa bersalah, karena jatah tabungan sudah aman.',
-                  'The 50/30/20 method automatically organizes your money, so you can enjoy spending while keeping your savings securely on track.'
+                  'Sesuaikan rasio anggaran 50/30/20 atau skenario kustom yang realistis, sehingga ruang untuk kebutuhan, hiburan, dan tabungan tetap terjaga.',
+                  'Adapt the 50/30/20 rule or a custom plan that fits real life, keeping essentials, enjoyment, and savings steadily balanced.'
                 )}
               </p>
             </div>
@@ -712,65 +707,82 @@ export default function LandingPage({ onStart }: LandingPageProps) {
       <section id="keamanan" className="mooduit-landing-section-security" style={{ padding: '80px 6%', backgroundColor: darkMode ? '#112f58' : '#ffffff', width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', transition: 'background-color 0.3s' }}>
         <div style={{ maxWidth: '1200px', width: '100%', display: 'flex', flexWrap: 'wrap', gap: '40px', alignItems: 'center' }}>
           <div style={{ flex: '1 1 400px' }}>
-            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', backgroundColor: '#B9AB8C', color: '#0A192F', padding: '6px 16px', borderRadius: '20px', fontSize: '13px', fontWeight: '700', marginBottom: '16px' }}>
-              🛡️ Bank-Grade Security
+            <div style={{ display: 'inline-flex', alignItems: 'center', backgroundColor: '#B9AB8C', color: '#0A192F', padding: '6px 16px', borderRadius: '20px', fontSize: '12px', fontWeight: '800', letterSpacing: '0.04em', textTransform: 'uppercase', marginBottom: '16px' }}>
+              {language === 'id' ? 'Privasi & Perlindungan Data' : 'Privacy & Data Protection'}
             </div>
-            <h2 style={{ color: darkMode ? '#ffffff' : '#0A192F', fontSize: '32px', fontWeight: 'bold', marginBottom: '24px' }}>
-              {language === 'id' ? 'Keunggulan & Sistem Keamanan Kelas Dunia.' : 'World-Class Security & Excellence.'}
+            <h2 style={{ color: darkMode ? '#ffffff' : '#0A192F', fontSize: '32px', fontWeight: 'bold', marginBottom: '20px', lineHeight: '1.25' }}>
+              {language === 'id' ? 'Data Keuanganmu Tetap Pribadi dan Terjaga.' : 'Your Financial Data Stays Private and Protected.'}
             </h2>
-            <p style={{ color: darkMode ? '#CBD5E1' : '#334155', fontSize: '18px', lineHeight: '1.7', marginBottom: '32px' }}>
-              {language === 'id' 
-                ? 'Kami memahami bahwa data keuangan adalah privasi mutlak Anda. MOODUIT dilengkapi dengan enkripsi AES-256 bit end-to-end, perlindungan PIN biometric, serta pemantauan pintar yang menjamin tidak ada kebocoran data.'
-                : 'We understand that financial data is your absolute privacy. MOODUIT is equipped with AES-256 bit end-to-end encryption, biometric PIN, and smart monitoring to prevent any data leaks.'}
+            <p style={{ color: darkMode ? '#CBD5E1' : '#334155', fontSize: '17px', lineHeight: '1.7', marginBottom: '32px' }}>
+              {language === 'id'
+                ? 'Setiap catatan transaksi, dompet, dan rencana anggaran disimpan khusus untuk akunmu sendiri. Kami mengutamakan keamanan akses, koneksi terenkripsi, dan kendali penuh atas data pribadimu.'
+                : 'Every transaction, wallet, and budget plan belongs strictly to your account. We prioritize protected access, encrypted connections, and full control over your personal records.'}
             </p>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '24px' }}>
               <div>
-                <h4 style={{ color: darkMode ? '#ffffff' : '#0A192F', fontWeight: 'bold', margin: '0 0 8px 0' }}>🔒 Enkripsi Kuat</h4>
-                <p style={{ color: darkMode ? '#CBD5E1' : '#334155', fontSize: '14px', margin: 0 }}>
-                  {language === 'id' ? 'Data Anda disandikan secara militer di server terjaga.' : 'Your data is militarily encrypted on protected servers.'}
+                <h4 style={{ color: darkMode ? '#ffffff' : '#0A192F', fontWeight: '700', margin: '0 0 8px 0', fontSize: '16px' }}>
+                  {language === 'id' ? 'Koneksi Terenkripsi' : 'Encrypted Connections'}
+                </h4>
+                <p style={{ color: darkMode ? '#CBD5E1' : '#334155', fontSize: '14px', lineHeight: '1.6', margin: 0 }}>
+                  {language === 'id'
+                    ? 'Seluruh pertukaran data antara perangkatmu dan server dilindungi protokol HTTPS.'
+                    : 'All data sent between your device and our server is protected over HTTPS.'}
                 </p>
               </div>
               <div>
-                <h4 style={{ color: darkMode ? '#ffffff' : '#0A192F', fontWeight: 'bold', margin: '0 0 8px 0' }}>⚡ Sinkronisasi Instan</h4>
-                <p style={{ color: darkMode ? '#CBD5E1' : '#334155', fontSize: '14px', margin: 0 }}>
-                  {language === 'id' ? 'Update data real-time antar perangkat tanpa lag.' : 'Real-time sync across your devices with zero lag.'}
+                <h4 style={{ color: darkMode ? '#ffffff' : '#0A192F', fontWeight: '700', margin: '0 0 8px 0', fontSize: '16px' }}>
+                  {language === 'id' ? 'Kendali Penuh Pengguna' : 'Full User Control'}
+                </h4>
+                <p style={{ color: darkMode ? '#CBD5E1' : '#334155', fontSize: '14px', lineHeight: '1.6', margin: 0 }}>
+                  {language === 'id'
+                    ? 'Ubah, ekspor laporan CSV, atau hapus seluruh riwayat datamu kapan saja.'
+                    : 'Edit, export CSV reports, or delete your entire record history anytime.'}
                 </p>
               </div>
             </div>
           </div>
           <div style={{ flex: '1 1 400px', display: 'flex', justifyContent: 'center' }}>
-            <div 
+            <div
               className="border border-[#CBD5E1] dark:border-slate-700 mooduit-landing-security-card"
-              style={{ 
-                position: 'relative', 
-                width: '100%', 
-                maxWidth: '400px', 
-                padding: '30px', 
-                backgroundColor: darkMode ? '#0f172a' : '#ffffff', 
-                borderRadius: '24px', 
-                boxShadow: darkMode ? 'none' : '0 25px 50px -12px rgba(17, 47, 88, 0.15), 0 12px 24px -8px rgba(17, 47, 88, 0.1)' 
+              style={{
+                position: 'relative',
+                width: '100%',
+                maxWidth: '420px',
+                padding: '28px 30px',
+                backgroundColor: darkMode ? '#0f172a' : '#ffffff',
+                borderRadius: '24px',
+                boxShadow: darkMode ? 'none' : '0 25px 50px -12px rgba(17, 47, 88, 0.14), 0 12px 24px -8px rgba(17, 47, 88, 0.08)'
               }}
             >
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                <div className="mooduit-landing-security-item" style={{ display: 'flex', alignItems: 'center', gap: '12px', paddingBottom: '16px', borderBottom: darkMode ? '1px solid #334155' : '1px solid #CBD5E1' }}>
-                  <div className="mooduit-landing-security-icon" style={{ width: '40px', height: '40px', borderRadius: '50%', backgroundColor: '#e2f0fd', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#0A192F', fontSize: '20px' }}>🛡️</div>
-                  <div>
-                    <div className="mooduit-landing-security-title" style={{ fontWeight: 'bold', color: darkMode ? '#ffffff' : '#0A192F' }}>Sertifikat SSL</div>
-                    <div className="mooduit-landing-security-desc" style={{ fontSize: '12px', color: darkMode ? '#CBD5E1' : '#334155' }}>Aktif • Terenkripsi</div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+                <div style={{ paddingBottom: '18px', borderBottom: darkMode ? '1px solid #334155' : '1px solid #CBD5E1' }}>
+                  <div style={{ fontWeight: '800', fontSize: '15px', color: darkMode ? '#ffffff' : '#0A192F', marginBottom: '4px' }}>
+                    {language === 'id' ? 'Perlindungan Sesi & Kata Sandi' : 'Session & Password Protection'}
+                  </div>
+                  <div style={{ fontSize: '13px', lineHeight: '1.5', color: darkMode ? '#CBD5E1' : '#334155' }}>
+                    {language === 'id'
+                      ? 'Kata sandi disimpan dalam bentuk hash aman dan sesi login terlindungi cookie HttpOnly.'
+                      : 'Passwords are stored as secure hashes and sessions run on HttpOnly cookies.'}
                   </div>
                 </div>
-                <div className="mooduit-landing-security-item" style={{ display: 'flex', alignItems: 'center', gap: '12px', paddingBottom: '16px', borderBottom: darkMode ? '1px solid #334155' : '1px solid #CBD5E1' }}>
-                  <div className="mooduit-landing-security-icon" style={{ width: '40px', height: '40px', borderRadius: '50%', backgroundColor: '#eefcf3', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#0A192F', fontSize: '20px' }}>🔐</div>
-                  <div>
-                    <div className="mooduit-landing-security-title" style={{ fontWeight: 'bold', color: darkMode ? '#ffffff' : '#0A192F' }}>Otentikasi Dua Faktor</div>
-                    <div className="mooduit-landing-security-desc" style={{ fontSize: '12px', color: darkMode ? '#CBD5E1' : '#334155' }}>Melindungi akun dari akses ilegal</div>
+                <div style={{ paddingBottom: '18px', borderBottom: darkMode ? '1px solid #334155' : '1px solid #CBD5E1' }}>
+                  <div style={{ fontWeight: '800', fontSize: '15px', color: darkMode ? '#ffffff' : '#0A192F', marginBottom: '4px' }}>
+                    {language === 'id' ? 'Isolasi Data per Akun' : 'Per-Account Data Isolation'}
+                  </div>
+                  <div style={{ fontSize: '13px', lineHeight: '1.5', color: darkMode ? '#CBD5E1' : '#334155' }}>
+                    {language === 'id'
+                      ? 'Setiap dompet, kantong, transaksi, dan anggaran dipisahkan ketat berdasarkan identitas akun.'
+                      : 'Wallets, pockets, transactions, and budgets are strictly scoped to your account.'}
                   </div>
                 </div>
-                <div className="mooduit-landing-security-item" style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                  <div className="mooduit-landing-security-icon" style={{ width: '40px', height: '40px', borderRadius: '50%', backgroundColor: '#fff9e6', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#0A192F', fontSize: '20px' }}>🤖</div>
-                  <div>
-                    <div className="mooduit-landing-security-title" style={{ fontWeight: 'bold', color: darkMode ? '#ffffff' : '#0A192F' }}>AI Security Guard</div>
-                    <div className="mooduit-landing-security-desc" style={{ fontSize: '12px', color: darkMode ? '#CBD5E1' : '#334155' }}>Mendeteksi aksi mencurigakan otomatis</div>
+                <div>
+                  <div style={{ fontWeight: '800', fontSize: '15px', color: darkMode ? '#ffffff' : '#0A192F', marginBottom: '4px' }}>
+                    {language === 'id' ? 'Tanpa Akses Rekening Bank' : 'No Bank Credentials Needed'}
+                  </div>
+                  <div style={{ fontSize: '13px', lineHeight: '1.5', color: darkMode ? '#CBD5E1' : '#334155' }}>
+                    {language === 'id'
+                      ? 'MOODUIT tidak pernah meminta PIN ATM, kode OTP, atau kredensial perbankanmu.'
+                      : 'MOODUIT never asks for ATM PINs, OTP codes, or online banking logins.'}
                   </div>
                 </div>
               </div>
@@ -793,7 +805,7 @@ export default function LandingPage({ onStart }: LandingPageProps) {
           <div>
             <h4 className="font-bold text-white mb-4 text-sm uppercase tracking-wider">{language === 'id' ? 'Fitur Utama' : 'Core Features'}</h4>
             <ul className="space-y-2 text-[#CBD5E1] text-sm list-none p-0 m-0">
-              <li>🧠 Ambient AI Advisor</li>
+              <li className="flex items-center gap-2"><Sparkles size={14} className="text-[#B9AB8C] shrink-0" /><span>Ambient AI Advisor</span></li>
               <li>📸 Smart Receipt Scanner</li>
               <li>🎯 Anti-Boncos 50/30/20</li>
             </ul>

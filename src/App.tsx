@@ -16,6 +16,7 @@ import Settings from './components/Settings';
 import SmartBudget from './components/SmartBudget';
 import Layout from './components/Layout';
 import { fetchAllTransactions } from './utils/api';
+import { WalletsPayload, fetchWalletsData } from './utils/wallets';
 import {
   MonthlyResetSettings,
   DEFAULT_MONTHLY_RESET_SETTINGS,
@@ -37,6 +38,7 @@ export default function App() {
   const [resetToken, setResetToken] = useState<string | null>(null);
   const [isAuthLoading, setIsAuthLoading] = useState(true);
   const [isAuthReady, setIsAuthReady] = useState(false);
+  const [isDemoLoading, setIsDemoLoading] = useState(false);
   const [isTransactionsLoading, setIsTransactionsLoading] = useState(true);
   
   // Logic Gate Data Simulation
@@ -44,6 +46,12 @@ export default function App() {
 
   const [pendingOcrData, setPendingOcrData] = useState<any>(null);
   const [transactions, setTransactions] = useState<any[]>([]);
+  const [walletsData, setWalletsData] = useState<WalletsPayload>({
+    wallets: [],
+    transfers: [],
+    pockets: [],
+    pocketMovements: [],
+  });
   const [monthlyResetSettings, setMonthlyResetSettings] = useState<MonthlyResetSettings>(() =>
     loadLocalMonthlyResetSettings(localStorage.getItem('userEmail') || undefined)
   );
@@ -307,6 +315,23 @@ export default function App() {
     }
   }, [user?.email]);
 
+  const refreshWallets = useCallback(async () => {
+    if (!user?.email) {
+      setWalletsData({ wallets: [], transfers: [], pockets: [], pocketMovements: [] });
+      return;
+    }
+    const data = await fetchWalletsData(user.email);
+    setWalletsData(data);
+  }, [user?.email]);
+
+  useEffect(() => {
+    const handleWalletsUpdated = () => {
+      refreshWallets();
+    };
+    window.addEventListener('walletsUpdated', handleWalletsUpdated);
+    return () => window.removeEventListener('walletsUpdated', handleWalletsUpdated);
+  }, [refreshWallets]);
+
   useEffect(() => {
     async function initDB() {
       if (!user?.email) {
@@ -317,7 +342,7 @@ export default function App() {
       }
       setIsTransactionsLoading(true);
       try {
-        await refreshTransactions();
+        await Promise.all([refreshTransactions(), refreshWallets()]);
         const resetStatus = await checkMonthlyResetAuto(user.email);
         setMonthlyResetSettings({
           monthly_reset_enabled: resetStatus.monthly_reset_enabled,
@@ -342,7 +367,7 @@ export default function App() {
       }
     }
     initDB();
-  }, [user?.email, refreshTransactions]);
+  }, [user?.email, refreshTransactions, refreshWallets]);
 
   useEffect(() => {
     const handleMonthlyResetUpdated = (e: Event) => {
@@ -398,6 +423,33 @@ export default function App() {
     }
     setCurrentPage('dashboard');
     safeSet('mooduit_current_page', 'dashboard');
+  };
+
+  const handleDemoLogin = async () => {
+    if (isDemoLoading) return;
+    setIsDemoLoading(true);
+    try {
+      const res = await fetch('/api/demo-login', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error || 'Gagal masuk ke akun demo');
+      }
+      handleAuth(data);
+      const isEn = localStorage.getItem('language') === 'en';
+      toast.success(
+        isEn
+          ? 'Signed in as Demo Account with sample data!'
+          : 'Berhasil masuk sebagai Akun Demo dengan data contoh!'
+      );
+    } catch (err: any) {
+      toast.error(err?.message || 'Gagal masuk ke akun demo');
+    } finally {
+      setIsDemoLoading(false);
+    }
   };
 
   const handleLogout = () => {
@@ -496,7 +548,17 @@ export default function App() {
       case 'landing':
         return <LandingPage onStart={handleStart} />;
       case 'auth':
-        return <Auth onAuth={handleAuth} onClose={() => setCurrentPage('landing')} initialMode={authMode} />;
+        return (
+          <>
+            <LandingPage onStart={handleStart} />
+            <Auth
+              asModal
+              onAuth={handleAuth}
+              onClose={() => setCurrentPage('landing')}
+              initialMode={authMode}
+            />
+          </>
+        );
       case 'callback':
         return (
           <AuthCallback
@@ -534,12 +596,17 @@ export default function App() {
             onRefreshTransactions={refreshTransactions}
             monthlyResetSettings={monthlyResetSettings}
             isLoading={isTransactionsLoading}
+            wallets={walletsData.wallets}
+            transfers={walletsData.transfers}
+            pockets={walletsData.pockets}
+            pocketMovements={walletsData.pocketMovements}
+            onRefreshWallets={refreshWallets}
           />
         );
       case 'scanner':
-        return <Scanner onNavigate={handleNavigate} setTransactions={setTransactions} />;
+        return <Scanner onNavigate={handleNavigate} setTransactions={setTransactions} wallets={walletsData.wallets} />;
       case 'history':
-        return <Transactions transactions={transactions} setTransactions={setTransactions} />;
+        return <Transactions transactions={transactions} setTransactions={setTransactions} wallets={walletsData.wallets} />;
       case 'wishlist':
         return <Wishlist />;
       case 'settings':
@@ -551,9 +618,26 @@ export default function App() {
           />
         );
       case 'smart-budget':
-        return <SmartBudget onNavigate={handleNavigate} />; 
+        return (
+          <SmartBudget
+            onNavigate={handleNavigate}
+            transactions={transactions}
+            monthlyResetSettings={monthlyResetSettings}
+          />
+        );
       case 'analisa':
-        return <Analysis transactions={transactions} />;
+        return (
+          <Analysis
+            transactions={transactions}
+            monthlyResetSettings={monthlyResetSettings}
+            onOpenAiChat={(prompt) => {
+              try {
+                sessionStorage.setItem('mooduit_pending_chat_prompt', prompt);
+              } catch {}
+              handleNavigate('dashboard');
+            }}
+          />
+        );
       default:
         return (
           <Dashboard
@@ -564,6 +648,11 @@ export default function App() {
             onRefreshTransactions={refreshTransactions}
             monthlyResetSettings={monthlyResetSettings}
             isLoading={isTransactionsLoading}
+            wallets={walletsData.wallets}
+            transfers={walletsData.transfers}
+            pockets={walletsData.pockets}
+            pocketMovements={walletsData.pocketMovements}
+            onRefreshWallets={refreshWallets}
           />
         );
     }
@@ -617,6 +706,7 @@ export default function App() {
             onClearPendingData={() => setPendingOcrData(null)}
             transactions={transactions}
             setTransactions={setTransactions}
+            wallets={walletsData.wallets}
           >
             <motion.div
               key={currentPage}

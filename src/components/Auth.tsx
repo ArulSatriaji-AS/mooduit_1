@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { motion } from 'motion/react';
 import { toast } from 'react-hot-toast';
-import { Mail, Lock, User, Eye, EyeOff, X, CheckCircle, ArrowLeft, ShieldAlert, Calendar, Loader2 } from 'lucide-react';
+import { Mail, Lock, User, Eye, EyeOff, X, CheckCircle, ArrowLeft, ShieldAlert, Calendar, Loader2, Sparkles } from 'lucide-react';
 import Logo from './Logo';
 import { useThemeLanguage } from '../context/ThemeLanguageContext';
 import './Auth.css';
@@ -13,9 +13,12 @@ interface AuthProps {
   onAuth: (user: any) => void;
   onClose?: () => void;
   initialMode?: 'login' | 'register';
+  onDemoLogin?: () => Promise<void> | void;
+  isDemoLoading?: boolean;
+  asModal?: boolean;
 }
 
-export default function Auth({ onAuth, onClose, initialMode = 'login' }: AuthProps) {
+export default function Auth({ onAuth, onClose, initialMode = 'login', onDemoLogin, isDemoLoading = false, asModal = false }: AuthProps) {
   const [isLogin, setIsLogin] = useState(initialMode === 'login');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -34,6 +37,26 @@ export default function Auth({ onAuth, onClose, initialMode = 'login' }: AuthPro
   const [forgotStatus, setForgotStatus] = useState<'idle' | 'submitting' | 'success'>('idle');
   const { t, language, theme } = useThemeLanguage();
   const darkMode = theme === 'dark';
+
+  useEffect(() => {
+    setIsLogin(initialMode === 'login');
+  }, [initialMode]);
+
+  useEffect(() => {
+    if (!asModal) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isForgotModalOpen && onClose) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', handleEsc);
+    };
+  }, [asModal, isForgotModalOpen, onClose]);
 
   useEffect(() => {
     const handleMessage = async (event: MessageEvent) => {
@@ -343,15 +366,35 @@ export default function Auth({ onAuth, onClose, initialMode = 'login' }: AuthPro
   };
 
   return (
-    <div className="auth-container bg-off-white dark:bg-slate-950">
+    <div
+      className={
+        asModal
+          ? "fixed inset-0 z-[1000] flex items-center justify-center p-4 bg-[#0A192F]/60 backdrop-blur-sm overflow-y-auto"
+          : "auth-container bg-off-white dark:bg-slate-950"
+      }
+      role={asModal ? "dialog" : undefined}
+      aria-modal={asModal ? "true" : undefined}
+      onClick={asModal ? () => onClose?.() : undefined}
+    >
       {/* Decorative Background Elements */}
-      <div className="auth-bg-circle-1"></div>
-      <div className="auth-bg-circle-2"></div>
+      {!asModal && (
+        <>
+          <div className="auth-bg-circle-1"></div>
+          <div className="auth-bg-circle-2"></div>
+        </>
+      )}
 
-      <motion.div 
-        className="auth-card card shadow-lg border-0 bg-white dark:bg-slate-900" 
-        initial={{ opacity: 0, y: 30 }}
-        animate={{ opacity: 1, y: 0 }}
+      <motion.div
+        className={`auth-card card shadow-2xl bg-white dark:bg-slate-900 ${
+          asModal
+            ? "max-h-[90vh] overflow-y-auto border border-[#CBD5E1] dark:border-slate-700"
+            : "border-0"
+        }`}
+        initial={{ opacity: 0, scale: asModal ? 0.95 : 1, y: asModal ? 16 : 30 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        exit={{ opacity: 0, scale: asModal ? 0.95 : 1, y: asModal ? 12 : 20 }}
+        transition={{ duration: 0.22, ease: "easeOut" }}
+        onClick={asModal ? (e) => e.stopPropagation() : undefined}
       >
         {/* HEADER MODAL AUTH (WITH BALANCED BACK AND CLOSE BUTTONS) */}
         <div className="auth-header">
@@ -420,7 +463,7 @@ export default function Auth({ onAuth, onClose, initialMode = 'login' }: AuthPro
 
         {/* TOAST ALERT BANNER */}
         {toastMessage && (
-          <div className="auth-toast-container mb-3">
+          <div className={asModal ? "mb-3" : "auth-toast-container mb-3"}>
             <div className={`auth-toast ${toastType === 'success' ? 'success' : 'error'}`}>
               {toastType === 'success' ? (
                 <CheckCircle size={18} className="flex-shrink-0" />
@@ -530,7 +573,7 @@ export default function Auth({ onAuth, onClose, initialMode = 'login' }: AuthPro
             </div>
           )}
 
-          <button type="submit" className="btn-auth-submit" disabled={isSubmitting || isGoogleLoading} aria-busy={isSubmitting}>
+          <button type="submit" className="btn-auth-submit" disabled={isSubmitting || isGoogleLoading || isDemoLoading} aria-busy={isSubmitting}>
             {isSubmitting ? (
               <span className="flex items-center justify-center gap-2">
                 <Loader2 size={19} className="animate-spin" />
@@ -552,7 +595,7 @@ export default function Auth({ onAuth, onClose, initialMode = 'login' }: AuthPro
           onClick={handleGoogleLogin}
           type="button"
           className="btn-auth-google"
-          disabled={isSubmitting || isGoogleLoading}
+          disabled={isSubmitting || isGoogleLoading || isDemoLoading}
           aria-busy={isGoogleLoading}
           aria-label={t("Lanjutkan dengan Google", "Continue with Google")}
         >
@@ -569,10 +612,37 @@ export default function Auth({ onAuth, onClose, initialMode = 'login' }: AuthPro
           <span>{isGoogleLoading ? t("Menghubungkan Google...", "Connecting to Google...") : t("Lanjutkan dengan Google", "Continue with Google")}</span>
         </button>
 
+        {onDemoLogin && (
+          <button
+            type="button"
+            onClick={onDemoLogin}
+            disabled={isSubmitting || isGoogleLoading || isDemoLoading}
+            aria-busy={isDemoLoading}
+            className="w-full mt-3 py-3 px-4 rounded-xl bg-[#B9AB8C] hover:bg-[#A69776] text-[#0A192F] font-semibold flex items-center justify-center gap-2 transition-colors border-0 cursor-pointer disabled:cursor-not-allowed"
+          >
+            {isDemoLoading ? (
+              <>
+                <Loader2 size={18} className="animate-spin text-[#0A192F] flex-shrink-0" />
+                <span>{t("Membuka Akun Demo...", "Opening Demo Account...")}</span>
+              </>
+            ) : (
+              <>
+                <Sparkles size={18} className="text-[#0A192F] flex-shrink-0" />
+                <span>{t("Masuk sebagai Akun Demo", "Sign In as Demo Account")}</span>
+              </>
+            )}
+          </button>
+        )}
+
         <div className="text-center mt-4 pt-2">
           <p className="small mb-0 text-[#334155] dark:text-[#CBD5E1] font-medium">
             {isLogin ? t('Belum punya akun?', 'Don\'t have an account?') : t('Sudah punya akun?', 'Already have an account?')} {' '}
-            <button disabled={isSubmitting || isGoogleLoading} className="btn btn-link p-0 fw-bold text-[#0A192F] dark:text-white text-decoration-none disabled:text-[#334155]" onClick={() => setIsLogin(!isLogin)}>
+            <button
+              type="button"
+              disabled={isSubmitting || isGoogleLoading || isDemoLoading}
+              className="p-0 fw-bold text-[#112F58] hover:text-[#0c2240] dark:text-[#B9AB8C] dark:hover:text-white border-0 bg-transparent cursor-pointer transition-colors disabled:opacity-50"
+              onClick={() => setIsLogin(!isLogin)}
+            >
               {isLogin ? t('Daftar Sekarang', 'Register Now') : t('Masuk Sekarang', 'Log In Now')}
             </button>
           </p>

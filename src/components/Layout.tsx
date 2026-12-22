@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Home, List, Shield, Calculator, PieChart, Settings as SettingsIcon, LogOut, Plus, Camera, Keyboard, X, Scan, Loader2, PanelLeftClose } from 'lucide-react';
+import { Home, Clock, Shield, Calculator, PieChart, Settings as SettingsIcon, LogOut, Plus, Camera, Keyboard, X, Scan, Loader2, PanelLeftClose, Wallet as WalletIcon } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import Logo from './Logo';
 import { useThemeLanguage } from '../context/ThemeLanguageContext';
 import { insertTransaction } from '../utils/api';
 import { getDeviceLocalDate } from '../utils/monthlyCycle';
+import { Wallet, fetchWalletsData, dispatchWalletsUpdated } from '../utils/wallets';
 
 interface LayoutProps {
   children: React.ReactNode;
@@ -16,9 +17,10 @@ interface LayoutProps {
   key?: string;
   transactions?: any[];
   setTransactions?: React.Dispatch<React.SetStateAction<any[]>>;
+  wallets?: Wallet[];
 }
 
-export default function Layout({ children, activePage, onNavigate, pendingData, onClearPendingData, transactions, setTransactions }: LayoutProps) {
+export default function Layout({ children, activePage, onNavigate, pendingData, onClearPendingData, transactions, setTransactions, wallets: propWallets }: LayoutProps) {
   const { t } = useThemeLanguage();
   const [showActionModal, setShowActionModal] = useState(false);
   const [isManualModalOpen, setIsManualModalOpen] = useState(false);
@@ -27,7 +29,34 @@ export default function Layout({ children, activePage, onNavigate, pendingData, 
   const [manualNominal, setManualNominal] = useState("");
   const [manualKategori, setManualKategori] = useState("Kebutuhan Pokok");
   const [manualCatatan, setManualCatatan] = useState("");
+  const [manualWalletId, setManualWalletId] = useState<string>("");
+  const [localWallets, setLocalWallets] = useState<Wallet[]>([]);
   const [isSavingTransaction, setIsSavingTransaction] = useState(false);
+
+  const availableWallets = propWallets && propWallets.length > 0 ? propWallets : localWallets;
+
+  React.useEffect(() => {
+    const loadWallets = async () => {
+      const email = localStorage.getItem('userEmail') || '';
+      if (!email) {
+        setLocalWallets([]);
+        return;
+      }
+      const data = await fetchWalletsData(email);
+      setLocalWallets(data.wallets);
+    };
+    if (!propWallets) {
+      loadWallets();
+    }
+    window.addEventListener('walletsUpdated', loadWallets);
+    return () => window.removeEventListener('walletsUpdated', loadWallets);
+  }, [propWallets, isManualModalOpen]);
+
+  React.useEffect(() => {
+    if (isManualModalOpen && !manualWalletId && availableWallets.length > 0) {
+      setManualWalletId(availableWallets[0].id);
+    }
+  }, [isManualModalOpen, manualWalletId, availableWallets]);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => {
     try {
       return localStorage.getItem('mooduit_sidebar_collapsed') === 'true';
@@ -105,6 +134,7 @@ export default function Layout({ children, activePage, onNavigate, pendingData, 
       kategori: transactionCategory,
       tanggal: manualTanggal,
       jenis: transactionType,
+      wallet_id: manualWalletId || null,
       icon: kategoriAktif.find(k => k.id === transactionCategory)?.icon || "🧾"
     };
     const userEmail = localStorage.getItem("userEmail") || "";
@@ -137,6 +167,7 @@ export default function Layout({ children, activePage, onNavigate, pendingData, 
       setIsManualModalOpen(false);
       setManualNominal("");
       setManualCatatan("");
+      dispatchWalletsUpdated();
       onNavigate('dashboard');
     } catch (error) {
       console.error("Failed to insert manual transaction:", error);
@@ -154,7 +185,7 @@ export default function Layout({ children, activePage, onNavigate, pendingData, 
     { id: 'smart-budget', icon: <Calculator size={20} className="shrink-0" />, label: t('Smart Budget', 'Smart Budget'), mobileLabel: t('Budget', 'Budget') },
     { id: 'scanner', icon: <Camera size={20} strokeWidth={2.2} className="shrink-0 text-[#0A192F]" />, label: t('Scan', 'Scan'), mobileLabel: t('Scan', 'Scan'), isAction: true },
     { id: 'analisa', icon: <PieChart size={20} className="shrink-0" />, label: t('Analisa', 'Analysis'), mobileLabel: t('Analisa', 'Analysis') },
-    { id: 'history', icon: <List size={20} className="shrink-0" />, label: t('Riwayat', 'History'), mobileLabel: t('Riwayat', 'History') },
+    { id: 'history', icon: <Clock size={20} className="shrink-0" />, label: t('Riwayat', 'History'), mobileLabel: t('Riwayat', 'History') },
     { id: 'settings', icon: <SettingsIcon size={20} className="shrink-0" />, label: t('Pengaturan', 'Settings'), mobileLabel: t('Pengaturan', 'Settings') },
   ];
 
@@ -578,13 +609,13 @@ export default function Layout({ children, activePage, onNavigate, pendingData, 
                         className={`min-w-0 min-h-[76px] overflow-hidden flex flex-col items-center justify-center gap-1 px-1.5 py-2 sm:p-3.5 rounded-xl sm:rounded-2xl border-2 transition-all duration-200 cursor-pointer group ${
                           manualKategori === kat.id 
                             ? "bg-[#112f58] border-[#112f58] text-white shadow-md scale-[1.02]" 
-                            : "bg-white dark:bg-slate-800 border-[#CBD5E1] dark:border-slate-600 text-[#0A192F] dark:text-white hover:bg-[#112f58] hover:border-[#112f58] dark:hover:bg-slate-700 hover:text-white"
+                            : "bg-white dark:bg-slate-800 border-[#CBD5E1] dark:border-slate-600 text-[#0A192F] dark:text-white hover:bg-blue-50 hover:border-blue-400 hover:text-[#0A192F] dark:hover:bg-slate-700 dark:hover:border-sky-400 dark:hover:text-white"
                         }`}
                       >
                         <span className="text-lg sm:text-2xl leading-none drop-shadow-sm">{kat.icon}</span>
                         <span
                           className={`w-full min-w-0 px-0.5 text-[9px] min-[375px]:text-[10px] sm:text-xs text-center font-bold leading-[1.15] whitespace-normal transition-colors ${
-                          manualKategori === kat.id ? 'text-white' : 'text-[#334155] dark:text-[#CBD5E1] group-hover:text-white'
+                          manualKategori === kat.id ? 'text-white' : 'text-[#334155] dark:text-[#CBD5E1] group-hover:text-[#0A192F] dark:group-hover:text-white'
                           }`}
                         >
                           {kat.id === 'Kebutuhan Pokok' ? (
@@ -598,6 +629,28 @@ export default function Layout({ children, activePage, onNavigate, pendingData, 
                     ))}
                   </div>
                 </div>
+
+                {/* DOMPET AKTIF */}
+                {availableWallets.length > 0 && (
+                  <div>
+                    <label className="text-[#334155] dark:text-[#CBD5E1] text-xs sm:text-sm font-bold uppercase tracking-wider mb-1 sm:mb-2 flex items-center gap-1.5 px-1">
+                      <WalletIcon size={14} />
+                      <span>{t('Dompet Aktif', 'Active Wallet')}</span>
+                    </label>
+                    <select
+                      value={manualWalletId}
+                      onChange={(e) => setManualWalletId(e.target.value)}
+                      className="w-full bg-slate-50 dark:bg-[#0F172A] text-[#0A192F] dark:text-white border border-[#CBD5E1] dark:border-slate-600 rounded-lg sm:rounded-xl p-2.5 sm:p-3.5 text-xs sm:text-sm font-semibold focus:border-[#112F58] dark:focus:border-sky-400 focus:outline-none transition-all cursor-pointer"
+                    >
+                      <option value="">{t('-- Tanpa Dompet Tertentu --', '-- No Specific Wallet --')}</option>
+                      {availableWallets.map((w) => (
+                        <option key={w.id} value={w.id}>
+                          {w.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
 
                 {/* TANGGAL & CATATAN */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
