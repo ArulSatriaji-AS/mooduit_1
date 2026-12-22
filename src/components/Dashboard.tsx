@@ -279,6 +279,7 @@ export default function Dashboard({
     try {
       const data = await fetchWalletsData(email);
       setLocalWalletsData(data);
+      localStorage.setItem("pockets_initialized", "true");
     } finally {
       setIsWalletsLoading(false);
     }
@@ -731,13 +732,21 @@ export default function Dashboard({
     if (!editingPocket) return;
     const userEmail = localStorage.getItem("userEmail") || "";
     if (!userEmail) return;
+    const targetPocketId = editingPocket.id;
     setIsSavingPocket(true);
     try {
-      const res = await deletePocketAPI(editingPocket.id, userEmail);
+      const res = await deletePocketAPI(targetPocketId, userEmail);
       if (!res.success) {
         toast.error(res.error || t("Gagal menghapus kantong.", "Failed to delete pocket."));
         return;
       }
+      localStorage.setItem("pockets_initialized", "true");
+      setLocalWalletsData((prev) => ({
+        ...prev,
+        pockets: prev.pockets.filter((p) => String(p.id) !== String(targetPocketId)),
+        pocketMovements: prev.pocketMovements.filter((m) => String(m.pocket_id) !== String(targetPocketId)),
+      }));
+      if (onRefreshWallets) await onRefreshWallets();
       toast.success(t("Kantong dihapus.", "Pocket deleted."));
       setIsPocketModalOpen(false);
     } finally {
@@ -3638,7 +3647,7 @@ export default function Dashboard({
             {/* AREA OBROLAN */}
             <div 
               ref={chatScrollRef}
-              className="flex-1 overflow-y-auto p-4 flex flex-col gap-3 bg-slate-100 dark:bg-slate-950"
+              className="flex-1 overflow-y-auto overflow-x-hidden p-4 flex flex-col gap-3 bg-slate-100 dark:bg-slate-950"
             >
               {messages.map((msg, i) => (
                 <motion.div
@@ -3647,10 +3656,12 @@ export default function Dashboard({
                   animate={{ opacity: 1, x: 0 }}
                   className={
                     msg.isAi
-                      ? "bg-white border border-slate-200 rounded-2xl rounded-tl-sm p-3.5 shadow-sm text-[#0F172A] dark:bg-slate-800 dark:border-slate-700 dark:text-slate-100 self-start"
-                      : "bg-[#112F58] border border-[#112F58] rounded-2xl rounded-tr-sm p-3.5 shadow-sm text-white self-end"
+                      ? "w-full max-w-[92%] box-border overflow-hidden bg-white border border-slate-200 rounded-2xl rounded-tl-sm p-3.5 shadow-sm text-[#0F172A] dark:bg-slate-800 dark:border-slate-700 dark:text-slate-100 self-start"
+                      : "max-w-[92%] box-border overflow-hidden bg-[#112F58] border border-[#112F58] rounded-2xl rounded-tr-sm p-3.5 shadow-sm text-white self-end"
                   }
-                  style={{ maxWidth: "88%" }}
+                  style={{
+                    borderRadius: msg.isAi ? "4px 16px 16px 16px" : "16px 4px 16px 16px",
+                  }}
                 >
                   {msg.isAi && (
                     <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 mb-1.5 pb-1.5 border-b border-slate-100 dark:border-slate-700/70">
@@ -3779,11 +3790,12 @@ export default function Dashboard({
                         return (
                           <div
                             key={cardKey}
-                            className={`bg-slate-50 border border-slate-200 border-l-4 ${
+                            className={`bg-slate-50 border border-slate-200 border-l-4 overflow-hidden ${
                               act.undone
                                 ? "border-l-slate-400 dark:border-l-slate-500 opacity-80"
                                 : "border-l-[#112F58] dark:border-l-[#B9AB8C]"
                             } rounded-xl p-3 mt-2.5 dark:bg-slate-900/80 dark:border-slate-700 font-sans`}
+                            style={{ borderRadius: "12px" }}
                           >
                             <div className="flex items-start justify-between gap-2">
                               <div className="min-w-0 flex-1">
@@ -3810,6 +3822,7 @@ export default function Dashboard({
                                   onClick={() => handleUndoExecutedAction(i, actIdx)}
                                   disabled={act.isUndoing}
                                   className="bg-[#B9AB8C] hover:bg-[#A69776] text-[#0A192F] text-xs font-semibold px-2.5 py-1 rounded-lg border-0 cursor-pointer inline-flex items-center gap-1 shrink-0 transition-colors"
+                                  style={{ borderRadius: "8px" }}
                                 >
                                   <RotateCcw size={12} />
                                   {act.isUndoing ? t("Proses...", "Undoing...") : "Undo"}
@@ -3833,13 +3846,14 @@ export default function Dashboard({
                         return (
                           <div
                             key={`${tx?.id || delIdx}_${delIdx}`}
-                            className={`bg-slate-50 border border-slate-200 border-l-4 ${
+                            className={`bg-slate-50 border border-slate-200 border-l-4 overflow-hidden ${
                               isConfirmed
                                 ? "border-l-[#112F58] dark:border-l-[#B9AB8C]"
                                 : isCancelled
                                 ? "border-l-slate-400 dark:border-l-slate-500 opacity-80"
                                 : "border-l-[#B9AB8C] dark:border-l-[#B9AB8C]"
                             } rounded-xl p-3 mt-2.5 dark:bg-slate-900/80 dark:border-slate-700 font-sans`}
+                            style={{ borderRadius: "12px" }}
                           >
                             <div className="flex items-start justify-between gap-2">
                               <div className="min-w-0 flex-1">
@@ -3867,22 +3881,24 @@ export default function Dashboard({
                             </div>
 
                             {delItem.status === "pending" && (
-                              <div className="flex items-center gap-2 mt-2.5">
+                              <div className="grid grid-cols-2 gap-2 w-full mt-3">
                                 <button
                                   type="button"
                                   disabled={delItem.isProcessing}
                                   onClick={() => handleConfirmDeleteAction(i, delIdx, true)}
-                                  className="bg-[#112F58] hover:bg-[#0A192F] text-white text-xs font-semibold px-3 py-1.5 rounded-lg border-0 cursor-pointer disabled:opacity-60 transition-colors"
+                                  className="w-full min-w-0 text-xs font-semibold py-2 px-2.5 bg-[#112F58] hover:bg-[#0A192F] text-white rounded-lg border-0 cursor-pointer disabled:opacity-60 transition-colors truncate"
+                                  style={{ borderRadius: "8px" }}
                                 >
                                   {delItem.isProcessing
                                     ? t("Menghapus...", "Deleting...")
-                                    : t("Konfirmasi Hapus", "Confirm Delete")}
+                                    : t("Ya, Hapus", "Yes, Delete")}
                                 </button>
                                 <button
                                   type="button"
                                   disabled={delItem.isProcessing}
                                   onClick={() => handleConfirmDeleteAction(i, delIdx, false)}
-                                  className="bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:border-slate-600 dark:text-slate-200 text-xs font-medium px-3 py-1.5 rounded-lg cursor-pointer disabled:opacity-60 transition-colors"
+                                  className="w-full min-w-0 text-xs font-semibold py-2 px-2.5 bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:border-slate-600 dark:text-slate-200 rounded-lg cursor-pointer disabled:opacity-60 transition-colors truncate"
+                                  style={{ borderRadius: "8px" }}
                                 >
                                   {t("Batal", "Cancel")}
                                 </button>
@@ -3902,11 +3918,12 @@ export default function Dashboard({
                           return (
                             <div
                               key={`${bulk.id || bulkIdx}_${bulkIdx}`}
-                              className={`bg-slate-50 border border-slate-200 border-l-4 ${
+                              className={`bg-slate-50 border border-slate-200 border-l-4 overflow-hidden ${
                                 bulk.undone
                                   ? "border-l-slate-400 dark:border-l-slate-500 opacity-80"
                                   : "border-l-[#112F58] dark:border-l-[#B9AB8C]"
                               } rounded-xl p-3 mt-2.5 dark:bg-slate-900/80 dark:border-slate-700 font-sans`}
+                              style={{ borderRadius: "12px" }}
                             >
                               <div className="flex items-start justify-between gap-2">
                                 <div className="min-w-0 flex-1">
@@ -3928,6 +3945,7 @@ export default function Dashboard({
                                     onClick={() => handleUndoBulkAction(i, bulkIdx)}
                                     disabled={bulk.isUndoing}
                                     className="bg-[#B9AB8C] hover:bg-[#A69776] text-[#0A192F] text-xs font-semibold px-2.5 py-1 rounded-lg border-0 cursor-pointer inline-flex items-center gap-1 shrink-0 transition-colors"
+                                    style={{ borderRadius: "8px" }}
                                   >
                                     <RotateCcw size={12} />
                                     {bulk.isUndoing ? t("Memulihkan...", "Restoring...") : "Undo"}
@@ -3942,11 +3960,12 @@ export default function Dashboard({
                         return (
                           <div
                             key={`${bulk.id || bulkIdx}_${bulkIdx}`}
-                            className={`bg-slate-50 border border-slate-200 border-l-4 ${
+                            className={`bg-slate-50 border border-slate-200 border-l-4 overflow-hidden ${
                               isCancelled
                                 ? "border-l-slate-400 dark:border-l-slate-500 opacity-80"
                                 : "border-l-[#B9AB8C] dark:border-l-[#B9AB8C]"
                             } rounded-xl p-3 mt-2.5 dark:bg-slate-900/80 dark:border-slate-700 font-sans`}
+                            style={{ borderRadius: "12px" }}
                           >
                             <div className="min-w-0">
                               <span className="inline-block bg-[#112F58] dark:bg-[#B9AB8C] text-white dark:text-[#0A192F] text-[10px] font-semibold px-2 py-0.5 rounded-full">
@@ -3963,22 +3982,24 @@ export default function Dashboard({
                             </div>
 
                             {bulk.status === "pending" && (
-                              <div className="flex items-center gap-2 mt-2.5">
+                              <div className="grid grid-cols-2 gap-2 w-full mt-3">
                                 <button
                                   type="button"
                                   disabled={bulk.isProcessing}
                                   onClick={() => handleConfirmBulkAction(i, bulkIdx, true)}
-                                  className="bg-[#112F58] hover:bg-[#0A192F] text-white text-xs font-semibold px-3 py-1.5 rounded-lg border-0 cursor-pointer disabled:opacity-60 transition-colors"
+                                  className="w-full min-w-0 text-xs font-semibold py-2 px-2.5 bg-[#112F58] hover:bg-[#0A192F] text-white rounded-lg border-0 cursor-pointer disabled:opacity-60 transition-colors truncate"
+                                  style={{ borderRadius: "8px" }}
                                 >
                                   {bulk.isProcessing
                                     ? t("Memproses...", "Processing...")
-                                    : t("Ya, Reset & Hapus Semua", "Yes, Reset & Delete All")}
+                                    : t("Ya, Hapus Semua", "Yes, Delete All")}
                                 </button>
                                 <button
                                   type="button"
                                   disabled={bulk.isProcessing}
                                   onClick={() => handleConfirmBulkAction(i, bulkIdx, false)}
-                                  className="bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:border-slate-600 dark:text-slate-200 text-xs font-medium px-3 py-1.5 rounded-lg cursor-pointer disabled:opacity-60 transition-colors"
+                                  className="w-full min-w-0 text-xs font-semibold py-2 px-2.5 bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:border-slate-600 dark:text-slate-200 rounded-lg cursor-pointer disabled:opacity-60 transition-colors truncate"
+                                  style={{ borderRadius: "8px" }}
                                 >
                                   {t("Batal", "Cancel")}
                                 </button>
@@ -3992,7 +4013,10 @@ export default function Dashboard({
                 </motion.div>
               ))}
               {isTyping && (
-                <div className={`p-2.5 px-3.5 rounded-2xl rounded-tl-none shadow-sm align-self-start border ${darkMode ? "bg-slate-800 border-slate-700 text-white" : "bg-white border-[#CBD5E1] text-[#0A192F]"}`}>
+                <div
+                  className={`p-2.5 px-3.5 rounded-2xl rounded-tl-sm shadow-sm self-start border ${darkMode ? "bg-slate-800 border-slate-700 text-white" : "bg-white border-slate-200 text-[#0A192F]"}`}
+                  style={{ borderRadius: "4px 16px 16px 16px" }}
+                >
                   <div className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold">
                     <Sparkles size={15} className="text-[#112F58] dark:text-[#B9AB8C] animate-pulse shrink-0" />
                     <span>{t("Sedang memproses dengan AI Agent...", "Processing with AI Agent...")}</span>

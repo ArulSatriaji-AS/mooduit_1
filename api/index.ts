@@ -186,6 +186,14 @@ async function initDB() {
       )
     `);
 
+    await db.execute(`
+      CREATE TABLE IF NOT EXISTS user_pocket_flags (
+        user_email TEXT PRIMARY KEY,
+        pockets_initialized INTEGER DEFAULT 1,
+        updated_at TEXT NOT NULL
+      )
+    `);
+
     // Gracefully add user_email column if tables already exist from previous sessions
     const tablesToAlter = ["transactions", "budgets"];
     for (const table of tablesToAlter) {
@@ -243,6 +251,9 @@ async function initDB() {
     } catch (err) {}
     try {
       await db.execute("ALTER TABLE users ADD COLUMN dob TEXT");
+    } catch (err) {}
+    try {
+      await db.execute("ALTER TABLE users ADD COLUMN pockets_initialized INTEGER DEFAULT 0");
     } catch (err) {}
     try {
       await db.execute("ALTER TABLE users ADD COLUMN last_birthday_year INTEGER");
@@ -990,11 +1001,47 @@ async function getUserWalletsAndPockets(db: any, rawEmail: string) {
     }),
   ]);
 
+  const checkPocketsInitialized = async (targetEmail: string): Promise<boolean> => {
+    try {
+      const [flagRes, userRes] = await Promise.all([
+        db.execute({
+          sql: "SELECT pockets_initialized FROM user_pocket_flags WHERE LOWER(user_email) = LOWER(?)",
+          args: [targetEmail],
+        }),
+        db.execute({
+          sql: "SELECT pockets_initialized FROM users WHERE LOWER(email) = LOWER(?)",
+          args: [targetEmail],
+        }),
+      ]);
+      if (Number((flagRes.rows?.[0] as any)?.pockets_initialized) === 1) return true;
+      if (Number((userRes.rows?.[0] as any)?.pockets_initialized) === 1) return true;
+    } catch {}
+    return false;
+  };
+
+  const markPocketsInitialized = async (targetEmail: string) => {
+    const clean = targetEmail.trim().toLowerCase();
+    if (!clean) return;
+    try {
+      await db.execute({
+        sql: "INSERT OR REPLACE INTO user_pocket_flags (user_email, pockets_initialized, updated_at) VALUES (?, 1, ?)",
+        args: [clean, new Date().toISOString()],
+      });
+    } catch {}
+    try {
+      await db.execute({
+        sql: "UPDATE users SET pockets_initialized = 1 WHERE LOWER(email) = LOWER(?)",
+        args: [clean],
+      });
+    } catch {}
+  };
+
   let pocketRows: any[] = pRes.rows || [];
   const txRows: any[] = txRes.rows || [];
+  const alreadyInitialized = await checkPocketsInitialized(email);
 
-  // Only migrate legacy allocation transactions into pockets if the user actually has them
-  if (pocketRows.length === 0) {
+  // Only migrate legacy allocation transactions into pockets ONCE before pockets_initialized = true
+  if (pocketRows.length === 0 && !alreadyInitialized && (mRes.rows || []).length === 0) {
     const legacySums = { darurat: 0, investasi: 0, tabungan: 0 };
     for (const tx of txRows) {
       if (tx.type !== "expense") continue;
@@ -1023,6 +1070,9 @@ async function getUserWalletsAndPockets(db: any, rawEmail: string) {
       });
       pocketRows = seeded.rows || [];
     }
+    await markPocketsInitialized(email);
+  } else if (!alreadyInitialized && (pocketRows.length > 0 || (mRes.rows || []).length > 0)) {
+    await markPocketsInitialized(email);
   }
 
   const transfers = (tRes.rows || []).map((r: any) => ({
@@ -1409,6 +1459,14 @@ app.post("/api/pockets", async (req, res) => {
       sql: "INSERT INTO future_pockets (id, user_email, name, icon, balance, created_at) VALUES (?, ?, ?, ?, ?, ?)",
       args: [id, email, cleanName, cleanIcon, safeBal, createdAt],
     });
+    await db.execute({
+      sql: "INSERT OR REPLACE INTO user_pocket_flags (user_email, pockets_initialized, updated_at) VALUES (?, 1, ?)",
+      args: [email.toLowerCase(), createdAt],
+    }).catch(() => {});
+    await db.execute({
+      sql: "UPDATE users SET pockets_initialized = 1 WHERE LOWER(email) = LOWER(?)",
+      args: [email],
+    }).catch(() => {});
     return res.status(201).json({
       success: true,
       pocket: { id, user_email: email, name: cleanName, icon: cleanIcon, balance: safeBal, created_at: createdAt },
@@ -1465,6 +1523,14 @@ app.delete("/api/pockets/:id", async (req, res) => {
       sql: "DELETE FROM future_pockets WHERE id = ? AND LOWER(user_email) = LOWER(?)",
       args: [id, email],
     });
+    await db.execute({
+      sql: "INSERT OR REPLACE INTO user_pocket_flags (user_email, pockets_initialized, updated_at) VALUES (?, 1, ?)",
+      args: [email.toLowerCase(), new Date().toISOString()],
+    }).catch(() => {});
+    await db.execute({
+      sql: "UPDATE users SET pockets_initialized = 1 WHERE LOWER(email) = LOWER(?)",
+      args: [email],
+    }).catch(() => {});
     return res.json({ success: true });
   } catch (err: any) {
     return res.status(500).json({ error: err.message });
@@ -3772,6 +3838,14 @@ app.post("/api/chat", async (req, res) => {
           const prev = { ...matched };
           await db.execute({ sql: "DELETE FROM pocket_movements WHERE pocket_id = ? AND LOWER(user_email) = LOWER(?)", args: [matched.id, userEmail] });
           await db.execute({ sql: "DELETE FROM future_pockets WHERE id = ? AND LOWER(user_email) = LOWER(?)", args: [matched.id, userEmail] });
+          await db.execute({
+            sql: "INSERT OR REPLACE INTO user_pocket_flags (user_email, pockets_initialized, updated_at) VALUES (?, 1, ?)",
+            args: [userEmail.toLowerCase(), new Date().toISOString()],
+          }).catch(() => {});
+          await db.execute({
+            sql: "UPDATE users SET pockets_initialized = 1 WHERE LOWER(email) = LOWER(?)",
+            args: [userEmail],
+          }).catch(() => {});
           executedActions.push({ action: "pocket_delete", pocket: prev });
           return { success: true, deletedPocket: prev };
         }
@@ -4745,6 +4819,14 @@ app.post("/api/ai/execute-bulk-action", async (req, res) => {
       deletedCounts.pocket_movements = snapshotPayload.pocket_movements.length;
       await db.execute({ sql: "DELETE FROM pocket_movements WHERE LOWER(user_email) = LOWER(?)", args: [userEmail] });
       await db.execute({ sql: "DELETE FROM future_pockets WHERE LOWER(user_email) = LOWER(?)", args: [userEmail] });
+      await db.execute({
+        sql: "INSERT OR REPLACE INTO user_pocket_flags (user_email, pockets_initialized, updated_at) VALUES (?, 1, ?)",
+        args: [userEmail.toLowerCase(), new Date().toISOString()],
+      }).catch(() => {});
+      await db.execute({
+        sql: "UPDATE users SET pockets_initialized = 1 WHERE LOWER(email) = LOWER(?)",
+        args: [userEmail],
+      }).catch(() => {});
       summaryParts.push(`${deletedCounts.future_pockets} kantong masa depan`);
     } else if (resetPocketBalances) {
       deletedCounts.resetPocketBalances = snapshotPayload.future_pockets.length;
