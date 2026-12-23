@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Camera, Image as ImageIcon, Check, X, Loader2, Save, AlertCircle, RefreshCw, Wallet as WalletIcon, Sparkles } from 'lucide-react';
+import { Camera, Image as ImageIcon, Check, X, Loader2, Save, AlertCircle, RefreshCw, Sparkles } from 'lucide-react';
 import { insertTransaction } from '../utils/api';
 import { getDeviceLocalDate } from '../utils/monthlyCycle';
 import { Wallet, fetchWalletsData, matchWalletBySource, dispatchWalletsUpdated } from '../utils/wallets';
@@ -214,7 +214,6 @@ export default function Scanner({ onNavigate, transactions, setTransactions, wal
       const autoWalletId =
         data.matchedWalletId ||
         matchedLocal?.id ||
-        availableWallets[0]?.id ||
         "";
 
       setHasilOcr({
@@ -248,7 +247,7 @@ export default function Scanner({ onNavigate, transactions, setTransactions, wal
         nama: "Merchant Tidak Terdeteksi",
         uangBayar: 0,
         icon: "📦",
-        walletId: availableWallets[0]?.id || "",
+        walletId: "",
         paymentSource: "",
         items: []
       });
@@ -540,31 +539,28 @@ export default function Scanner({ onNavigate, transactions, setTransactions, wal
                     </div>
                   </div>
 
-                  {availableWallets.length > 0 && (
-                    <div>
-                      <label className="text-[#334155] dark:text-[#CBD5E1] x-small fw-800 uppercase flex items-center justify-between gap-2 mb-1">
-                        <span className="inline-flex items-center gap-1">
-                          <WalletIcon size={13} />
-                          Dompet Aktif
+                  <div>
+                    <label className="text-[#334155] dark:text-[#CBD5E1] x-small fw-800 uppercase flex items-center justify-between gap-2 mb-1">
+                      <span>SUMBER / TUJUAN DANA</span>
+                      {hasilOcr.paymentSource && (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#B9AB8C] text-[#0A192F]">
+                          Terdeteksi: {hasilOcr.paymentSource}
                         </span>
-                        {hasilOcr.paymentSource && (
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#B9AB8C] text-[#0A192F]">
-                            Terdeteksi: {hasilOcr.paymentSource}
-                          </span>
-                        )}
-                      </label>
-                      <select
-                        className="w-full bg-slate-50 dark:bg-[#0F172A] border border-[#CBD5E1] dark:border-slate-600 rounded-xl p-3 text-xs font-bold text-[#0A192F] dark:text-white focus:border-[#112F58] focus:outline-none appearance-none"
-                        value={hasilOcr.walletId}
-                        onChange={(e) => setHasilOcr(prev => ({ ...prev, walletId: e.target.value }))}
-                      >
-                        <option value="">-- Tanpa Dompet Tertentu --</option>
-                        {availableWallets.map((w) => (
-                          <option key={w.id} value={w.id}>{w.name}</option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
+                      )}
+                    </label>
+                    <select
+                      className="w-full bg-slate-50 dark:bg-[#0F172A] border border-[#CBD5E1] dark:border-slate-600 rounded-xl p-3 text-xs font-bold text-[#0A192F] dark:text-white focus:border-[#112F58] focus:outline-none appearance-none"
+                      value={hasilOcr.walletId}
+                      onChange={(e) => setHasilOcr(prev => ({ ...prev, walletId: e.target.value }))}
+                    >
+                      <option value="">Kas Umum (Saldo Utama)</option>
+                      {availableWallets.map((w) => (
+                        <option key={w.id} value={w.id}>
+                          {`${w.name} — Rp ${Number(w.current_balance ?? w.initial_balance ?? 0).toLocaleString('id-ID')}`}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
               </div>
             </div>

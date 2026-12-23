@@ -65,6 +65,7 @@ import {
   buildGradientColorValue,
   buildGradientCss,
   getWalletCardStyle,
+  isWalletInitTransaction,
   computeWalletBalance,
   computeUnassignedNetBalance,
   fetchWalletsData,
@@ -602,30 +603,44 @@ export default function Dashboard({
 
     setIsSavingWallet(true);
     try {
-      const res = editingWallet
-        ? await updateWalletAPI(editingWallet.id, {
-            user_email: userEmail,
-            name: cleanName,
-            icon: "",
-            color_preset: walletFormPreset,
-            initial_balance: initialBalanceToSave,
-          })
-        : await createWalletAPI({
-            user_email: userEmail,
-            name: cleanName,
-            icon: "",
-            color_preset: walletFormPreset,
-            initial_balance: initialBalanceToSave,
+      if (editingWallet) {
+        const res = await updateWalletAPI(editingWallet.id, {
+          user_email: userEmail,
+          name: cleanName,
+          icon: "",
+          color_preset: walletFormPreset,
+          initial_balance: initialBalanceToSave,
+        });
+        if (!res.success) {
+          toast.error(res.error || t("Gagal menyimpan dompet.", "Failed to save wallet."));
+          return;
+        }
+        toast.success(t("Dompet diperbarui!", "Wallet updated!"));
+      } else {
+        const res = await createWalletAPI({
+          user_email: userEmail,
+          name: cleanName,
+          icon: "",
+          color_preset: walletFormPreset,
+          initial_balance: initialBalanceToSave,
+          clientLocalDate: getDeviceLocalDate(),
+        });
+        if (!res.success) {
+          toast.error(res.error || t("Gagal menyimpan dompet.", "Failed to save wallet."));
+          return;
+        }
+        if (res.initTransaction && setTransactions) {
+          const initTx = res.initTransaction;
+          setTransactions((prev) => {
+            const exists = prev.some((item) => String(item?.id) === String(initTx.id));
+            return exists ? prev : [initTx, ...prev];
           });
-      if (!res.success) {
-        toast.error(res.error || t("Gagal menyimpan dompet.", "Failed to save wallet."));
-        return;
+        }
+        if (onRefreshTransactions) {
+          await onRefreshTransactions();
+        }
+        toast.success(t("Dompet baru ditambahkan!", "Wallet added!"));
       }
-      toast.success(
-        editingWallet
-          ? t("Dompet diperbarui!", "Wallet updated!")
-          : t("Dompet baru ditambahkan!", "Wallet added!")
-      );
       setIsWalletModalOpen(false);
     } finally {
       setIsSavingWallet(false);
@@ -1423,7 +1438,7 @@ export default function Dashboard({
   const totalPemasukan = React.useMemo(
     () =>
       cycleTransactions
-        .filter((tx) => tx.jenis === "pemasukan")
+        .filter((tx) => tx.jenis === "pemasukan" && !isWalletInitTransaction(tx))
         .reduce((acc, tx) => acc + (Number(tx.nominal) || 0), 0),
     [cycleTransactions],
   );

@@ -349,6 +349,9 @@ async function initDB() {
     try {
       await db.execute("ALTER TABLE transactions ADD COLUMN wallet_id TEXT");
     } catch (err) {}
+    try {
+      await db.execute("ALTER TABLE transactions ADD COLUMN is_wallet_init INTEGER DEFAULT 0");
+    } catch (err) {}
 
     // Try migrating existing db.json to Turso/SQLite if tables are empty
     try {
@@ -906,6 +909,8 @@ app.post("/api/transactions", async (req, res) => {
     const recordedAt = new Date().toISOString();
     const cleanWalletId = wallet_id ? String(wallet_id).trim() : null;
 
+    const isWalletInit = req.body?.is_wallet_init === true || Number(req.body?.is_wallet_init) === 1 || String(category || "").trim() === "Saldo Awal Dompet" ? 1 : 0;
+
     const newTx = {
       id: id ? String(id) : String(Date.now()),
       user_email: String(email),
@@ -915,12 +920,13 @@ app.post("/api/transactions", async (req, res) => {
       description: description || '',
       created_at: created_at ? String(created_at).split('T')[0] : clientLocalDate,
       recorded_at: recordedAt,
-      wallet_id: cleanWalletId
+      wallet_id: cleanWalletId,
+      is_wallet_init: isWalletInit
     };
     
     await db.execute({
-      sql: "INSERT INTO transactions (id, user_email, amount, type, category, description, created_at, recorded_at, wallet_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-      args: [newTx.id, newTx.user_email, newTx.amount, newTx.type, newTx.category, newTx.description, newTx.created_at, newTx.recorded_at, newTx.wallet_id]
+      sql: "INSERT INTO transactions (id, user_email, amount, type, category, description, created_at, recorded_at, wallet_id, is_wallet_init) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      args: [newTx.id, newTx.user_email, newTx.amount, newTx.type, newTx.category, newTx.description, newTx.created_at, newTx.recorded_at, newTx.wallet_id, newTx.is_wallet_init]
     });
 
     // Synchronize and persist streak ONLY on transaction write
@@ -1188,6 +1194,7 @@ async function getUserWalletsAndPockets(db: any, rawEmail: string) {
     const wid = String(w.id);
 
     for (const tx of txRows) {
+      if (Number(tx.is_wallet_init) === 1 || String(tx.category || "").trim() === "Saldo Awal Dompet") continue;
       const amt = Number(tx.amount) || 0;
       const tw = tx.wallet_id ? String(tx.wallet_id).trim() : "";
       if (tw !== wid) continue;
@@ -1262,9 +1269,33 @@ app.post("/api/wallets", async (req, res) => {
       sql: "INSERT INTO wallets (id, user_email, name, icon, color_preset, initial_balance, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
       args: [id, email, cleanName, cleanIcon, cleanPreset, safeBal, createdAt],
     });
+
+    let initTransaction: any = null;
+    if (safeBal > 0) {
+      const txDate = getSafeClientLocalDate(req.body?.clientLocalDate);
+      const txId = `tx_winit_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
+      initTransaction = {
+        id: txId,
+        user_email: email,
+        amount: safeBal,
+        type: "income",
+        category: "Saldo Awal Dompet",
+        description: `Tambah Dompet Aktif: ${cleanName}`,
+        created_at: txDate,
+        recorded_at: createdAt,
+        wallet_id: id,
+        is_wallet_init: 1,
+      };
+      await db.execute({
+        sql: "INSERT INTO transactions (id, user_email, amount, type, category, description, created_at, recorded_at, wallet_id, is_wallet_init) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        args: [txId, email, safeBal, "income", "Saldo Awal Dompet", initTransaction.description, txDate, createdAt, id, 1],
+      });
+    }
+
     return res.status(201).json({
       success: true,
       wallet: { id, user_email: email, name: cleanName, icon: cleanIcon, color_preset: cleanPreset, initial_balance: safeBal, current_balance: safeBal, created_at: createdAt },
+      initTransaction,
     });
   } catch (err: any) {
     return res.status(500).json({ error: err.message });
@@ -4578,6 +4609,13 @@ app.post("/api/chat", async (req, res) => {
             sql: "INSERT INTO wallets (id, user_email, name, icon, color_preset, initial_balance, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
             args: [id, userEmail, cleanName, "", color, initBal, createdAt],
           });
+          if (initBal > 0) {
+            const txId = `tx_winit_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
+            await db.execute({
+              sql: "INSERT INTO transactions (id, user_email, amount, type, category, description, created_at, recorded_at, wallet_id, is_wallet_init) VALUES (?, ?, ?, 'income', 'Saldo Awal Dompet', ?, ?, ?, ?, 1)",
+              args: [txId, userEmail, initBal, `Tambah Dompet Aktif: ${cleanName}`, clientLocalDate, createdAt, id],
+            });
+          }
           const wallet = { id, name: cleanName, icon: "", color_preset: color, initial_balance: initBal, current_balance: initBal };
           executedActions.push({ action: "wallet_create", wallet });
           return { success: true, wallet };
@@ -6155,6 +6193,13 @@ app.post("/api/ai/execute-approved-action", async (req, res) => {
           sql: "INSERT INTO wallets (id, user_email, name, icon, color_preset, initial_balance, created_at) VALUES (?, ?, ?, '💳', ?, ?, ?)",
           args: [id, userEmail, name, colorPreset, initBal, createdAt],
         });
+        if (initBal > 0) {
+          const txId = `tx_winit_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
+          await db.execute({
+            sql: "INSERT INTO transactions (id, user_email, amount, type, category, description, created_at, recorded_at, wallet_id, is_wallet_init) VALUES (?, ?, ?, 'income', 'Saldo Awal Dompet', ?, ?, ?, ?, 1)",
+            args: [txId, userEmail, initBal, `Tambah Dompet Aktif: ${name}`, clientLocalDate, createdAt, id],
+          });
+        }
         const wallet = { id, user_email: userEmail, name, icon: "💳", color_preset: colorPreset, initial_balance: initBal, current_balance: initBal, created_at: createdAt };
         executedActions.push({ action: "wallet_create", wallet });
         toolResult = { success: true, wallet };

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Home, Clock, Shield, Calculator, PieChart, Settings as SettingsIcon, LogOut, Plus, Camera, Keyboard, X, Scan, Loader2, PanelLeftClose, Wallet as WalletIcon } from 'lucide-react';
+import { Home, Clock, Shield, Calculator, PieChart, Settings as SettingsIcon, LogOut, Plus, Camera, Keyboard, X, Scan, Loader2, PanelLeftClose } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import Logo from './Logo';
 import { useThemeLanguage } from '../context/ThemeLanguageContext';
@@ -52,11 +52,6 @@ export default function Layout({ children, activePage, onNavigate, pendingData, 
     return () => window.removeEventListener('walletsUpdated', loadWallets);
   }, [propWallets, isManualModalOpen]);
 
-  React.useEffect(() => {
-    if (isManualModalOpen && !manualWalletId && availableWallets.length > 0) {
-      setManualWalletId(availableWallets[0].id);
-    }
-  }, [isManualModalOpen, manualWalletId, availableWallets]);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => {
     try {
       return localStorage.getItem('mooduit_sidebar_collapsed') === 'true';
@@ -641,27 +636,24 @@ export default function Layout({ children, activePage, onNavigate, pendingData, 
                   </div>
                 </div>
 
-                {/* DOMPET AKTIF */}
-                {availableWallets.length > 0 && (
-                  <div>
-                    <label className="text-[#334155] dark:text-[#CBD5E1] text-xs sm:text-sm font-bold uppercase tracking-wider mb-1 sm:mb-2 flex items-center gap-1.5 px-1">
-                      <WalletIcon size={14} />
-                      <span>{t('Dompet Aktif', 'Active Wallet')}</span>
-                    </label>
-                    <select
-                      value={manualWalletId}
-                      onChange={(e) => setManualWalletId(e.target.value)}
-                      className="w-full bg-slate-50 dark:bg-[#0F172A] text-[#0A192F] dark:text-white border border-[#CBD5E1] dark:border-slate-600 rounded-lg sm:rounded-xl p-2.5 sm:p-3.5 text-xs sm:text-sm font-semibold focus:border-[#112F58] dark:focus:border-sky-400 focus:outline-none transition-all cursor-pointer"
-                    >
-                      <option value="">{t('-- Tanpa Dompet Tertentu --', '-- No Specific Wallet --')}</option>
-                      {availableWallets.map((w) => (
-                        <option key={w.id} value={w.id}>
-                          {w.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
+                {/* SUMBER / TUJUAN DANA */}
+                <div>
+                  <label className="text-[#334155] dark:text-[#CBD5E1] text-xs sm:text-sm font-bold uppercase tracking-wider mb-1 sm:mb-2 block px-1">
+                    {t('SUMBER / TUJUAN DANA', 'SOURCE / DESTINATION')}
+                  </label>
+                  <select
+                    value={manualWalletId}
+                    onChange={(e) => setManualWalletId(e.target.value)}
+                    className="w-full bg-slate-50 dark:bg-[#0F172A] text-[#0A192F] dark:text-white border border-[#CBD5E1] dark:border-slate-600 rounded-lg sm:rounded-xl p-2.5 sm:p-3.5 text-xs sm:text-sm font-semibold focus:border-[#112F58] dark:focus:border-sky-400 focus:outline-none transition-all cursor-pointer"
+                  >
+                    <option value="">{t('Kas Umum (Saldo Utama)', 'General Cash (Main Balance)')}</option>
+                    {availableWallets.map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {`${w.name} — Rp ${Number(w.current_balance ?? w.initial_balance ?? 0).toLocaleString('id-ID')}`}
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
                 {/* TANGGAL & CATATAN */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">

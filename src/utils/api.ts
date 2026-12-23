@@ -66,11 +66,13 @@ export function mapDBToFrontend(dt: any): any {
     "Bonus & THR": "🎁",
     "Hasil Usaha": "📈",
     "Investasi": "🪙",
-    "Pemberian": "🤝"
+    "Pemberian": "🤝",
+    "Saldo Awal Dompet": "💳"
   };
 
   const cat = dt.category || "Lainnya";
   const icon = categoryIcons[cat] || "🧾";
+  const isWalletInit = Boolean(Number(dt.is_wallet_init) === 1 || dt.is_wallet_init === true || cat === "Saldo Awal Dompet");
 
   return {
     id: dt.id,
@@ -82,12 +84,14 @@ export function mapDBToFrontend(dt: any): any {
     recorded_at: dt.recorded_at || '',
     icon: icon,
     wallet_id: dt.wallet_id || null,
+    is_wallet_init: isWalletInit,
     currentStreak: dt.currentStreak,
     streakIncreasedToday: dt.streakIncreasedToday
   };
 }
 
 export function mapFrontendToDB(ft: any): any {
+  const isWalletInit = Boolean(ft.is_wallet_init || ft.kategori === "Saldo Awal Dompet");
   return {
     id: ft.id ? String(ft.id) : undefined,
     amount: Number(ft.nominal) || 0,
@@ -95,7 +99,8 @@ export function mapFrontendToDB(ft: any): any {
     category: ft.kategori || 'Lainnya',
     description: ft.catatan || '',
     created_at: ft.tanggal || new Date().toLocaleDateString('en-CA'),
-    wallet_id: ft.wallet_id || null
+    wallet_id: ft.wallet_id || null,
+    is_wallet_init: isWalletInit ? 1 : 0
   };
 }
 

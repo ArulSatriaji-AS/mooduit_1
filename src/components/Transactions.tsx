@@ -10,8 +10,7 @@ import {
   Download,
   Printer,
   Calendar,
-  Filter,
-  Wallet as WalletIcon
+  Filter
 } from 'lucide-react';
 import { useThemeLanguage } from '../context/ThemeLanguageContext';
 import { updateTransactionDB, deleteTransactionDB, fetchAllTransactions } from '../utils/api';
@@ -922,24 +921,23 @@ export default function Transactions({ transactions: propsTransactions, setTrans
                   </div>
                 </div>
 
-                {availableWallets.length > 0 && (
-                  <div>
-                    <label className="text-[#334155] dark:text-[#CBD5E1] text-[10px] sm:text-[11px] font-bold uppercase tracking-widest mb-1 sm:mb-2 flex items-center gap-1.5 px-1">
-                      <WalletIcon size={13} />
-                      <span>{t('Dompet Aktif', 'Active Wallet')}</span>
-                    </label>
-                    <select
-                      value={editWalletId}
-                      onChange={(e) => setEditWalletId(e.target.value)}
-                      className="w-full bg-slate-50 dark:bg-[#0F172A] text-[#0A192F] dark:text-white border border-[#CBD5E1] dark:border-slate-600 rounded-lg sm:rounded-xl p-2.5 sm:p-3.5 text-xs sm:text-sm font-semibold focus:border-[#112F58] dark:focus:border-sky-400 focus:outline-none transition-all cursor-pointer"
-                    >
-                      <option value="">{t('-- Tanpa Dompet Tertentu --', '-- No Specific Wallet --')}</option>
-                      {availableWallets.map((w) => (
-                        <option key={w.id} value={w.id}>{w.name}</option>
-                      ))}
-                    </select>
-                  </div>
-                )}
+                <div>
+                  <label className="text-[#334155] dark:text-[#CBD5E1] text-[10px] sm:text-[11px] font-bold uppercase tracking-widest mb-1 sm:mb-2 block px-1">
+                    {t('SUMBER / TUJUAN DANA', 'SOURCE / DESTINATION')}
+                  </label>
+                  <select
+                    value={editWalletId}
+                    onChange={(e) => setEditWalletId(e.target.value)}
+                    className="w-full bg-slate-50 dark:bg-[#0F172A] text-[#0A192F] dark:text-white border border-[#CBD5E1] dark:border-slate-600 rounded-lg sm:rounded-xl p-2.5 sm:p-3.5 text-xs sm:text-sm font-semibold focus:border-[#112F58] dark:focus:border-sky-400 focus:outline-none transition-all cursor-pointer"
+                  >
+                    <option value="">{t('Kas Umum (Saldo Utama)', 'General Cash (Main Balance)')}</option>
+                    {availableWallets.map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {`${w.name} — Rp ${Number(w.current_balance ?? w.initial_balance ?? 0).toLocaleString('id-ID')}`}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
               <div className="shrink-0 p-4 sm:p-6 pt-3 sm:pt-4 bg-white dark:bg-slate-900 border-t border-[#CBD5E1] dark:border-slate-700 flex items-center justify-between gap-3">

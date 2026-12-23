@@ -1,4 +1,4 @@
-import { safeFetchJson } from './api';
+import { safeFetchJson, mapDBToFrontend, loadLocalTransactions, saveLocalTransactions } from './api';
 
 export type WalletPresetKey = 'navy' | 'emerald' | 'slate' | 'indigo' | 'crimson' | 'amber_dark' | (string & {});
 
@@ -257,6 +257,13 @@ export interface WalletsPayload {
   pocketMovements: PocketMovement[];
 }
 
+export function isWalletInitTransaction(tx: any): boolean {
+  if (!tx) return false;
+  if (tx.is_wallet_init === true || Number(tx.is_wallet_init) === 1) return true;
+  const cat = String(tx.kategori ?? tx.category ?? '').trim().toLowerCase();
+  return cat === 'saldo awal dompet';
+}
+
 export function computeWalletBalance(
   wallet: Wallet,
   transactions: any[],
@@ -268,6 +275,8 @@ export function computeWalletBalance(
   const walletId = String(wallet.id);
 
   for (const tx of transactions || []) {
+    // Exclude initial wallet balance records so wallet creation is never double-counted
+    if (isWalletInitTransaction(tx)) continue;
     const amount = Number(tx?.nominal ?? tx?.amount ?? 0);
     if (!Number.isFinite(amount) || amount <= 0) continue;
     const txWalletId = tx?.wallet_id ? String(tx.wallet_id).trim() : '';
@@ -316,6 +325,8 @@ export function computeUnassignedNetBalance(
   let net = 0;
 
   for (const tx of transactions || []) {
+    // Exclude initial wallet balance records so Total Saldo never double-counts
+    if (isWalletInitTransaction(tx)) continue;
     const amount = Number(tx?.nominal ?? tx?.amount ?? 0);
     if (!Number.isFinite(amount) || amount <= 0) continue;
     const txWalletId = tx?.wallet_id ? String(tx.wallet_id).trim() : '';
@@ -463,12 +474,14 @@ export async function createWalletAPI(payload: {
   icon: string;
   color_preset: WalletPresetKey;
   initial_balance: number;
-}): Promise<{ success: boolean; wallet?: Wallet; localOnly?: boolean; error?: string }> {
+  clientLocalDate?: string;
+}): Promise<{ success: boolean; wallet?: Wallet; initTransaction?: any; localOnly?: boolean; error?: string }> {
+  const todayLocal = payload.clientLocalDate || new Date().toLocaleDateString('en-CA');
   const res = await safeFetchJson<any>('/api/wallets', {
     method: 'POST',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json', 'user-email': payload.user_email },
-    body: JSON.stringify(payload),
+    body: JSON.stringify({ ...payload, clientLocalDate: todayLocal }),
   });
   if (!res.ok) {
     const localWallet: Wallet = {
@@ -483,9 +496,27 @@ export async function createWalletAPI(payload: {
     };
     const cached = loadLocalWalletsData(payload.user_email);
     saveLocalWalletsData(payload.user_email, { ...cached, wallets: [...cached.wallets, localWallet] });
+
+    let initTransaction: any = null;
+    if (payload.initial_balance > 0) {
+      initTransaction = {
+        id: `tx_winit_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        nominal: payload.initial_balance,
+        jenis: 'pemasukan',
+        kategori: 'Saldo Awal Dompet',
+        catatan: `Tambah Dompet Aktif: ${payload.name}`,
+        tanggal: todayLocal,
+        recorded_at: new Date().toISOString(),
+        icon: '💳',
+        wallet_id: localWallet.id,
+        is_wallet_init: true,
+      };
+      const prevTx = loadLocalTransactions(payload.user_email);
+      saveLocalTransactions(payload.user_email, [initTransaction, ...prevTx]);
+    }
     console.warn('Wallet saved locally (Turso API unavailable):', res.error);
     dispatchWalletsUpdated();
-    return { success: true, wallet: localWallet, localOnly: true };
+    return { success: true, wallet: localWallet, initTransaction, localOnly: true };
   }
   if (res.data?.wallet) {
     const cached = loadLocalWalletsData(payload.user_email);
@@ -494,8 +525,14 @@ export async function createWalletAPI(payload: {
       wallets: [...cached.wallets.filter((w) => String(w.id) !== String(res.data.wallet.id)), res.data.wallet],
     });
   }
+  let initTransaction: any = null;
+  if (res.data?.initTransaction) {
+    initTransaction = mapDBToFrontend(res.data.initTransaction);
+    const prevTx = loadLocalTransactions(payload.user_email).filter((t) => String(t.id) !== String(initTransaction.id));
+    saveLocalTransactions(payload.user_email, [initTransaction, ...prevTx]);
+  }
   dispatchWalletsUpdated();
-  return { success: true, wallet: res.data?.wallet };
+  return { success: true, wallet: res.data?.wallet, initTransaction };
 }
 
 export async function updateWalletAPI(
