@@ -28,6 +28,7 @@ import ResetPassword from './components/ResetPassword';
 import Analysis from './components/Analysis';
 import InstallPrompt from './components/InstallPrompt';
 import { AuthCallback } from './components/AuthCallback';
+import { useAutoNotifications } from './hooks/useAutoNotifications';
 
 type Page = 'landing' | 'auth' | 'dashboard' | 'scanner' | 'history' | 'wishlist' | 'settings' | 'smart-budget' | 'analisa' | 'callback';
 
@@ -381,6 +382,34 @@ export default function App() {
     window.addEventListener('monthlyResetUpdated', handleMonthlyResetUpdated);
     return () => window.removeEventListener('monthlyResetUpdated', handleMonthlyResetUpdated);
   }, [user?.email]);
+
+  useEffect(() => {
+    const handleProfileUpdated = (e: Event) => {
+      const detail = (e as CustomEvent<{ name?: string; picture?: string; dob?: string }>)?.detail;
+      if (!detail) return;
+      setUser((prev: any) =>
+        prev
+          ? {
+              ...prev,
+              name: detail.name ?? prev.name,
+              picture: detail.picture ?? prev.picture,
+              dob: detail.dob ?? prev.dob,
+            }
+          : prev
+      );
+    };
+    window.addEventListener('profileUpdated', handleProfileUpdated);
+    return () => window.removeEventListener('profileUpdated', handleProfileUpdated);
+  }, []);
+
+  useAutoNotifications({
+    userEmail: user?.email,
+    userName: user?.name,
+    userDob: user?.dob || (typeof window !== 'undefined' ? localStorage.getItem('userDob') || '' : ''),
+    transactions,
+    language: typeof window !== 'undefined' ? localStorage.getItem('language') || 'id' : 'id',
+    isTransactionsLoading,
+  });
 
   const handleStart = (mode: 'login' | 'register' = 'login') => {
     setAuthMode(mode);

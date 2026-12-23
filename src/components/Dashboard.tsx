@@ -39,6 +39,8 @@ import {
   updateTransactionDB,
   deleteTransactionDB,
 } from "../utils/api";
+import { callGeminiHybrid } from "../utils/geminiClient";
+import { isDobMatchingLocalToday } from "../hooks/useAutoNotifications";
 import {
   MonthlyResetSettings,
   filterTransactionsByCycle,
@@ -79,6 +81,7 @@ import {
 import {
   DebtItem,
   loadLocalDebts,
+  saveLocalDebts,
   fetchDebtsAPI,
   createDebtAPI,
   updateDebtAPI,
@@ -149,12 +152,30 @@ interface PendingBulkActionItem {
   isUndoing?: boolean;
 }
 
+interface PendingApprovalItem {
+  id: string;
+  callId?: string;
+  toolName: string;
+  args: Record<string, any>;
+  title: string;
+  description: string;
+  details?: Array<{ label: string; value: string }>;
+  isDestructive?: boolean;
+  status: "pending" | "approved" | "cancelled";
+  isProcessing?: boolean;
+  snapshotId?: string;
+  summary?: string;
+  undone?: boolean;
+  isUndoing?: boolean;
+}
+
 interface ChatMessage {
   text: string;
   isAi: boolean;
   executedActions?: ExecutedActionItem[];
   pendingDeletes?: PendingDeleteItem[];
   pendingBulkActions?: PendingBulkActionItem[];
+  pendingApprovals?: PendingApprovalItem[];
 }
 
 interface DashboardProps {
@@ -1561,6 +1582,56 @@ export default function Dashboard({
         return;
       }
       setQuickInputText("");
+      const qpApprovals: PendingApprovalItem[] = Array.isArray(data?.pendingApprovals)
+        ? data.pendingApprovals.map((a: any) => ({
+            id: a.id || `appr_${Date.now()}`,
+            callId: a.callId,
+            toolName: a.toolName,
+            args: a.args || {},
+            title: String(a.title || t("Konfirmasi Perubahan", "Confirm Change")),
+            description: String(a.description || ""),
+            details: Array.isArray(a.details) ? a.details : [],
+            isDestructive: Boolean(a.isDestructive),
+            status: "pending" as const,
+            isProcessing: false,
+            undone: false,
+            isUndoing: false,
+          }))
+        : [];
+      const qpBulk: PendingBulkActionItem[] = Array.isArray(data?.pendingBulkActions)
+        ? data.pendingBulkActions.map((b: any) => ({
+            id: b.id,
+            title: String(b.title || t("Konfirmasi Reset Total?", "Confirm Full Reset?")),
+            description: String(b.description || ""),
+            payload: b.payload || {},
+            status: "pending" as const,
+            isProcessing: false,
+            undone: false,
+            isUndoing: false,
+          }))
+        : [];
+
+      if (qpApprovals.length > 0 || qpBulk.length > 0) {
+        setIsChatOpen(true);
+        setMessages((prev) => [
+          ...prev,
+          { text, isAi: false },
+          {
+            text:
+              String(data?.reply || data?.text || "").trim() ||
+              t(
+                "Silakan tekan tombol Setujui pada kartu di bawah untuk menerapkan perubahan.",
+                "Please tap Setujui below to apply this change.",
+              ),
+            isAi: true,
+            pendingApprovals: qpApprovals,
+            pendingBulkActions: qpBulk,
+          },
+        ]);
+        toast(t("Perlu persetujuanmu di panel AI Advisor.", "Waiting for your approval in AI Advisor."));
+        return;
+      }
+
       await loadDebtsLocal();
       if (onRefreshTransactions) await onRefreshTransactions();
       if (onRefreshWallets) await onRefreshWallets();
@@ -1765,37 +1836,79 @@ export default function Dashboard({
   const [isDeletingTarget, setIsDeletingTarget] = React.useState(false);
   const chatScrollRef = React.useRef<HTMLDivElement>(null);
 
-  // 8-way desktop resize state for floating MOODUIT AI Advisor panel
+  React.useEffect(() => {
+    if (!isChatOpen) return;
+    const rafId = window.requestAnimationFrame(() => {
+      if (chatScrollRef.current) {
+        chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
+      }
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [messages, isTyping, isChatOpen]);
+
+  const getDefaultDesktopChatBox = React.useCallback(() => {
+    if (typeof window === "undefined") {
+      return { width: 460, height: 680, x: 24, y: 24 };
+    }
+    const DEFAULT_WIDTH = Math.min(460, window.innerWidth - 48);
+    const DEFAULT_HEIGHT = Math.min(680, window.innerHeight - 110);
+    const width = Math.max(Math.min(420, window.innerWidth - 24), DEFAULT_WIDTH);
+    const height = Math.max(Math.min(580, window.innerHeight - 24), DEFAULT_HEIGHT);
+    const x = Math.max(24, window.innerWidth - width - 32);
+    const y = Math.max(24, window.innerHeight - height - 88);
+    return { width, height, x, y };
+  }, []);
+
+  // 8-way desktop resize & drag state for floating MOODUIT AI Advisor panel
   const [chatBox, setChatBox] = React.useState<{
     width: number;
     height: number;
-    right: number;
-    bottom: number;
-  }>({ width: 380, height: 540, right: 32, bottom: 80 });
+    x: number;
+    y: number;
+  }>(() => {
+    if (typeof window === "undefined") {
+      return { width: 460, height: 680, x: 24, y: 24 };
+    }
+    const DEFAULT_WIDTH = Math.min(460, window.innerWidth - 48);
+    const DEFAULT_HEIGHT = Math.min(680, window.innerHeight - 110);
+    const width = Math.max(Math.min(420, window.innerWidth - 24), DEFAULT_WIDTH);
+    const height = Math.max(Math.min(580, window.innerHeight - 24), DEFAULT_HEIGHT);
+    const x = Math.max(24, window.innerWidth - width - 32);
+    const y = Math.max(24, window.innerHeight - height - 88);
+    return { width, height, x, y };
+  });
+
+  // Always reset to spacious standard desktop size (460x680) whenever popup opens
+  React.useEffect(() => {
+    if (isChatOpen && typeof window !== "undefined" && window.innerWidth >= 768) {
+      setChatBox(getDefaultDesktopChatBox());
+    }
+  }, [isChatOpen, getDefaultDesktopChatBox]);
+
   const chatResizeRef = React.useRef<{
     dir: string;
     startX: number;
     startY: number;
     startWidth: number;
     startHeight: number;
-    startRight: number;
-    startBottom: number;
+    startPosX: number;
+    startPosY: number;
   } | null>(null);
 
   const clampChatBox = React.useCallback(
-    (next: { width: number; height: number; right: number; bottom: number }) => {
+    (next: { width: number; height: number; x: number; y: number }) => {
       if (typeof window === "undefined") return next;
-      const minW = 320;
-      const maxW = Math.max(minW, Math.floor(window.innerWidth * 0.9));
-      const minH = 400;
+      const minW = Math.min(420, window.innerWidth - 16);
+      const maxW = Math.max(minW, Math.floor(window.innerWidth * 0.92));
+      const minH = Math.min(580, window.innerHeight - 16);
       const maxH = Math.max(minH, Math.floor(window.innerHeight * 0.88));
       const width = Math.min(maxW, Math.max(minW, next.width));
       const height = Math.min(maxH, Math.max(minH, next.height));
-      const maxRight = Math.max(8, window.innerWidth - width - 8);
-      const maxBottom = Math.max(8, window.innerHeight - height - 8);
-      const right = Math.min(maxRight, Math.max(8, next.right));
-      const bottom = Math.min(maxBottom, Math.max(8, next.bottom));
-      return { width, height, right, bottom };
+      const maxX = Math.max(8, window.innerWidth - width - 8);
+      const maxY = Math.max(8, window.innerHeight - height - 8);
+      const x = Math.min(maxX, Math.max(8, next.x));
+      const y = Math.min(maxY, Math.max(8, next.y));
+      return { width, height, x, y };
     },
     [],
   );
@@ -1819,45 +1932,47 @@ export default function Dashboard({
         startY: e.clientY,
         startWidth: chatBox.width,
         startHeight: chatBox.height,
-        startRight: chatBox.right,
-        startBottom: chatBox.bottom,
+        startPosX: chatBox.x,
+        startPosY: chatBox.y,
       };
       const onPointerMove = (ev: PointerEvent) => {
         const state = chatResizeRef.current;
         if (!state) return;
         const dx = ev.clientX - state.startX;
         const dy = ev.clientY - state.startY;
-        const minW = 320;
-        const maxW = Math.max(minW, Math.floor(window.innerWidth * 0.9));
-        const minH = 400;
+        const minW = Math.min(420, window.innerWidth - 16);
+        const maxW = Math.max(minW, Math.floor(window.innerWidth * 0.92));
+        const minH = Math.min(580, window.innerHeight - 16);
         const maxH = Math.max(minH, Math.floor(window.innerHeight * 0.88));
 
         let nextW = state.startWidth;
         let nextH = state.startHeight;
-        let nextR = state.startRight;
-        let nextB = state.startBottom;
+        let nextX = state.startPosX;
+        let nextY = state.startPosY;
 
         if (state.dir.includes("w")) {
-          const maxGrowW = Math.min(maxW, window.innerWidth - state.startRight - 8);
+          const rightEdge = state.startPosX + state.startWidth;
+          const maxGrowW = Math.min(maxW, rightEdge - 8);
           nextW = Math.min(maxGrowW, Math.max(minW, state.startWidth - dx));
+          nextX = rightEdge - nextW;
         }
         if (state.dir.includes("e")) {
-          const maxGrowE = Math.min(maxW, state.startWidth + state.startRight - 8);
+          const maxGrowE = Math.min(maxW, window.innerWidth - state.startPosX - 8);
           nextW = Math.min(maxGrowE, Math.max(minW, state.startWidth + dx));
-          nextR = state.startRight - (nextW - state.startWidth);
         }
         if (state.dir.includes("n")) {
-          const maxGrowN = Math.min(maxH, window.innerHeight - state.startBottom - 8);
+          const bottomEdge = state.startPosY + state.startHeight;
+          const maxGrowN = Math.min(maxH, bottomEdge - 8);
           nextH = Math.min(maxGrowN, Math.max(minH, state.startHeight - dy));
+          nextY = bottomEdge - nextH;
         }
         if (state.dir.includes("s")) {
-          const maxGrowS = Math.min(maxH, state.startHeight + state.startBottom - 8);
+          const maxGrowS = Math.min(maxH, window.innerHeight - state.startPosY - 8);
           nextH = Math.min(maxGrowS, Math.max(minH, state.startHeight + dy));
-          nextB = state.startBottom - (nextH - state.startHeight);
         }
 
         setChatBox(
-          clampChatBox({ width: nextW, height: nextH, right: nextR, bottom: nextB }),
+          clampChatBox({ width: nextW, height: nextH, x: nextX, y: nextY }),
         );
       };
       const onPointerUp = () => {
@@ -1876,8 +1991,8 @@ export default function Dashboard({
   const chatDragRef = React.useRef<{
     startX: number;
     startY: number;
-    startRight: number;
-    startBottom: number;
+    startPosX: number;
+    startPosY: number;
   } | null>(null);
 
   const startChatDrag = React.useCallback(
@@ -1897,22 +2012,22 @@ export default function Dashboard({
       chatDragRef.current = {
         startX: e.clientX,
         startY: e.clientY,
-        startRight: chatBox.right,
-        startBottom: chatBox.bottom,
+        startPosX: chatBox.x,
+        startPosY: chatBox.y,
       };
       const onPointerMove = (ev: PointerEvent) => {
         const state = chatDragRef.current;
         if (!state) return;
         const dx = ev.clientX - state.startX;
         const dy = ev.clientY - state.startY;
-        const nextRight = state.startRight - dx;
-        const nextBottom = state.startBottom - dy;
+        const nextX = state.startPosX + dx;
+        const nextY = state.startPosY + dy;
         setChatBox((prev) =>
           clampChatBox({
             width: prev.width,
             height: prev.height,
-            right: nextRight,
-            bottom: nextBottom,
+            x: nextX,
+            y: nextY,
           }),
         );
       };
@@ -1926,7 +2041,7 @@ export default function Dashboard({
       window.addEventListener("pointerup", onPointerUp);
       window.addEventListener("pointercancel", onPointerUp);
     },
-    [chatBox.right, chatBox.bottom, clampChatBox],
+    [chatBox.x, chatBox.y, clampChatBox],
   );
 
   const savingsPockets = React.useMemo(() => {
@@ -2763,6 +2878,30 @@ export default function Dashboard({
         throw new Error(data?.error || t("Gagal mengeksekusi aksi massal.", "Bulk action failed."));
       }
 
+      const applied = data?.appliedFlags || targetBulk.payload || {};
+      if (applied.deleteTransactions) {
+        setTransactions([]);
+      }
+      if (applied.deleteDebts) {
+        setDebts([]);
+        saveLocalDebts(userEmail, []);
+      }
+      if (applied.deleteGoals) {
+        setWishlist([]);
+        setTargetImpian([]);
+      }
+      if (applied.resetBudgets) {
+        setBudgetsData([]);
+        try {
+          localStorage.removeItem("mooduit_active_budget_plan");
+        } catch {}
+      }
+      if (applied.deletePockets) {
+        try {
+          localStorage.setItem("pockets_initialized", "true");
+        } catch {}
+      }
+
       await syncAfterAiMutation();
       setMessages((prev) =>
         prev.map((m, mi) =>
@@ -2862,6 +3001,216 @@ export default function Dashboard({
                 ...m,
                 pendingBulkActions: m.pendingBulkActions.map((b, bi) =>
                   bi === bulkIdx ? { ...b, isUndoing: false } : b,
+                ),
+              },
+        ),
+      );
+    }
+  };
+
+  const handleConfirmApprovalAction = async (
+    msgIdx: number,
+    apprIdx: number,
+    approve: boolean,
+  ) => {
+    const targetMsg = messages[msgIdx];
+    const targetAppr = targetMsg?.pendingApprovals?.[apprIdx];
+    if (!targetAppr || targetAppr.status !== "pending" || targetAppr.isProcessing) return;
+
+    if (!approve) {
+      setMessages((prev) =>
+        prev.map((m, mi) =>
+          mi !== msgIdx || !m.pendingApprovals
+            ? m
+            : {
+                ...m,
+                pendingApprovals: m.pendingApprovals.map((a, ai) =>
+                  ai === apprIdx ? { ...a, status: "cancelled" } : a,
+                ),
+              },
+        ),
+      );
+      toast(t("Perubahan dibatalkan.", "Change cancelled."));
+      return;
+    }
+
+    const userEmail = localStorage.getItem("userEmail") || "";
+    if (!userEmail) {
+      toast.error(t("Silakan login ulang untuk melanjutkan.", "Please re-login to continue."));
+      return;
+    }
+
+    setMessages((prev) =>
+      prev.map((m, mi) =>
+        mi !== msgIdx || !m.pendingApprovals
+          ? m
+          : {
+              ...m,
+              pendingApprovals: m.pendingApprovals.map((a, ai) =>
+                ai === apprIdx ? { ...a, isProcessing: true } : a,
+              ),
+            },
+      ),
+    );
+
+    try {
+      const res = await fetch("/api/ai/execute-approved-action", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          user_email: userEmail,
+          toolName: targetAppr.toolName,
+          args: targetAppr.args,
+          callId: targetAppr.callId,
+          language,
+          clientLocalDate: getDeviceLocalDate(),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.error || t("Gagal menjalankan aksi yang disetujui.", "Failed to apply approved action."));
+      }
+
+      const applied = data?.appliedFlags || null;
+      if (applied?.deleteTransactions) {
+        setTransactions([]);
+      }
+      if (applied?.deleteDebts) {
+        setDebts([]);
+        saveLocalDebts(userEmail, []);
+      }
+      if (applied?.deleteGoals) {
+        setWishlist([]);
+        setTargetImpian([]);
+      }
+      if (applied?.resetBudgets) {
+        setBudgetsData([]);
+        try {
+          localStorage.removeItem("mooduit_active_budget_plan");
+        } catch {}
+      }
+      if (applied?.deletePockets) {
+        try {
+          localStorage.setItem("pockets_initialized", "true");
+        } catch {}
+      }
+
+      await syncAfterAiMutation();
+
+      const added = Array.isArray(data?.executedActions)
+        ? data.executedActions.find((act: any) => act.action === "add" && act.transaction)
+        : null;
+      if (added && typeof window !== "undefined" && (window as any).triggerTransactionSuccess) {
+        (window as any).triggerTransactionSuccess(
+          added.streakInfo?.streakCount,
+          added.streakInfo?.streakIncreasedToday,
+          {
+            type: added.transaction.jenis === "pemasukan" ? "income" : "expense",
+            amount: added.transaction.nominal,
+            category: added.transaction.kategori,
+          },
+        );
+      }
+
+      setMessages((prev) =>
+        prev.map((m, mi) =>
+          mi !== msgIdx || !m.pendingApprovals
+            ? m
+            : {
+                ...m,
+                pendingApprovals: m.pendingApprovals.map((a, ai) =>
+                  ai === apprIdx
+                    ? {
+                        ...a,
+                        isProcessing: false,
+                        status: "approved",
+                        snapshotId: data.snapshotId,
+                        summary: data.followUpReply || data.summary,
+                      }
+                    : a,
+                ),
+              },
+        ),
+      );
+      toast.success(data.summary || t("Perubahan disetujui dan dijalankan!", "Change approved and applied!"));
+    } catch (err: any) {
+      toast.error(err?.message || t("Gagal menerapkan perubahan.", "Failed to apply change."));
+      setMessages((prev) =>
+        prev.map((m, mi) =>
+          mi !== msgIdx || !m.pendingApprovals
+            ? m
+            : {
+                ...m,
+                pendingApprovals: m.pendingApprovals.map((a, ai) =>
+                  ai === apprIdx ? { ...a, isProcessing: false } : a,
+                ),
+              },
+        ),
+      );
+    }
+  };
+
+  const handleUndoApprovalAction = async (msgIdx: number, apprIdx: number) => {
+    const targetMsg = messages[msgIdx];
+    const targetAppr = targetMsg?.pendingApprovals?.[apprIdx];
+    if (!targetAppr || !targetAppr.snapshotId || targetAppr.undone || targetAppr.isUndoing) return;
+
+    const userEmail = localStorage.getItem("userEmail") || "";
+    if (!userEmail) {
+      toast.error(t("Silakan login ulang untuk melakukan Undo.", "Please re-login to undo."));
+      return;
+    }
+
+    setMessages((prev) =>
+      prev.map((m, mi) =>
+        mi !== msgIdx || !m.pendingApprovals
+          ? m
+          : {
+              ...m,
+              pendingApprovals: m.pendingApprovals.map((a, ai) =>
+                ai === apprIdx ? { ...a, isUndoing: true } : a,
+              ),
+            },
+      ),
+    );
+
+    try {
+      const res = await fetch("/api/ai/restore-snapshot", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ user_email: userEmail, snapshotId: targetAppr.snapshotId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.error || t("Gagal memulihkan snapshot.", "Failed to restore snapshot."));
+      }
+
+      await syncAfterAiMutation();
+      setMessages((prev) =>
+        prev.map((m, mi) =>
+          mi !== msgIdx || !m.pendingApprovals
+            ? m
+            : {
+                ...m,
+                pendingApprovals: m.pendingApprovals.map((a, ai) =>
+                  ai === apprIdx ? { ...a, isUndoing: false, undone: true } : a,
+                ),
+              },
+        ),
+      );
+      toast.success(t("Perubahan berhasil dibatalkan (Undo)!", "Change undone successfully!"));
+    } catch (err: any) {
+      toast.error(err?.message || t("Gagal melakukan Undo.", "Undo failed."));
+      setMessages((prev) =>
+        prev.map((m, mi) =>
+          mi !== msgIdx || !m.pendingApprovals
+            ? m
+            : {
+                ...m,
+                pendingApprovals: m.pendingApprovals.map((a, ai) =>
+                  ai === apprIdx ? { ...a, isUndoing: false } : a,
                 ),
               },
         ),
@@ -2983,6 +3332,7 @@ export default function Dashboard({
     let executedActions: ExecutedActionItem[] = [];
     let pendingDeletes: PendingDeleteItem[] = [];
     let pendingBulkActions: PendingBulkActionItem[] = [];
+    let pendingApprovals: PendingApprovalItem[] = [];
     let lastError = "";
 
     while (attempts < maxAttempts) {
@@ -3047,6 +3397,22 @@ export default function Dashboard({
               title: String(b.title || t("Konfirmasi Reset Massal?", "Confirm Bulk Reset?")),
               description: String(b.description || ""),
               payload: b.payload || {},
+              status: "pending" as const,
+              isProcessing: false,
+              undone: false,
+              isUndoing: false,
+            }))
+          : [];
+        pendingApprovals = Array.isArray(data?.pendingApprovals)
+          ? data.pendingApprovals.map((a: any) => ({
+              id: a.id || `appr_${Date.now()}`,
+              callId: a.callId,
+              toolName: a.toolName,
+              args: a.args || {},
+              title: String(a.title || t("Konfirmasi Perubahan", "Confirm Change")),
+              description: String(a.description || ""),
+              details: Array.isArray(a.details) ? a.details : [],
+              isDestructive: Boolean(a.isDestructive),
               status: "pending" as const,
               isProcessing: false,
               undone: false,
@@ -3132,7 +3498,9 @@ export default function Dashboard({
 
       const finalText =
         replyText ||
-        (pendingBulkActions.length > 0
+        (pendingApprovals.length > 0
+          ? t("Silakan periksa dan tekan tombol Setujui pada kartu berikut:", "Please review and tap Setujui below:")
+          : pendingBulkActions.length > 0
           ? t("Silakan konfirmasi aksi reset/hapus massal pada kartu berikut:", "Please confirm the bulk reset action below:")
           : pendingDeletes.length > 0
           ? t("Silakan konfirmasi penghapusan transaksi di kartu berikut:", "Please confirm transaction deletion below:")
@@ -3147,6 +3515,7 @@ export default function Dashboard({
             executedActions,
             pendingDeletes,
             pendingBulkActions,
+            pendingApprovals,
           },
         ];
         if (wasVoiceInput) {
@@ -3158,9 +3527,31 @@ export default function Dashboard({
         return next;
       });
     } else {
-      const errorBubble = lastError || t("Gagal menghubungi AI Advisor. Silakan coba lagi.", "Failed to reach AI Advisor. Please try again.");
-      toast.error(errorBubble);
-      setMessages((prev) => [...prev, { text: `⚠️ ${errorBubble}`, isAi: true }]);
+      let hybridRecovered = false;
+      try {
+        const hybridRes = await callGeminiHybrid({
+          contents: updatedMessages.map((m) => ({
+            type: m.isAi ? "model_output" : "user_input",
+            content: [{ type: "text", text: String(m.text || "") }],
+          })),
+          systemInstruction:
+            language === "en"
+              ? "You are MOODUIT AI Advisor, a concise personal finance assistant. Answer directly in English without fabricating user transaction data."
+              : "Kamu adalah MOODUIT AI Advisor, asisten keuangan pribadi yang ringkas. Jawab langsung dalam Bahasa Indonesia tanpa mengarang data transaksi pengguna.",
+          model: "gemini-2.5-flash",
+        });
+        if (hybridRes.text) {
+          hybridRecovered = true;
+          setMessages((prev) => [...prev, { text: hybridRes.text, isAi: true }]);
+        }
+      } catch (hybridErr) {
+        console.warn("[MOODUIT AI Advisor] Hybrid fallback failed:", hybridErr);
+      }
+      if (!hybridRecovered) {
+        const errorBubble = lastError || t("Gagal menghubungi AI Advisor. Silakan coba lagi.", "Failed to reach AI Advisor. Please try again.");
+        toast.error(errorBubble);
+        setMessages((prev) => [...prev, { text: `⚠️ ${errorBubble}`, isAi: true }]);
+      }
     }
 
     setIsTyping(false);
@@ -3288,6 +3679,34 @@ export default function Dashboard({
           </p>
         )}
       </header>
+
+      {/* WARM BIRTHDAY GREETING BANNER ON BERANDA */}
+      {(isDobMatchingLocalToday(userDob) || isUserBirthdayToday(userDob)) && (
+        <motion.section
+          initial={{ opacity: 0, y: -8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="mb-4 rounded-2xl border border-[#B9AB8C]/60 bg-gradient-to-r from-[#112F58] to-[#0A192F] p-4 text-white shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+        >
+          <div className="min-w-0">
+            <p className="text-sm sm:text-base font-extrabold text-[#E5D7B8] m-0">
+              {t(`Selamat Ulang Tahun, ${userName || "Sobat"}!`, `Happy Birthday, ${userName || "Friend"}!`)}
+            </p>
+            <p className="text-xs sm:text-sm text-slate-200 mt-1 mb-0">
+              {t(
+                "Semoga hari ini penuh kebahagiaan, kesehatan, dan seluruh target finansialmu makin dekat tercapai.",
+                "Wishing you joy, good health, and great progress toward all your financial goals this year.",
+              )}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowBirthdayModal(true)}
+            className="px-4 py-2 rounded-xl bg-[#B9AB8C] hover:bg-[#cbbd9f] text-[#0A192F] font-bold text-xs sm:text-sm border-0 cursor-pointer shrink-0 transition-colors"
+          >
+            {t("Buka Kado Ulang Tahun", "Open Birthday Gift")}
+          </button>
+        </motion.section>
+      )}
 
       {/* SECTION DOMPET AKTIF (Menggantikan Banner Pesan Hari Ini) */}
       <motion.section
@@ -4241,15 +4660,15 @@ export default function Dashboard({
                 : {
                     width: `${chatBox.width}px`,
                     height: `${chatBox.height}px`,
-                    right: `${chatBox.right}px`,
-                    bottom: `${chatBox.bottom}px`,
-                    minWidth: "320px",
-                    maxWidth: "90vw",
-                    minHeight: "400px",
+                    minWidth: "420px",
+                    minHeight: "580px",
+                    maxWidth: "92vw",
                     maxHeight: "88vh",
+                    left: `${chatBox.x}px`,
+                    top: `${chatBox.y}px`,
                   }
             }
-            className="fixed inset-0 md:inset-auto w-full h-[100dvh] max-h-[100dvh] bg-white dark:bg-slate-900 md:rounded-3xl shadow-2xl md:border border-[#CBD5E1] dark:border-slate-700 z-[99999]"
+            className="fixed inset-0 md:inset-auto w-full md:w-auto h-[100dvh] md:h-auto max-h-[100dvh] md:max-h-none flex flex-col overflow-hidden bg-white dark:bg-slate-900 md:rounded-3xl shadow-2xl md:border border-[#CBD5E1] dark:border-slate-700 z-[99999]"
           >
             {/* 8 invisible resize handles (desktop md: and above, 6px thin edges) */}
             <div data-no-drag="true" onPointerDown={startChatResize("n")} className="hidden md:block absolute -top-[3px] left-3 right-3 h-[6px] cursor-n-resize touch-none z-20" />
@@ -4271,10 +4690,10 @@ export default function Dashboard({
               onPointerDown={startChatDrag}
               className="bg-[#112F58] p-4 flex justify-between items-center text-white shrink-0 mooduit-chat-header md:cursor-grab md:active:cursor-grabbing md:select-none"
             >
-              <div className="flex items-center gap-2 min-w-0">
-                <h3 className="font-bold flex items-center gap-2 mb-0 text-base sm:text-lg text-white truncate">
+              <div className="flex items-center gap-2 shrink-0">
+                <h3 className="font-bold flex items-center gap-2 mb-0 text-base sm:text-lg text-white whitespace-nowrap">
                   <Sparkles size={20} className="text-[#B9AB8C] shrink-0" />
-                  <span className="truncate">MOODUIT AI Advisor</span>
+                  <span className="whitespace-nowrap">MOODUIT AI Advisor</span>
                 </h3>
               </div>
               <button 
@@ -4297,7 +4716,7 @@ export default function Dashboard({
             <div 
               ref={chatScrollRef}
               data-no-drag="true"
-              className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain p-4 flex flex-col gap-3 bg-slate-100 dark:bg-slate-950 cursor-auto select-text"
+              className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain p-3.5 flex flex-col space-y-3 bg-slate-100 dark:bg-slate-950 cursor-auto select-text"
             >
               {messages.map((msg, i) => (
                 <motion.div
@@ -4306,8 +4725,8 @@ export default function Dashboard({
                   animate={{ opacity: 1, x: 0 }}
                   className={
                     msg.isAi
-                      ? "w-full max-w-full min-w-0 box-border overflow-hidden bg-white border border-slate-200 rounded-2xl rounded-tl-sm p-3.5 shadow-sm text-[#0F172A] dark:bg-slate-800 dark:border-slate-700 dark:text-slate-100 self-start"
-                      : "max-w-[92%] min-w-0 box-border overflow-hidden bg-[#112F58] border border-[#112F58] rounded-2xl rounded-tr-sm p-3.5 shadow-sm text-white self-end"
+                      ? "mr-auto w-full max-w-[92%] min-w-0 shrink-0 h-auto max-h-none overflow-visible box-border bg-white border border-slate-200 p-3.5 shadow-sm text-[#0F172A] dark:bg-slate-800 dark:border-slate-700 dark:text-slate-100 break-words"
+                      : "ml-auto max-w-[82%] min-w-0 shrink-0 h-auto max-h-none overflow-visible box-border bg-[#112F58] border border-[#112F58] px-3.5 py-2.5 shadow-sm text-white text-sm leading-relaxed break-words"
                   }
                   style={{
                     borderRadius: msg.isAi ? "4px 16px 16px 16px" : "16px 4px 16px 16px",
@@ -4341,8 +4760,8 @@ export default function Dashboard({
                   <div
                     className={
                       msg.isAi
-                        ? "text-sm leading-relaxed text-[#0F172A] dark:text-slate-100 space-y-1.5 mb-0"
-                        : "text-sm leading-relaxed text-white space-y-1.5 mb-0"
+                        ? "text-sm leading-relaxed text-[#0F172A] dark:text-slate-100 space-y-1.5 mb-0 break-words overflow-visible h-auto max-h-none"
+                        : "text-sm leading-relaxed text-white space-y-1.5 mb-0 break-words overflow-visible h-auto max-h-none"
                     }
                     dangerouslySetInnerHTML={renderMarkdown(msg.text, msg.isAi)}
                   />
@@ -4457,11 +4876,11 @@ export default function Dashboard({
                         return (
                           <div
                             key={cardKey}
-                            className={`bg-slate-50 border border-slate-200 border-l-4 overflow-hidden ${
+                            className={`bg-slate-50 border border-slate-200 border-l-4 shrink-0 h-auto max-h-none overflow-visible break-words ${
                               act.undone
                                 ? "border-l-slate-400 dark:border-l-slate-500 opacity-80"
                                 : "border-l-[#112F58] dark:border-l-[#B9AB8C]"
-                            } rounded-xl p-3 mt-2.5 dark:bg-slate-900/80 dark:border-slate-700 font-sans`}
+                            } p-3 mt-2.5 dark:bg-slate-900/80 dark:border-slate-700 font-sans`}
                             style={{ borderRadius: "12px" }}
                           >
                             <div className="flex items-start justify-between gap-2">
@@ -4469,16 +4888,16 @@ export default function Dashboard({
                                 <span className="inline-block bg-[#112F58] dark:bg-[#B9AB8C] text-white dark:text-[#0A192F] text-[10px] font-semibold px-2 py-0.5 rounded-full">
                                   {badgeText}
                                 </span>
-                                <div className="text-xs font-semibold text-[#112F58] dark:text-white leading-snug mt-1">
+                                <div className="text-xs font-semibold text-[#112F58] dark:text-white leading-snug mt-1 break-words">
                                   {titleText}
                                 </div>
                                 {detailText && (
-                                  <div className={`text-xs text-slate-600 dark:text-slate-300 mt-0.5 tabular-nums font-medium ${act.undone ? "line-through" : ""}`}>
+                                  <div className={`text-xs text-slate-600 dark:text-slate-300 mt-0.5 tabular-nums font-medium break-words ${act.undone ? "line-through" : ""}`}>
                                     {detailText}
                                   </div>
                                 )}
                                 {subDetailText && (
-                                  <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                                  <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 break-words">
                                     {subDetailText}
                                   </div>
                                 )}
@@ -4513,13 +4932,13 @@ export default function Dashboard({
                         return (
                           <div
                             key={`${tx?.id || delIdx}_${delIdx}`}
-                            className={`bg-slate-50 border border-slate-200 border-l-4 overflow-hidden ${
+                            className={`bg-slate-50 border border-slate-200 border-l-4 shrink-0 h-auto max-h-none overflow-visible break-words ${
                               isConfirmed
                                 ? "border-l-[#112F58] dark:border-l-[#B9AB8C]"
                                 : isCancelled
                                 ? "border-l-slate-400 dark:border-l-slate-500 opacity-80"
                                 : "border-l-[#B9AB8C] dark:border-l-[#B9AB8C]"
-                            } rounded-xl p-3 mt-2.5 dark:bg-slate-900/80 dark:border-slate-700 font-sans`}
+                            } p-3 mt-2.5 dark:bg-slate-900/80 dark:border-slate-700 font-sans`}
                             style={{ borderRadius: "12px" }}
                           >
                             <div className="flex items-start justify-between gap-2">
@@ -4531,17 +4950,17 @@ export default function Dashboard({
                                     ? t("Dibatalkan", "Cancelled")
                                     : t("Konfirmasi", "Confirm")}
                                 </span>
-                                <div className="text-xs font-semibold text-[#112F58] dark:text-white mt-1 leading-snug">
+                                <div className="text-xs font-semibold text-[#112F58] dark:text-white mt-1 leading-snug break-words">
                                   {isConfirmed
                                     ? t("Transaksi Dihapus", "Transaction Deleted")
                                     : isCancelled
                                     ? t("Penghapusan Dibatalkan", "Deletion Cancelled")
                                     : t("Konfirmasi Hapus Transaksi?", "Confirm Delete Transaction?")}
                                 </div>
-                                <div className="text-xs text-slate-600 dark:text-slate-300 mt-0.5 tabular-nums font-medium">
+                                <div className="text-xs text-slate-600 dark:text-slate-300 mt-0.5 tabular-nums font-medium break-words">
                                   {tx?.catatan || tx?.kategori} • {isIncome ? "+" : "-"} Rp {Number(tx?.nominal || 0).toLocaleString("id-ID")}
                                 </div>
-                                <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                                <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 break-words">
                                   {tx?.kategori} • {tx?.tanggal}
                                 </div>
                               </div>
@@ -4553,7 +4972,7 @@ export default function Dashboard({
                                   type="button"
                                   disabled={delItem.isProcessing}
                                   onClick={() => handleConfirmDeleteAction(i, delIdx, true)}
-                                  className="w-full min-w-0 text-xs font-semibold py-2 px-2.5 bg-[#112F58] hover:bg-[#0A192F] text-white rounded-lg border-0 cursor-pointer disabled:opacity-60 transition-colors truncate"
+                                  className="w-full min-w-0 text-xs font-semibold py-2 px-2.5 bg-[#112F58] hover:bg-[#0A192F] text-white border-0 cursor-pointer disabled:opacity-60 transition-colors break-words"
                                   style={{ borderRadius: "8px" }}
                                 >
                                   {delItem.isProcessing
@@ -4564,7 +4983,122 @@ export default function Dashboard({
                                   type="button"
                                   disabled={delItem.isProcessing}
                                   onClick={() => handleConfirmDeleteAction(i, delIdx, false)}
-                                  className="w-full min-w-0 text-xs font-semibold py-2 px-2.5 bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:border-slate-600 dark:text-slate-200 rounded-lg cursor-pointer disabled:opacity-60 transition-colors truncate"
+                                  className="w-full min-w-0 text-xs font-semibold py-2 px-2.5 bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:border-slate-600 dark:text-slate-200 cursor-pointer disabled:opacity-60 transition-colors break-words"
+                                  style={{ borderRadius: "8px" }}
+                                >
+                                  {t("Batal", "Cancel")}
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* KARTU PERSETUJUAN PERUBAHAN AI (APPROVAL GATE: SETUJUI / BATAL + UNDO) */}
+                  {msg.pendingApprovals && msg.pendingApprovals.length > 0 && (
+                    <div className="flex flex-col">
+                      {msg.pendingApprovals.map((appr, apprIdx) => {
+                        if (appr.status === "approved") {
+                          return (
+                            <div
+                              key={`${appr.id}_${apprIdx}`}
+                              className={`bg-slate-50 border border-slate-200 border-l-4 shrink-0 h-auto max-h-none overflow-visible break-words ${
+                                appr.undone
+                                  ? "border-l-slate-400 dark:border-l-slate-500 opacity-80"
+                                  : "border-l-[#112F58] dark:border-l-[#B9AB8C]"
+                              } p-3 mt-2.5 dark:bg-slate-900/80 dark:border-slate-700 font-sans`}
+                              style={{ borderRadius: "12px" }}
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0 flex-1">
+                                  <span className="inline-block bg-[#112F58] dark:bg-[#B9AB8C] text-white dark:text-[#0A192F] text-[10px] font-semibold px-2 py-0.5 rounded-full">
+                                    {appr.undone ? t("Dipulihkan", "Undone") : t("Disetujui", "Approved")}
+                                  </span>
+                                  <div className="text-xs font-semibold text-[#112F58] dark:text-white leading-snug mt-1 break-words">
+                                    {appr.title}
+                                  </div>
+                                  <div className={`text-xs text-slate-600 dark:text-slate-300 mt-0.5 break-words ${appr.undone ? "line-through" : ""}`}>
+                                    {appr.summary || appr.description}
+                                  </div>
+                                </div>
+                                {!appr.undone && appr.snapshotId && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleUndoApprovalAction(i, apprIdx)}
+                                    disabled={appr.isUndoing}
+                                    className="bg-[#B9AB8C] hover:bg-[#A69776] text-[#0A192F] text-xs font-semibold px-2.5 py-1 rounded-lg border-0 cursor-pointer inline-flex items-center gap-1 shrink-0 transition-colors"
+                                    style={{ borderRadius: "8px" }}
+                                  >
+                                    <RotateCcw size={12} />
+                                    {appr.isUndoing ? t("Memulihkan...", "Restoring...") : "Undo"}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        }
+
+                        const isCancelled = appr.status === "cancelled";
+                        return (
+                          <div
+                            key={`${appr.id}_${apprIdx}`}
+                            className={`bg-slate-50 border border-slate-200 border-l-4 shrink-0 h-auto max-h-none overflow-visible break-words ${
+                              isCancelled
+                                ? "border-l-slate-400 dark:border-l-slate-500 opacity-80"
+                                : appr.isDestructive
+                                ? "border-l-red-500"
+                                : "border-l-[#B9AB8C]"
+                            } p-3 mt-2.5 dark:bg-slate-900/80 dark:border-slate-700 font-sans`}
+                            style={{ borderRadius: "12px" }}
+                          >
+                            <div className="min-w-0">
+                              <span className={`inline-block text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                                isCancelled
+                                  ? "bg-slate-300 text-slate-700 dark:bg-slate-700 dark:text-slate-200"
+                                  : appr.isDestructive
+                                  ? "bg-red-600 text-white"
+                                  : "bg-[#112F58] dark:bg-[#B9AB8C] text-white dark:text-[#0A192F]"
+                              }`}>
+                                {isCancelled
+                                  ? t("Dibatalkan", "Cancelled")
+                                  : t("Persetujuan Perubahan", "Approval Required")}
+                              </span>
+                              <div className="text-xs font-semibold text-[#112F58] dark:text-white mt-1 leading-snug break-words">
+                                {appr.title}
+                              </div>
+                              <div className="text-xs text-slate-600 dark:text-slate-300 mt-0.5 break-words">
+                                {appr.description}
+                              </div>
+                              {appr.details && appr.details.length > 0 && (
+                                <div className="mt-2 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 divide-y divide-slate-100 dark:divide-slate-700">
+                                  {appr.details.map((d, di) => (
+                                    <div key={di} className="flex items-start justify-between gap-2 px-2.5 py-1.5 text-[11px]">
+                                      <span className="text-slate-500 dark:text-slate-400 shrink-0">{d.label}</span>
+                                      <span className="font-semibold text-[#0A192F] dark:text-white text-right break-words">{d.value}</span>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+
+                            {appr.status === "pending" && (
+                              <div className="grid grid-cols-2 gap-2 w-full mt-3">
+                                <button
+                                  type="button"
+                                  disabled={appr.isProcessing}
+                                  onClick={() => handleConfirmApprovalAction(i, apprIdx, true)}
+                                  className="w-full min-w-0 text-xs font-semibold py-2 px-2.5 bg-[#112F58] hover:bg-[#0A192F] text-white border-0 cursor-pointer disabled:opacity-60 transition-colors break-words"
+                                  style={{ borderRadius: "8px" }}
+                                >
+                                  {appr.isProcessing ? t("Memproses...", "Processing...") : t("Setujui", "Approve")}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={appr.isProcessing}
+                                  onClick={() => handleConfirmApprovalAction(i, apprIdx, false)}
+                                  className="w-full min-w-0 text-xs font-semibold py-2 px-2.5 bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:border-slate-600 dark:text-slate-200 cursor-pointer disabled:opacity-60 transition-colors break-words"
                                   style={{ borderRadius: "8px" }}
                                 >
                                   {t("Batal", "Cancel")}
@@ -4585,11 +5119,11 @@ export default function Dashboard({
                           return (
                             <div
                               key={`${bulk.id || bulkIdx}_${bulkIdx}`}
-                              className={`bg-slate-50 border border-slate-200 border-l-4 overflow-hidden ${
+                              className={`bg-slate-50 border border-slate-200 border-l-4 shrink-0 h-auto max-h-none overflow-visible break-words ${
                                 bulk.undone
                                   ? "border-l-slate-400 dark:border-l-slate-500 opacity-80"
                                   : "border-l-[#112F58] dark:border-l-[#B9AB8C]"
-                              } rounded-xl p-3 mt-2.5 dark:bg-slate-900/80 dark:border-slate-700 font-sans`}
+                              } p-3 mt-2.5 dark:bg-slate-900/80 dark:border-slate-700 font-sans`}
                               style={{ borderRadius: "12px" }}
                             >
                               <div className="flex items-start justify-between gap-2">
@@ -4597,12 +5131,12 @@ export default function Dashboard({
                                   <span className="inline-block bg-[#112F58] dark:bg-[#B9AB8C] text-white dark:text-[#0A192F] text-[10px] font-semibold px-2 py-0.5 rounded-full">
                                     {bulk.undone ? t("Dipulihkan", "Restored") : t("Selesai", "Completed")}
                                   </span>
-                                  <div className="text-xs font-semibold text-[#112F58] dark:text-white leading-snug mt-1">
+                                  <div className="text-xs font-semibold text-[#112F58] dark:text-white leading-snug mt-1 break-words">
                                     {bulk.undone
                                       ? t("Data Berhasil Dipulihkan (Undo)", "Data Restored (Undo)")
                                       : t("Reset & Hapus Massal Selesai", "Bulk Reset Completed")}
                                   </div>
-                                  <div className={`text-xs text-slate-600 dark:text-slate-300 mt-0.5 ${bulk.undone ? "line-through" : ""}`}>
+                                  <div className={`text-xs text-slate-600 dark:text-slate-300 mt-0.5 break-words ${bulk.undone ? "line-through" : ""}`}>
                                     {bulk.summary || bulk.description}
                                   </div>
                                 </div>
@@ -4627,23 +5161,23 @@ export default function Dashboard({
                         return (
                           <div
                             key={`${bulk.id || bulkIdx}_${bulkIdx}`}
-                            className={`bg-slate-50 border border-slate-200 border-l-4 overflow-hidden ${
+                            className={`bg-slate-50 border border-slate-200 border-l-4 shrink-0 h-auto max-h-none overflow-visible break-words ${
                               isCancelled
                                 ? "border-l-slate-400 dark:border-l-slate-500 opacity-80"
                                 : "border-l-[#B9AB8C] dark:border-l-[#B9AB8C]"
-                            } rounded-xl p-3 mt-2.5 dark:bg-slate-900/80 dark:border-slate-700 font-sans`}
+                            } p-3 mt-2.5 dark:bg-slate-900/80 dark:border-slate-700 font-sans`}
                             style={{ borderRadius: "12px" }}
                           >
                             <div className="min-w-0">
                               <span className="inline-block bg-[#112F58] dark:bg-[#B9AB8C] text-white dark:text-[#0A192F] text-[10px] font-semibold px-2 py-0.5 rounded-full">
-                                {isCancelled ? t("Dibatalkan", "Cancelled") : t("Konfirmasi", "Confirm")}
+                                {isCancelled ? t("Dibatalkan", "Cancelled") : t("Persetujuan Perubahan", "Approval Required")}
                               </span>
-                              <div className="text-xs font-semibold text-[#112F58] dark:text-white mt-1 leading-snug">
+                              <div className="text-xs font-semibold text-[#112F58] dark:text-white mt-1 leading-snug break-words">
                                 {isCancelled
                                   ? t("Aksi Massal Dibatalkan", "Bulk Action Cancelled")
                                   : bulk.title}
                               </div>
-                              <div className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+                              <div className="text-xs text-slate-600 dark:text-slate-300 mt-0.5 break-words">
                                 {bulk.description}
                               </div>
                             </div>
@@ -4654,18 +5188,18 @@ export default function Dashboard({
                                   type="button"
                                   disabled={bulk.isProcessing}
                                   onClick={() => handleConfirmBulkAction(i, bulkIdx, true)}
-                                  className="w-full min-w-0 text-xs font-semibold py-2 px-2.5 bg-[#112F58] hover:bg-[#0A192F] text-white rounded-lg border-0 cursor-pointer disabled:opacity-60 transition-colors truncate"
+                                  className="w-full min-w-0 text-xs font-semibold py-2 px-2.5 bg-[#112F58] hover:bg-[#0A192F] text-white border-0 cursor-pointer disabled:opacity-60 transition-colors break-words"
                                   style={{ borderRadius: "8px" }}
                                 >
                                   {bulk.isProcessing
                                     ? t("Memproses...", "Processing...")
-                                    : t("Ya, Hapus Semua", "Yes, Delete All")}
+                                    : t("Setujui", "Approve")}
                                 </button>
                                 <button
                                   type="button"
                                   disabled={bulk.isProcessing}
                                   onClick={() => handleConfirmBulkAction(i, bulkIdx, false)}
-                                  className="w-full min-w-0 text-xs font-semibold py-2 px-2.5 bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:border-slate-600 dark:text-slate-200 rounded-lg cursor-pointer disabled:opacity-60 transition-colors truncate"
+                                  className="w-full min-w-0 text-xs font-semibold py-2 px-2.5 bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:border-slate-600 dark:text-slate-200 cursor-pointer disabled:opacity-60 transition-colors break-words"
                                   style={{ borderRadius: "8px" }}
                                 >
                                   {t("Batal", "Cancel")}
@@ -4681,7 +5215,7 @@ export default function Dashboard({
               ))}
               {isTyping && (
                 <div
-                  className={`p-2.5 px-3.5 rounded-2xl rounded-tl-sm shadow-sm self-start border ${darkMode ? "bg-slate-800 border-slate-700 text-white" : "bg-white border-slate-200 text-[#0A192F]"}`}
+                  className={`mr-auto shrink-0 h-auto max-h-none overflow-visible p-2.5 px-3.5 shadow-sm border ${darkMode ? "bg-slate-800 border-slate-700 text-white" : "bg-white border-slate-200 text-[#0A192F]"}`}
                   style={{ borderRadius: "4px 16px 16px 16px" }}
                 >
                   <div className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold">

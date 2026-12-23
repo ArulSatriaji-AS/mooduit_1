@@ -33,6 +33,12 @@ import {
 } from '../utils/monthlyCycle';
 import { generateBirthdayPoster } from '../utils/birthdayPoster';
 import { fetchAiBirthdayWish, sendBirthdayEmail } from '../utils/birthdayEmail';
+import {
+  getAutoNotifPrefs,
+  setAutoNotifPref,
+  NOTIF_DAILY_KEY,
+  NOTIF_BIRTHDAY_KEY,
+} from '../hooks/useAutoNotifications';
 import './Settings.css';
 
 interface SettingsProps {
@@ -44,6 +50,12 @@ interface SettingsProps {
 export default function Settings({ onLogout, monthlyResetSettings, onMonthlyResetChange }: SettingsProps) {
   const { theme, toggleTheme, language, setLanguage, t } = useThemeLanguage();
   const [notifEnabled, setNotifEnabled] = useState(true);
+  const [dailyNotifEnabled, setDailyNotifEnabled] = useState(() => getAutoNotifPrefs().dailyEnabled);
+  const [birthdayNotifEnabled, setBirthdayNotifEnabled] = useState(() => getAutoNotifPrefs().birthdayEnabled);
+  const [notifPermission, setNotifPermission] = useState<NotificationPermission | 'unsupported'>(() => {
+    if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
+    return Notification.permission;
+  });
   const [isLangOpen, setIsLangOpen] = useState(false);
   const langBtnRef = useRef<HTMLButtonElement>(null);
   const [langMenuPos, setLangMenuPos] = useState<{ top: number; right: number } | null>(null);
@@ -922,6 +934,196 @@ export default function Settings({ onLogout, monthlyResetSettings, onMonthlyRese
                       <RotateCcw size={16} className="text-[#0A192F]" />
                       <span>{t("Reset Saldo Bulan Ini", "Reset This Month's Balance")}</span>
                     </button>
+                  </div>
+                </div>
+
+                {/* NOTIFIKASI OTOMATIS (TANPA IKON DEKORATIF) */}
+                <h2 className="font-bold text-[#334155] dark:text-[#CBD5E1] text-xs sm:text-sm uppercase tracking-wider mb-3 px-2">
+                  {t("NOTIFIKASI OTOMATIS", "AUTOMATIC NOTIFICATIONS")}
+                </h2>
+                <div className="w-full card-mooduit overflow-hidden mb-4 p-0 box-border border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-800 rounded-2xl">
+                  <div className="divide-y divide-slate-200 dark:divide-slate-700">
+                    {/* Toggle 14:00 Anti-Spam */}
+                    <div className="flex items-center justify-between gap-3 p-3.5 sm:p-4">
+                      <div className="text-left min-w-0 flex-1">
+                        <span className="font-bold text-[#0A192F] dark:text-white block text-sm sm:text-base">
+                          {t("Pengingat Transaksi Siang (14:00 — Anti-Spam)", "Daily Reminder (14:00 — Anti-Spam)")}
+                        </span>
+                        <span className="text-xs sm:text-sm font-medium text-[#334155] dark:text-[#CBD5E1] block mt-0.5">
+                          {t(
+                            "Hanya mengingatkan jika belum ada transaksi tercatat hari ini (14:00–21:00).",
+                            "Only notifies if no transaction has been recorded today (14:00–21:00)."
+                          )}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={dailyNotifEnabled}
+                        onClick={() => {
+                          const next = !dailyNotifEnabled;
+                          setDailyNotifEnabled(next);
+                          setAutoNotifPref(NOTIF_DAILY_KEY, next);
+                          toast.success(
+                            next
+                              ? t("Pengingat siang 14:00 diaktifkan.", "14:00 daily reminder enabled.")
+                              : t("Pengingat siang 14:00 dinonaktifkan.", "14:00 daily reminder disabled.")
+                          );
+                        }}
+                        className="flex-shrink-0 border-0 cursor-pointer transition-colors"
+                        style={{
+                          position: 'relative',
+                          width: '3.25rem',
+                          height: '1.75rem',
+                          display: 'flex',
+                          alignItems: 'center',
+                          backgroundColor: dailyNotifEnabled ? '#112F58' : '#CBD5E1',
+                          borderRadius: '9999px',
+                          padding: '0.2rem',
+                        }}
+                      >
+                        <span
+                          style={{
+                            width: '1.3rem',
+                            height: '1.3rem',
+                            backgroundColor: '#FFFFFF',
+                            borderRadius: '9999px',
+                            boxShadow: '0 2px 4px rgba(0,0,0,0.2)',
+                            transform: dailyNotifEnabled ? 'translateX(1.5rem)' : 'translateX(0)',
+                            transition: 'transform 0.25s ease',
+                          }}
+                        />
+                      </button>
+                    </div>
+
+                    {/* Toggle 00:00 Ucapan Ulang Tahun */}
+                    <div className="flex items-center justify-between gap-3 p-3.5 sm:p-4">
+                      <div className="text-left min-w-0 flex-1">
+                        <span className="font-bold text-[#0A192F] dark:text-white block text-sm sm:text-base">
+                          {t("Ucapan Ulang Tahun (00:00 Awal Hari)", "Birthday Greeting (00:00 Start of Day)")}
+                        </span>
+                        <span className="text-xs sm:text-sm font-medium text-[#334155] dark:text-[#CBD5E1] block mt-0.5">
+                          {t(
+                            "Mengirim notifikasi & banner ucapan hangat tepat di awal hari ulang tahunmu.",
+                            "Sends a personal birthday notification & warm dashboard banner at midnight."
+                          )}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={birthdayNotifEnabled}
+                        onClick={() => {
+                          const next = !birthdayNotifEnabled;
+                          setBirthdayNotifEnabled(next);
+                          setAutoNotifPref(NOTIF_BIRTHDAY_KEY, next);
+                          toast.success(
+                            next
+                              ? t("Ucapan ulang tahun 00:00 diaktifkan.", "00:00 birthday greeting enabled.")
+                              : t("Ucapan ulang tahun 00:00 dinonaktifkan.", "00:00 birthday greeting disabled.")
+                          );
+                        }}
+                        className="flex-shrink-0 border-0 cursor-pointer transition-colors"
+                        style={{
+                          position: 'relative',
+                          width: '3.25rem',
+                          height: '1.75rem',
+                          display: 'flex',
+                          alignItems: 'center',
+                          backgroundColor: birthdayNotifEnabled ? '#112F58' : '#CBD5E1',
+                          borderRadius: '9999px',
+                          padding: '0.2rem',
+                        }}
+                      >
+                        <span
+                          style={{
+                            width: '1.3rem',
+                            height: '1.3rem',
+                            backgroundColor: '#FFFFFF',
+                            borderRadius: '9999px',
+                            boxShadow: '0 2px 4px rgba(0,0,0,0.2)',
+                            transform: birthdayNotifEnabled ? 'translateX(1.5rem)' : 'translateX(0)',
+                            transition: 'transform 0.25s ease',
+                          }}
+                        />
+                      </button>
+                    </div>
+
+                    {/* Tanggal Lahir (sinkron dengan Profil) */}
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3.5 sm:p-4">
+                      <div className="text-left min-w-0 flex-1">
+                        <label htmlFor="settings_auto_notif_dob" className="font-bold text-[#0A192F] dark:text-white block text-sm sm:text-base m-0">
+                          {t("Tanggal Lahir", "Date of Birth")}
+                        </label>
+                        <span className="text-xs sm:text-sm font-medium text-[#334155] dark:text-[#CBD5E1] block mt-0.5">
+                          {t("Digunakan untuk jadwal ucapan ulang tahun otomatis pukul 00:00.", "Used to schedule your automatic 00:00 birthday greeting.")}
+                        </span>
+                      </div>
+                      <input
+                        id="settings_auto_notif_dob"
+                        type="date"
+                        value={userDob}
+                        onChange={async (e) => {
+                          const nextDob = e.target.value;
+                          setUserDob(nextDob);
+                          try {
+                            await syncProfileAndSession(currentAvatar, userName, nextDob);
+                            toast.success(t("Tanggal lahir tersimpan.", "Date of birth saved."));
+                          } catch {
+                            toast.error(t("Gagal menyimpan tanggal lahir.", "Failed to save date of birth."));
+                          }
+                        }}
+                        className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-[#0A192F] dark:text-white text-sm font-semibold sm:w-44"
+                      />
+                    </div>
+
+                    {/* Izin Notifikasi Browser */}
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3.5 sm:p-4">
+                      <div className="text-left min-w-0 flex-1">
+                        <span className="font-bold text-[#0A192F] dark:text-white block text-sm sm:text-base">
+                          {t("Izin Notifikasi Browser", "Browser Notification Permission")}
+                        </span>
+                        <span className="text-xs sm:text-sm font-medium text-[#334155] dark:text-[#CBD5E1] block mt-0.5">
+                          {notifPermission === 'granted'
+                            ? t("Status: Diizinkan — notifikasi perangkat aktif.", "Status: Granted — device notifications active.")
+                            : notifPermission === 'denied'
+                            ? t("Status: Diblokir — pengingat tampil sebagai toast di aplikasi.", "Status: Blocked — reminders show as in-app toast.")
+                            : notifPermission === 'unsupported'
+                            ? t("Status: Tidak didukung browser — pengingat tampil di aplikasi.", "Status: Unsupported — reminders show in-app.")
+                            : t("Status: Belum diizinkan — aktifkan agar muncul di luar tab.", "Status: Not granted — enable for system alerts.")}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={notifPermission === 'unsupported'}
+                        onClick={async () => {
+                          if (typeof window === 'undefined' || !('Notification' in window)) {
+                            toast.error(t("Browser ini belum mendukung Web Notification.", "Web Notifications are not supported."));
+                            return;
+                          }
+                          try {
+                            const perm = await Notification.requestPermission();
+                            setNotifPermission(perm);
+                            if (perm === 'granted') {
+                              toast.success(t("Izin notifikasi berhasil diaktifkan!", "Notification permission granted!"));
+                            } else if (perm === 'denied') {
+                              toast(t("Izin diblokir. Pengingat tetap tampil di dalam aplikasi.", "Permission denied. Reminders will show inside the app."));
+                            }
+                          } catch {
+                            toast.error(t("Gagal meminta izin notifikasi.", "Failed to request notification permission."));
+                          }
+                        }}
+                        className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold cursor-pointer transition-colors shrink-0 border-0 ${
+                          notifPermission === 'granted'
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-[#112F58] hover:bg-[#0A192F] text-white disabled:opacity-50'
+                        }`}
+                      >
+                        {notifPermission === 'granted'
+                          ? t("Notifikasi Aktif", "Notifications Active")
+                          : t("Izinkan Notifikasi", "Enable Notifications")}
+                      </button>
+                    </div>
                   </div>
                 </div>
 

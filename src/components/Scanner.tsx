@@ -4,6 +4,7 @@ import { Camera, Image as ImageIcon, Check, X, Loader2, Save, AlertCircle, Refre
 import { insertTransaction } from '../utils/api';
 import { getDeviceLocalDate } from '../utils/monthlyCycle';
 import { Wallet, fetchWalletsData, matchWalletBySource, dispatchWalletsUpdated } from '../utils/wallets';
+import { callGeminiHybrid } from '../utils/geminiClient';
 import { toast } from 'react-hot-toast';
 
 interface ScannerProps {
@@ -178,8 +179,25 @@ export default function Scanner({ onNavigate, transactions, setTransactions, wal
       const data = await response.json();
       return data;
     } catch (error) {
-      console.error("Gagal menjalankan OCR Gemini:", error);
-      throw error;
+      console.warn("Server /api/scan-receipt tidak tersedia, mencoba fallback Gemini hybrid:", error);
+      try {
+        const rawImage = await fileToBase64(file);
+        const cleanBase64 = rawImage.replace(/^data:image\/(png|jpeg|jpg|webp);base64,/, "");
+        const mimeType = file.type || "image/jpeg";
+        const prompt = `Ekstrak data struk belanja ini menjadi JSON valid saja tanpa markdown: {"merchantName":string,"totalAmount":number,"date":"YYYY-MM-DD","category":"Kebutuhan Pokok|Makan & Minum|Transportasi|Hiburan|Kesehatan|Pendidikan|Tagihan|Belanja|Lainnya","cashPaid":number,"paymentSource":string,"items":[{"namaItem":string,"harga":number}]}`;
+        const hybridRes = await callGeminiHybrid({
+          contents: [
+            { type: "image", mime_type: mimeType, data: cleanBase64 },
+            { type: "text", text: prompt },
+          ],
+          model: "gemini-2.5-flash",
+        });
+        const cleanJson = hybridRes.text.replace(/```json/g, "").replace(/```/g, "").trim();
+        return JSON.parse(cleanJson);
+      } catch (fallbackErr) {
+        console.warn("Fallback Gemini hybrid gagal:", fallbackErr);
+        throw error;
+      }
     }
   };
 
