@@ -394,12 +394,18 @@
   transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1) !important;
 }
 
-.mooduit-chat-input-wrapper textarea {
+.mooduit-chat-input-wrapper textarea,
+.mooduit-chat-input-wrapper textarea:focus,
+.mooduit-chat-input-wrapper textarea:focus-visible {
   background-color: transparent !important;
   background: transparent !important;
-  border: none !important;
+  border: 0 !important;
+  border-radius: 0 !important;
   outline: none !important;
   box-shadow: none !important;
+  resize: none !important;
+  appearance: none !important;
+  -webkit-appearance: none !important;
 }
 
 .dark .mooduit-chat-input-wrapper {

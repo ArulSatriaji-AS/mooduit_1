@@ -1,3 +1,5 @@
+import { safeFetchJson } from './api';
+
 export type WalletPresetKey = 'navy' | 'emerald' | 'slate' | 'indigo' | 'crimson' | 'amber_dark' | (string & {});
 
 export interface WalletGradientPreset {
@@ -399,26 +401,60 @@ export function dispatchWalletsUpdated() {
   }
 }
 
+const WALLETS_CACHE_PREFIX = 'mooduit_wallets_cache_';
+
+function getWalletsCacheKey(email?: string): string {
+  const clean = String(email || '').trim().toLowerCase();
+  return `${WALLETS_CACHE_PREFIX}${clean || 'guest'}`;
+}
+
+export function loadLocalWalletsData(user_email?: string): WalletsPayload {
+  const empty: WalletsPayload = { wallets: [], transfers: [], pockets: [], pocketMovements: [] };
+  if (!user_email) return empty;
+  try {
+    const raw = localStorage.getItem(getWalletsCacheKey(user_email));
+    if (!raw) return empty;
+    const data = JSON.parse(raw);
+    return {
+      wallets: Array.isArray(data?.wallets) ? data.wallets : [],
+      transfers: Array.isArray(data?.transfers) ? data.transfers : [],
+      pockets: Array.isArray(data?.pockets) ? data.pockets : [],
+      pocketMovements: Array.isArray(data?.pocketMovements) ? data.pocketMovements : [],
+    };
+  } catch {
+    return empty;
+  }
+}
+
+export function saveLocalWalletsData(user_email: string | undefined, payload: WalletsPayload) {
+  if (!user_email) return;
+  try {
+    localStorage.setItem(getWalletsCacheKey(user_email), JSON.stringify(payload));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 export async function fetchWalletsData(user_email?: string): Promise<WalletsPayload> {
   if (!user_email) {
     return { wallets: [], transfers: [], pockets: [], pocketMovements: [] };
   }
-  try {
-    const res = await fetch(`/api/wallets?user_email=${encodeURIComponent(user_email)}`, {
-      credentials: 'include',
-    });
-    if (!res.ok) throw new Error('Failed to fetch wallets');
-    const data = await res.json();
-    return {
-      wallets: Array.isArray(data.wallets) ? data.wallets : [],
-      transfers: Array.isArray(data.transfers) ? data.transfers : [],
-      pockets: Array.isArray(data.pockets) ? data.pockets : [],
-      pocketMovements: Array.isArray(data.pocketMovements) ? data.pocketMovements : [],
-    };
-  } catch (err) {
-    console.error('Error fetching wallets data:', err);
-    return { wallets: [], transfers: [], pockets: [], pocketMovements: [] };
+  const res = await safeFetchJson<any>(`/api/wallets?user_email=${encodeURIComponent(user_email)}`, {
+    credentials: 'include',
+    headers: { 'user-email': user_email },
+  });
+  if (!res.ok || !res.data) {
+    console.warn('Wallets fetch fallback to local cache:', res.error);
+    return loadLocalWalletsData(user_email);
   }
+  const payload: WalletsPayload = {
+    wallets: Array.isArray(res.data.wallets) ? res.data.wallets : [],
+    transfers: Array.isArray(res.data.transfers) ? res.data.transfers : [],
+    pockets: Array.isArray(res.data.pockets) ? res.data.pockets : [],
+    pocketMovements: Array.isArray(res.data.pocketMovements) ? res.data.pocketMovements : [],
+  };
+  saveLocalWalletsData(user_email, payload);
+  return payload;
 }
 
 export async function createWalletAPI(payload: {
@@ -428,16 +464,19 @@ export async function createWalletAPI(payload: {
   color_preset: WalletPresetKey;
   initial_balance: number;
 }): Promise<{ success: boolean; wallet?: Wallet; error?: string }> {
-  const res = await fetch('/api/wallets', {
+  const res = await safeFetchJson<any>('/api/wallets', {
     method: 'POST',
     credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'user-email': payload.user_email },
     body: JSON.stringify(payload),
   });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) return { success: false, error: data.error || 'Gagal menambah dompet' };
+  if (!res.ok) return { success: false, error: res.error || 'Gagal menambah dompet' };
+  if (res.data?.wallet) {
+    const cached = loadLocalWalletsData(payload.user_email);
+    saveLocalWalletsData(payload.user_email, { ...cached, wallets: [...cached.wallets, res.data.wallet] });
+  }
   dispatchWalletsUpdated();
-  return { success: true, wallet: data.wallet };
+  return { success: true, wallet: res.data?.wallet };
 }
 
 export async function updateWalletAPI(
@@ -450,25 +489,33 @@ export async function updateWalletAPI(
     initial_balance: number;
   }
 ): Promise<{ success: boolean; wallet?: Wallet; error?: string }> {
-  const res = await fetch(`/api/wallets/${encodeURIComponent(id)}`, {
+  const res = await safeFetchJson<any>(`/api/wallets/${encodeURIComponent(id)}`, {
     method: 'PUT',
     credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'user-email': payload.user_email },
     body: JSON.stringify(payload),
   });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) return { success: false, error: data.error || 'Gagal memperbarui dompet' };
+  if (!res.ok) return { success: false, error: res.error || 'Gagal memperbarui dompet' };
+  if (res.data?.wallet) {
+    const cached = loadLocalWalletsData(payload.user_email);
+    saveLocalWalletsData(payload.user_email, {
+      ...cached,
+      wallets: cached.wallets.map((w) => (String(w.id) === String(id) ? { ...w, ...res.data.wallet } : w)),
+    });
+  }
   dispatchWalletsUpdated();
-  return { success: true, wallet: data.wallet };
+  return { success: true, wallet: res.data?.wallet };
 }
 
 export async function deleteWalletAPI(id: string, user_email: string): Promise<{ success: boolean; error?: string }> {
-  const res = await fetch(`/api/wallets/${encodeURIComponent(id)}?user_email=${encodeURIComponent(user_email)}`, {
+  const res = await safeFetchJson<any>(`/api/wallets/${encodeURIComponent(id)}?user_email=${encodeURIComponent(user_email)}`, {
     method: 'DELETE',
     credentials: 'include',
+    headers: { 'user-email': user_email },
   });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) return { success: false, error: data.error || 'Gagal menghapus dompet' };
+  if (!res.ok) return { success: false, error: res.error || 'Gagal menghapus dompet' };
+  const cached = loadLocalWalletsData(user_email);
+  saveLocalWalletsData(user_email, { ...cached, wallets: cached.wallets.filter((w) => String(w.id) !== String(id)) });
   dispatchWalletsUpdated();
   return { success: true };
 }
@@ -495,15 +542,15 @@ export async function transferWalletsAPI(payload: {
   movement?: PocketMovement;
   error?: string;
 }> {
-  const res = await fetch('/api/wallets/transfer', {
+  const res = await safeFetchJson<any>('/api/wallets/transfer', {
     method: 'POST',
     credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'user-email': payload.user_email },
     body: JSON.stringify(payload),
   });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) return { success: false, error: data.error || 'Gagal melakukan transfer' };
+  if (!res.ok) return { success: false, error: res.error || 'Gagal melakukan transfer' };
   dispatchWalletsUpdated();
+  const data = res.data || {};
   return {
     success: true,
     mode: data.mode,
@@ -516,12 +563,12 @@ export async function transferWalletsAPI(payload: {
 }
 
 export async function deleteWalletTransferAPI(id: string, user_email: string): Promise<{ success: boolean; error?: string }> {
-  const res = await fetch(`/api/wallets/transfer/${encodeURIComponent(id)}?user_email=${encodeURIComponent(user_email)}`, {
+  const res = await safeFetchJson<any>(`/api/wallets/transfer/${encodeURIComponent(id)}?user_email=${encodeURIComponent(user_email)}`, {
     method: 'DELETE',
     credentials: 'include',
+    headers: { 'user-email': user_email },
   });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) return { success: false, error: data.error || 'Gagal membatalkan transfer' };
+  if (!res.ok) return { success: false, error: res.error || 'Gagal membatalkan transfer' };
   dispatchWalletsUpdated();
   return { success: true };
 }
@@ -532,16 +579,19 @@ export async function createPocketAPI(payload: {
   icon: string;
   balance?: number;
 }): Promise<{ success: boolean; pocket?: FuturePocket; error?: string }> {
-  const res = await fetch('/api/pockets', {
+  const res = await safeFetchJson<any>('/api/pockets', {
     method: 'POST',
     credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'user-email': payload.user_email },
     body: JSON.stringify(payload),
   });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) return { success: false, error: data.error || 'Gagal membuat kantong' };
+  if (!res.ok) return { success: false, error: res.error || 'Gagal membuat kantong' };
+  if (res.data?.pocket) {
+    const cached = loadLocalWalletsData(payload.user_email);
+    saveLocalWalletsData(payload.user_email, { ...cached, pockets: [...cached.pockets, res.data.pocket] });
+  }
   dispatchWalletsUpdated();
-  return { success: true, pocket: data.pocket };
+  return { success: true, pocket: res.data?.pocket };
 }
 
 export async function updatePocketAPI(
@@ -553,25 +603,33 @@ export async function updatePocketAPI(
     balance?: number;
   }
 ): Promise<{ success: boolean; pocket?: FuturePocket; error?: string }> {
-  const res = await fetch(`/api/pockets/${encodeURIComponent(id)}`, {
+  const res = await safeFetchJson<any>(`/api/pockets/${encodeURIComponent(id)}`, {
     method: 'PUT',
     credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'user-email': payload.user_email },
     body: JSON.stringify(payload),
   });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) return { success: false, error: data.error || 'Gagal memperbarui kantong' };
+  if (!res.ok) return { success: false, error: res.error || 'Gagal memperbarui kantong' };
+  if (res.data?.pocket) {
+    const cached = loadLocalWalletsData(payload.user_email);
+    saveLocalWalletsData(payload.user_email, {
+      ...cached,
+      pockets: cached.pockets.map((p) => (String(p.id) === String(id) ? { ...p, ...res.data.pocket } : p)),
+    });
+  }
   dispatchWalletsUpdated();
-  return { success: true, pocket: data.pocket };
+  return { success: true, pocket: res.data?.pocket };
 }
 
 export async function deletePocketAPI(id: string, user_email: string): Promise<{ success: boolean; error?: string }> {
-  const res = await fetch(`/api/pockets/${encodeURIComponent(id)}?user_email=${encodeURIComponent(user_email)}`, {
+  const res = await safeFetchJson<any>(`/api/pockets/${encodeURIComponent(id)}?user_email=${encodeURIComponent(user_email)}`, {
     method: 'DELETE',
     credentials: 'include',
+    headers: { 'user-email': user_email },
   });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) return { success: false, error: data.error || 'Gagal menghapus kantong' };
+  if (!res.ok) return { success: false, error: res.error || 'Gagal menghapus kantong' };
+  const cached = loadLocalWalletsData(user_email);
+  saveLocalWalletsData(user_email, { ...cached, pockets: cached.pockets.filter((p) => String(p.id) !== String(id)) });
   dispatchWalletsUpdated();
   return { success: true };
 }
@@ -586,25 +644,24 @@ export async function movePocketFundsAPI(
     note?: string;
   }
 ): Promise<{ success: boolean; pocket?: FuturePocket; movement?: PocketMovement; error?: string }> {
-  const res = await fetch(`/api/pockets/${encodeURIComponent(pocketId)}/move`, {
+  const res = await safeFetchJson<any>(`/api/pockets/${encodeURIComponent(pocketId)}/move`, {
     method: 'POST',
     credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'user-email': payload.user_email },
     body: JSON.stringify(payload),
   });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) return { success: false, error: data.error || 'Gagal memproses mutasi kantong' };
+  if (!res.ok) return { success: false, error: res.error || 'Gagal memproses mutasi kantong' };
   dispatchWalletsUpdated();
-  return { success: true, pocket: data.pocket, movement: data.movement };
+  return { success: true, pocket: res.data?.pocket, movement: res.data?.movement };
 }
 
 export async function deletePocketMovementAPI(id: string, user_email: string): Promise<{ success: boolean; error?: string }> {
-  const res = await fetch(`/api/pockets/movements/${encodeURIComponent(id)}?user_email=${encodeURIComponent(user_email)}`, {
+  const res = await safeFetchJson<any>(`/api/pockets/movements/${encodeURIComponent(id)}?user_email=${encodeURIComponent(user_email)}`, {
     method: 'DELETE',
     credentials: 'include',
+    headers: { 'user-email': user_email },
   });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) return { success: false, error: data.error || 'Gagal membatalkan mutasi kantong' };
+  if (!res.ok) return { success: false, error: res.error || 'Gagal membatalkan mutasi kantong' };
   dispatchWalletsUpdated();
   return { success: true };
 }

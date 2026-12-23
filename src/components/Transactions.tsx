@@ -610,15 +610,15 @@ export default function Transactions({ transactions: propsTransactions, setTrans
           />
         </div>
         
-        <div className="history-filter-actions d-flex flex-wrap gap-2 w-full sm:w-auto relative">
-          <div className="relative flex-1 sm:flex-none filter-bulan-select">
+        <div className="history-filter-actions grid grid-cols-2 sm:flex sm:flex-wrap gap-2 w-full sm:w-auto relative">
+          <div className="relative w-full sm:w-auto filter-bulan-select">
             <button
               type="button"
               onClick={() => setIsMonthDropdownOpen(!isMonthDropdownOpen)}
-              className="w-full h-full bg-white dark:bg-slate-800 border border-[#CBD5E1] dark:border-slate-700 rounded-xl py-2.5 px-4 font-bold shadow-sm cursor-pointer outline-none transition-colors hover:bg-slate-50 dark:hover:bg-slate-700 text-[#0A192F] dark:text-white text-sm flex items-center justify-center gap-2"
+              className="w-full sm:w-auto h-full bg-white dark:bg-slate-800 border border-[#CBD5E1] dark:border-slate-700 rounded-xl px-3 py-2 font-bold shadow-sm cursor-pointer outline-none transition-colors hover:bg-slate-50 dark:hover:bg-slate-700 text-[#0A192F] dark:text-white text-xs sm:text-sm whitespace-nowrap flex items-center justify-center gap-1.5"
             >
-              <Calendar size={16} className="text-[#334155] dark:text-[#CBD5E1]" />
-              {getMonthName(filterBulan)}
+              <Calendar size={15} className="shrink-0 text-[#334155] dark:text-[#CBD5E1]" />
+              <span className="truncate">{getMonthName(filterBulan)}</span>
             </button>
 
             <AnimatePresence>
@@ -663,28 +663,28 @@ export default function Transactions({ transactions: propsTransactions, setTrans
               }
               setIsFilterModalOpen(true); 
             }}
-            className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2.5 bg-white dark:bg-slate-800 border border-[#CBD5E1] dark:border-slate-700 rounded-xl font-bold text-[#0A192F] dark:text-white text-sm shadow-sm cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-700"
+            className="w-full sm:w-auto flex items-center justify-center gap-1.5 px-3 py-2 bg-white dark:bg-slate-800 border border-[#CBD5E1] dark:border-slate-700 rounded-xl font-bold text-[#0A192F] dark:text-white text-xs sm:text-sm whitespace-nowrap shadow-sm cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-700"
           >
-            <Filter size={16} />
-            {t('Filter', 'Filter')}
-            {filterJenis !== 'semua' && <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse ml-1"></span>}
+            <Filter size={15} className="shrink-0" />
+            <span>{t('Filter', 'Filter')}</span>
+            {filterJenis !== 'semua' && <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse ml-0.5 shrink-0"></span>}
           </button>
 
           <button
             type="button"
             onClick={handleDownloadCSV}
-            className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-3.5 py-2.5 bg-white dark:bg-slate-800 border border-[#CBD5E1] dark:border-slate-700 rounded-xl font-bold text-[#0A192F] dark:text-white text-sm shadow-sm cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-700 whitespace-nowrap"
+            className="w-full sm:w-auto flex items-center justify-center gap-1.5 px-3 py-2 bg-white dark:bg-slate-800 border border-[#CBD5E1] dark:border-slate-700 rounded-xl font-bold text-[#0A192F] dark:text-white text-xs sm:text-sm whitespace-nowrap shadow-sm cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-700"
           >
-            <Download size={15} />
+            <Download size={15} className="shrink-0" />
             <span>{t('Ekspor CSV', 'Export CSV')}</span>
           </button>
 
           <button
             type="button"
             onClick={handlePrintReport}
-            className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-3.5 py-2.5 bg-[#112F58] dark:bg-[#B9AB8C] border-0 rounded-xl font-bold text-white dark:text-[#0A192F] text-sm shadow-sm cursor-pointer hover:opacity-90 whitespace-nowrap"
+            className="w-full sm:w-auto flex items-center justify-center gap-1.5 px-3 py-2 bg-[#112F58] dark:bg-[#B9AB8C] border-0 rounded-xl font-bold text-white dark:text-[#0A192F] text-xs sm:text-sm whitespace-nowrap shadow-sm cursor-pointer hover:opacity-90"
           >
-            <Printer size={15} />
+            <Printer size={15} className="shrink-0" />
             <span>{t('Cetak / PDF', 'Print / PDF')}</span>
           </button>
         </div>

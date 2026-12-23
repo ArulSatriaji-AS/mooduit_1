@@ -1,3 +1,5 @@
+import { safeFetchJson } from './api';
+
 export interface DebtItem {
   id: string;
   user_email: string;
@@ -32,12 +34,13 @@ export function saveLocalDebts(email: string, debts: DebtItem[]) {
 
 export async function fetchDebtsAPI(userEmail: string): Promise<DebtItem[]> {
   if (!userEmail) return [];
-  const res = await fetch(`/api/debts?user_email=${encodeURIComponent(userEmail)}`, {
+  const res = await safeFetchJson<any>(`/api/debts?user_email=${encodeURIComponent(userEmail)}`, {
     headers: { 'user-email': userEmail },
   });
-  if (!res.ok) throw new Error('Gagal memuat catatan utang');
-  const data = await res.json();
-  const list: DebtItem[] = Array.isArray(data?.debts) ? data.debts : [];
+  if (!res.ok) {
+    return loadLocalDebts(userEmail);
+  }
+  const list: DebtItem[] = Array.isArray(res.data?.debts) ? res.data.debts : [];
   saveLocalDebts(userEmail, list);
   return list;
 }
@@ -50,14 +53,13 @@ export async function createDebtAPI(payload: {
   note?: string;
   due_date?: string;
 }): Promise<{ success: boolean; debt?: DebtItem; error?: string }> {
-  const res = await fetch('/api/debts', {
+  const res = await safeFetchJson<any>('/api/debts', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'user-email': payload.user_email },
     body: JSON.stringify(payload),
   });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) return { success: false, error: data?.error || 'Gagal menambah utang.' };
-  return { success: true, debt: data?.debt };
+  if (!res.ok) return { success: false, error: res.error || 'Gagal menambah utang.' };
+  return { success: true, debt: res.data?.debt };
 }
 
 export async function updateDebtAPI(
@@ -71,26 +73,24 @@ export async function updateDebtAPI(
     due_date?: string;
   },
 ): Promise<{ success: boolean; debt?: DebtItem; error?: string }> {
-  const res = await fetch(`/api/debts/${encodeURIComponent(id)}`, {
+  const res = await safeFetchJson<any>(`/api/debts/${encodeURIComponent(id)}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json', 'user-email': payload.user_email },
     body: JSON.stringify(payload),
   });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) return { success: false, error: data?.error || 'Gagal memperbarui utang.' };
-  return { success: true, debt: data?.debt };
+  if (!res.ok) return { success: false, error: res.error || 'Gagal memperbarui utang.' };
+  return { success: true, debt: res.data?.debt };
 }
 
 export async function deleteDebtAPI(
   id: string,
   userEmail: string,
 ): Promise<{ success: boolean; error?: string }> {
-  const res = await fetch(`/api/debts/${encodeURIComponent(id)}?user_email=${encodeURIComponent(userEmail)}`, {
+  const res = await safeFetchJson<any>(`/api/debts/${encodeURIComponent(id)}?user_email=${encodeURIComponent(userEmail)}`, {
     method: 'DELETE',
     headers: { 'user-email': userEmail },
   });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) return { success: false, error: data?.error || 'Gagal menghapus utang.' };
+  if (!res.ok) return { success: false, error: res.error || 'Gagal menghapus utang.' };
   return { success: true };
 }
 
@@ -104,12 +104,11 @@ export async function payDebtAPI(
     clientLocalDate?: string;
   },
 ): Promise<{ success: boolean; debt?: DebtItem; transaction?: any; error?: string }> {
-  const res = await fetch(`/api/debts/${encodeURIComponent(id)}/pay`, {
+  const res = await safeFetchJson<any>(`/api/debts/${encodeURIComponent(id)}/pay`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'user-email': payload.user_email },
     body: JSON.stringify(payload),
   });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) return { success: false, error: data?.error || 'Gagal mencicil utang.' };
-  return { success: true, debt: data?.debt, transaction: data?.transaction };
+  if (!res.ok) return { success: false, error: res.error || 'Gagal mencicil utang.' };
+  return { success: true, debt: res.data?.debt, transaction: res.data?.transaction };
 }

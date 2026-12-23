@@ -15,8 +15,8 @@ import Wishlist from './components/Wishlist';
 import Settings from './components/Settings';
 import SmartBudget from './components/SmartBudget';
 import Layout from './components/Layout';
-import { fetchAllTransactions } from './utils/api';
-import { WalletsPayload, fetchWalletsData } from './utils/wallets';
+import { fetchAllTransactions, loadLocalTransactions } from './utils/api';
+import { WalletsPayload, fetchWalletsData, loadLocalWalletsData } from './utils/wallets';
 import {
   MonthlyResetSettings,
   DEFAULT_MONTHLY_RESET_SETTINGS,
@@ -341,7 +341,16 @@ export default function App() {
         setIsTransactionsLoading(false);
         return;
       }
-      setIsTransactionsLoading(true);
+      const cachedTx = loadLocalTransactions(user.email);
+      if (cachedTx.length > 0) {
+        setTransactions(cachedTx);
+      }
+      const cachedWallets = loadLocalWalletsData(user.email);
+      if (cachedWallets.wallets.length > 0 || cachedWallets.pockets.length > 0) {
+        setWalletsData(cachedWallets);
+      }
+      setMonthlyResetSettings(loadLocalMonthlyResetSettings(user.email));
+      setIsTransactionsLoading(cachedTx.length === 0);
       try {
         await Promise.all([refreshTransactions(), refreshWallets()]);
         const resetStatus = await checkMonthlyResetAuto(user.email);

@@ -99,77 +99,160 @@ export function mapFrontendToDB(ft: any): any {
   };
 }
 
-export async function fetchAllTransactions(user_email?: string): Promise<any[]> {
+export interface SafeFetchResult<T = any> {
+  ok: boolean;
+  status: number;
+  data: T | null;
+  error: string | null;
+  rawText: string;
+}
+
+export async function safeFetchJson<T = any>(
+  input: RequestInfo | URL,
+  init?: RequestInit
+): Promise<SafeFetchResult<T>> {
   try {
-    if (!user_email) return [];
-    const response = await fetch(`/api/transactions?user_email=${encodeURIComponent(user_email)}`, { credentials: 'include' });
-    if (!response.ok) throw new Error('Failed to fetch transactions');
-    const dbData = await response.json();
-    return dbData.map(mapDBToFrontend);
-  } catch (err) {
-    console.error("Error fetching transactions from DB:", err);
+    const res = await fetch(input, init);
+    const rawText = await res.text();
+    let parsed: any = null;
+    if (rawText) {
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        parsed = null;
+      }
+    }
+    if (!res.ok) {
+      const serverErr =
+        parsed?.error ||
+        parsed?.message ||
+        (rawText && rawText.trim().length < 220 ? rawText.trim() : `Server error (${res.status})`);
+      return {
+        ok: false,
+        status: res.status,
+        data: parsed,
+        error: String(serverErr),
+        rawText,
+      };
+    }
+    if (rawText && parsed === null) {
+      return {
+        ok: false,
+        status: res.status,
+        data: null,
+        error: 'Respons server bukan JSON valid. Silakan coba lagi.',
+        rawText,
+      };
+    }
+    return { ok: true, status: res.status, data: parsed, error: null, rawText };
+  } catch (err: any) {
+    return {
+      ok: false,
+      status: 0,
+      data: null,
+      error: err?.message || 'Koneksi ke server gagal.',
+      rawText: '',
+    };
+  }
+}
+
+function getTxCacheKey(email?: string): string {
+  const clean = String(email || '').trim().toLowerCase();
+  return clean ? `mooduit_tx_cache_${clean}` : 'mooduit_tx_cache_guest';
+}
+
+export function loadLocalTransactions(user_email?: string): any[] {
+  if (!user_email) return [];
+  try {
+    const raw = localStorage.getItem(getTxCacheKey(user_email));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
     return [];
   }
 }
 
-export async function insertTransaction(tx: any, user_email?: string): Promise<any> {
+export function saveLocalTransactions(user_email: string | undefined, list: any[]) {
+  if (!user_email) return;
   try {
-    if (!user_email) throw new Error('user_email is required');
-    const dbPayload = {
-      ...mapFrontendToDB(tx),
-      user_email,
-      // Streak follows the day the user records the transaction, not a backdated
-      // transaction date selected in the form.
-      clientLocalDate: new Date().toLocaleDateString('en-CA')
-    };
-    const response = await fetch('/api/transactions', {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(dbPayload)
-    });
-    if (!response.ok) throw new Error('Failed to insert transaction');
-    const result = await response.json();
-    return mapDBToFrontend(result);
-  } catch (err) {
-    console.error("Error inserting transaction to DB:", err);
-    return tx;
+    localStorage.setItem(getTxCacheKey(user_email), JSON.stringify(Array.isArray(list) ? list : []));
+  } catch {
+    // Ignore storage quota errors
   }
+}
+
+export async function fetchAllTransactions(user_email?: string): Promise<any[]> {
+  if (!user_email) return [];
+  const res = await safeFetchJson<any[]>(`/api/transactions?user_email=${encodeURIComponent(user_email)}`, {
+    credentials: 'include',
+    headers: { 'user-email': user_email },
+  });
+  if (!res.ok || !Array.isArray(res.data)) {
+    console.warn("Transactions fetch fallback to local cache:", res.error);
+    return loadLocalTransactions(user_email);
+  }
+  const mapped = res.data.map(mapDBToFrontend);
+  saveLocalTransactions(user_email, mapped);
+  return mapped;
+}
+
+export async function insertTransaction(tx: any, user_email?: string): Promise<any> {
+  if (!user_email) return tx;
+  const dbPayload = {
+    ...mapFrontendToDB(tx),
+    user_email,
+    clientLocalDate: new Date().toLocaleDateString('en-CA')
+  };
+  const res = await safeFetchJson<any>('/api/transactions', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json', 'user-email': user_email },
+    body: JSON.stringify(dbPayload)
+  });
+  const savedTx = res.ok && res.data ? mapDBToFrontend(res.data) : { ...tx, id: tx.id || `local_${Date.now()}` };
+  if (!res.ok) {
+    console.warn("Error inserting transaction to DB (kept locally):", res.error);
+  }
+  const current = loadLocalTransactions(user_email).filter((item) => String(item.id) !== String(savedTx.id));
+  saveLocalTransactions(user_email, [savedTx, ...current]);
+  return savedTx;
 }
 
 export async function updateTransactionDB(id: string | number, tx: any, user_email?: string): Promise<any> {
-  try {
-    if (!user_email) throw new Error('user_email is required');
-    const dbPayload = { ...mapFrontendToDB(tx), user_email };
-    const response = await fetch(`/api/transactions/${id}`, {
-      method: 'PUT',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(dbPayload)
-    });
-    if (!response.ok) throw new Error('Failed to update transaction');
-    const result = await response.json();
-    return mapDBToFrontend(result);
-  } catch (err) {
-    console.error("Error updating transaction in DB:", err);
-    return tx;
+  if (!user_email) return tx;
+  const dbPayload = { ...mapFrontendToDB(tx), user_email };
+  const res = await safeFetchJson<any>(`/api/transactions/${id}`, {
+    method: 'PUT',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json', 'user-email': user_email },
+    body: JSON.stringify(dbPayload)
+  });
+  const updatedTx = res.ok && res.data ? mapDBToFrontend(res.data) : { ...tx, id };
+  if (!res.ok) {
+    console.warn("Error updating transaction in DB (kept locally):", res.error);
   }
+  const current = loadLocalTransactions(user_email).map((item) =>
+    String(item.id) === String(id) ? updatedTx : item
+  );
+  saveLocalTransactions(user_email, current);
+  return updatedTx;
 }
 
 export async function deleteTransactionDB(id: string | number, user_email?: string): Promise<boolean> {
-  try {
-    if (!user_email) throw new Error('user_email is required');
-    const response = await fetch(`/api/transactions/${id}?user_email=${encodeURIComponent(user_email)}`, {
-      method: 'DELETE',
-      credentials: 'include'
-    });
-    if (!response.ok) throw new Error('Failed to delete transaction');
-    const result = await response.json();
-    return !!result.success;
-  } catch (err) {
-    console.error("Error deleting transaction in DB:", err);
+  if (!user_email) return false;
+  const res = await safeFetchJson<any>(`/api/transactions/${id}?user_email=${encodeURIComponent(user_email)}`, {
+    method: 'DELETE',
+    credentials: 'include',
+    headers: { 'user-email': user_email },
+  });
+  if (!res.ok) {
+    console.warn("Error deleting transaction in DB:", res.error);
     return false;
   }
+  const current = loadLocalTransactions(user_email).filter((item) => String(item.id) !== String(id));
+  saveLocalTransactions(user_email, current);
+  return !!res.data?.success;
 }
 
 export async function fetchBudgetPlan(user_email?: string): Promise<any | null> {

@@ -260,6 +260,12 @@ export default function Settings({ onLogout, monthlyResetSettings, onMonthlyRese
     if (!userEmail || isSavingCycle) return;
     setIsSavingCycle(true);
     const nextEnabled = !cycleSettings.monthly_reset_enabled;
+    const optimistic: MonthlyResetSettings = {
+      ...cycleSettings,
+      monthly_reset_enabled: nextEnabled,
+    };
+    setCycleSettings(optimistic);
+    onMonthlyResetChange?.(optimistic);
     try {
       const updated = await updateMonthlyResetSettingsAPI(userEmail, nextEnabled, cycleSettings.monthly_reset_day || 1);
       setCycleSettings(updated);
@@ -276,7 +282,7 @@ export default function Settings({ onLogout, monthlyResetSettings, onMonthlyRese
             )
       );
     } catch (err: any) {
-      toast.error(err?.message || t('Gagal mengubah siklus bulanan.', 'Failed to update monthly cycle.'));
+      toast.error(err?.message || t('Gagal menyinkronkan siklus bulanan ke server, tersimpan sementara di perangkat.', 'Failed to sync monthly cycle to server; saved locally.'));
     } finally {
       setIsSavingCycle(false);
     }
@@ -782,14 +788,14 @@ export default function Settings({ onLogout, monthlyResetSettings, onMonthlyRese
 
                   {/* Status Siklus */}
                   <div className="rounded-xl p-3.5 border border-[#CBD5E1] dark:border-slate-600 bg-slate-50 dark:bg-[#0F172A] text-left">
-                    <div className="flex items-center justify-between gap-2 mb-1">
-                      <span className="text-xs sm:text-sm font-extrabold text-[#0A192F] dark:text-white">
+                    <div className="flex items-center justify-between gap-3 mb-1">
+                      <span className="text-xs sm:text-sm font-extrabold text-[#0A192F] dark:text-white min-w-0 leading-snug">
                         {cycleSettings.monthly_reset_enabled
                           ? t("Status: Siklus Bulanan AKTIF", "Status: Monthly Cycle ON")
                           : t("Status: Mode Normal (Semua Waktu)", "Status: Normal Mode (All-Time)")}
                       </span>
                       <span
-                        className={`text-xs font-extrabold px-2.5 py-0.5 rounded-full ${
+                        className={`whitespace-nowrap shrink-0 px-3 py-1 rounded-full text-xs font-bold leading-none ${
                           cycleSettings.monthly_reset_enabled
                             ? 'bg-[#047857] text-white'
                             : 'bg-[#334155] text-white'
@@ -1300,23 +1306,25 @@ export default function Settings({ onLogout, monthlyResetSettings, onMonthlyRese
               transition={{ duration: 0.25, ease: "easeInOut" }}
               className="w-full flex flex-col gap-5 !bg-transparent"
             >
-              <div className="mooduit-profile-header">
+              <div className="flex flex-col items-start gap-3 mb-4 w-full">
                 <button
                   type="button"
                   onClick={() => setActiveView('main')}
-                  className="mooduit-profile-back-btn"
+                  className="inline-flex items-center gap-1.5 text-sm font-medium px-3.5 py-1.5 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-[#112F58] dark:text-slate-100 border-0 cursor-pointer transition-colors"
                 >
-                  <ArrowLeft size={20} />
-                  <span>{t("Kembali ke Pengaturan", "Back to Settings")}</span>
+                  <ArrowLeft size={16} />
+                  <span>{t("Kembali", "Back")}</span>
                 </button>
-                <h2 className="mooduit-profile-title">{t("Kirim Saran ke Pengembang", "Send Feedback to Developer")}</h2>
+                <h2 className="text-xl sm:text-2xl font-extrabold text-[#112F58] dark:text-white m-0 leading-tight break-words w-full">
+                  {t("Kirim Saran ke Pengembang", "Send Feedback to Developer")}
+                </h2>
               </div>
 
               <form
                 onSubmit={handleSendFeedback}
-                className="w-full card-mooduit border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-800 rounded-2xl p-5 sm:p-7 space-y-4"
+                className="w-full card-mooduit border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-800 rounded-2xl p-5 sm:p-7 flex flex-col gap-4"
               >
-                <p className="text-xs sm:text-sm text-[#334155] dark:text-[#CBD5E1] leading-relaxed m-0">
+                <p className="text-xs sm:text-sm text-[#334155] dark:text-[#CBD5E1] leading-relaxed mt-0 mb-5">
                   {t(
                     `Tulis ide fitur, laporan kendala, atau saran apa pun secara bebas. Pesan akan diteruskan langsung ke email pengembang (${DEVELOPER_EMAIL}).`,
                     `Share any feature idea, bug report, or feedback freely. Your message will be sent directly to the developer email (${DEVELOPER_EMAIL}).`

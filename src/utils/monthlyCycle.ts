@@ -1,3 +1,5 @@
+import { safeFetchJson } from "./api";
+
 export interface MonthlyResetSettings {
   monthly_reset_enabled: boolean;
   monthly_reset_day: number;
@@ -76,29 +78,25 @@ export async function checkMonthlyResetAuto(email: string): Promise<MonthlyReset
   if (!email) {
     return { ...local, autoResetTriggered: false };
   }
-  try {
-    const res = await fetch("/api/users/monthly-reset/check", {
-      method: "POST",
-      credentials: "include",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email, clientLocalDate: getDeviceLocalDate() }),
-    });
-    if (!res.ok) {
-      return { ...local, autoResetTriggered: false };
-    }
-    const data = await res.json();
-    const nextSettings: MonthlyResetSettings = {
-      monthly_reset_enabled: Boolean(data.monthly_reset_enabled),
-      monthly_reset_day: Math.min(28, Math.max(1, Number(data.monthly_reset_day || 1))),
-      cycle_start_date: String(data.cycle_start_date || ""),
-      cycle_reset_at: String(data.cycle_reset_at || ""),
-      last_reset_period: String(data.last_reset_period || ""),
-    };
-    saveLocalMonthlyResetSettings(email, nextSettings);
-    return { ...nextSettings, autoResetTriggered: Boolean(data.autoResetTriggered) };
-  } catch {
+  const res = await safeFetchJson<any>("/api/users/monthly-reset/check", {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json", "user-email": email },
+    body: JSON.stringify({ email, clientLocalDate: getDeviceLocalDate() }),
+  });
+  if (!res.ok || !res.data) {
     return { ...local, autoResetTriggered: false };
   }
+  const data = res.data;
+  const nextSettings: MonthlyResetSettings = {
+    monthly_reset_enabled: Boolean(data.monthly_reset_enabled),
+    monthly_reset_day: Math.min(28, Math.max(1, Number(data.monthly_reset_day || 1))),
+    cycle_start_date: String(data.cycle_start_date || ""),
+    cycle_reset_at: String(data.cycle_reset_at || ""),
+    last_reset_period: String(data.last_reset_period || ""),
+  };
+  saveLocalMonthlyResetSettings(email, nextSettings);
+  return { ...nextSettings, autoResetTriggered: Boolean(data.autoResetTriggered) };
 }
 
 export async function updateMonthlyResetSettingsAPI(
@@ -106,27 +104,36 @@ export async function updateMonthlyResetSettingsAPI(
   enabled: boolean,
   resetDay: number
 ): Promise<MonthlyResetSettings> {
-  const res = await fetch("/api/users/monthly-reset/settings", {
+  const current = loadLocalMonthlyResetSettings(email);
+  const safeDay = Math.min(28, Math.max(1, Number(resetDay || 1)));
+  const optimistic: MonthlyResetSettings = {
+    ...current,
+    monthly_reset_enabled: enabled,
+    monthly_reset_day: safeDay,
+  };
+  saveLocalMonthlyResetSettings(email, optimistic);
+
+  const res = await safeFetchJson<any>("/api/users/monthly-reset/settings", {
     method: "POST",
     credentials: "include",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "user-email": email },
     body: JSON.stringify({
       email,
       enabled,
-      resetDay,
+      resetDay: safeDay,
       clientLocalDate: getDeviceLocalDate(),
     }),
   });
-  const data = await res.json();
-  if (!res.ok || !data?.settings) {
-    throw new Error(data?.error || "Gagal menyimpan pengaturan siklus bulanan");
+  if (!res.ok || !res.data?.settings) {
+    throw new Error(res.error || "Gagal menyimpan pengaturan siklus bulanan ke server");
   }
+  const s = res.data.settings;
   const nextSettings: MonthlyResetSettings = {
-    monthly_reset_enabled: Boolean(data.settings.monthly_reset_enabled),
-    monthly_reset_day: Math.min(28, Math.max(1, Number(data.settings.monthly_reset_day || 1))),
-    cycle_start_date: String(data.settings.cycle_start_date || ""),
-    cycle_reset_at: String(data.settings.cycle_reset_at || ""),
-    last_reset_period: String(data.settings.last_reset_period || ""),
+    monthly_reset_enabled: Boolean(s.monthly_reset_enabled),
+    monthly_reset_day: Math.min(28, Math.max(1, Number(s.monthly_reset_day || 1))),
+    cycle_start_date: String(s.cycle_start_date || ""),
+    cycle_reset_at: String(s.cycle_reset_at || ""),
+    last_reset_period: String(s.last_reset_period || ""),
   };
   saveLocalMonthlyResetSettings(email, nextSettings);
   return nextSettings;
@@ -136,26 +143,27 @@ export async function triggerManualMonthlyResetAPI(
   email: string,
   resetDay: number
 ): Promise<MonthlyResetSettings> {
-  const res = await fetch("/api/users/monthly-reset/manual", {
+  const safeDay = Math.min(28, Math.max(1, Number(resetDay || 1)));
+  const res = await safeFetchJson<any>("/api/users/monthly-reset/manual", {
     method: "POST",
     credentials: "include",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "user-email": email },
     body: JSON.stringify({
       email,
-      resetDay,
+      resetDay: safeDay,
       clientLocalDate: getDeviceLocalDate(),
     }),
   });
-  const data = await res.json();
-  if (!res.ok || !data?.settings) {
-    throw new Error(data?.error || "Gagal mereset saldo bulan ini");
+  if (!res.ok || !res.data?.settings) {
+    throw new Error(res.error || "Gagal mereset saldo bulan ini");
   }
+  const s = res.data.settings;
   const nextSettings: MonthlyResetSettings = {
-    monthly_reset_enabled: Boolean(data.settings.monthly_reset_enabled),
-    monthly_reset_day: Math.min(28, Math.max(1, Number(data.settings.monthly_reset_day || 1))),
-    cycle_start_date: String(data.settings.cycle_start_date || ""),
-    cycle_reset_at: String(data.settings.cycle_reset_at || ""),
-    last_reset_period: String(data.settings.last_reset_period || ""),
+    monthly_reset_enabled: Boolean(s.monthly_reset_enabled),
+    monthly_reset_day: Math.min(28, Math.max(1, Number(s.monthly_reset_day || 1))),
+    cycle_start_date: String(s.cycle_start_date || ""),
+    cycle_reset_at: String(s.cycle_reset_at || ""),
+    last_reset_period: String(s.last_reset_period || ""),
   };
   saveLocalMonthlyResetSettings(email, nextSettings);
   return nextSettings;

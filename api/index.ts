@@ -208,6 +208,39 @@ async function initDB() {
       )
     `);
 
+    await db.execute(`
+      CREATE TABLE IF NOT EXISTS user_settings (
+        user_email TEXT PRIMARY KEY,
+        monthly_reset_enabled INTEGER DEFAULT 0,
+        monthly_reset_day INTEGER DEFAULT 1,
+        cycle_start_date TEXT DEFAULT '',
+        cycle_reset_at TEXT DEFAULT '',
+        last_reset_period TEXT DEFAULT '',
+        updated_at TEXT NOT NULL
+      )
+    `);
+
+    await db.execute(`
+      CREATE TABLE IF NOT EXISTS pockets (
+        id TEXT PRIMARY KEY,
+        user_email TEXT NOT NULL,
+        name TEXT NOT NULL,
+        icon TEXT DEFAULT '🏦',
+        balance REAL DEFAULT 0,
+        created_at TEXT NOT NULL
+      )
+    `);
+
+    await db.execute(`
+      CREATE TABLE IF NOT EXISTS targets (
+        id TEXT PRIMARY KEY,
+        user_email TEXT NOT NULL,
+        name TEXT NOT NULL,
+        price REAL DEFAULT 0,
+        created_at TEXT NOT NULL
+      )
+    `);
+
     // Gracefully add user_email column if tables already exist from previous sessions
     const tablesToAlter = ["transactions", "budgets"];
     for (const table of tablesToAlter) {
@@ -4037,7 +4070,11 @@ app.post("/api/chat", async (req, res) => {
       `7. get_wallets & get_financial_summary: untuk membaca saldo, rincian kategori, dan analisa akurat dari database.\n` +
       `8. Jika user meminta saran pembelian barang konsumtif, hitung persentase harga terhadap Saldo Aktif saat ini. Beri teguran santai jika > 10% saldo aktif.\n` +
       `9. manage_debts: kelola Catatan Utang / Kewajiban user (tambah_utang, cicil_utang, hapus_utang, list). Cicil utang memotong saldo Dompet Aktif yang dipilih dan mengurangi sisa utang otomatis.\n` +
-      `10. APPROVAL GATE & ANTI-HALUSINASI: Segera panggil tool yang relevan saat user memberi perintah natural. Seluruh perubahan data (tambah/edit/hapus/transfer/budget/utang/reset) diintersep backend menjadi Kartu Persetujuan ('Setujui' / 'Batal'). JANGAN PERNAH mengklaim data sudah dicatat, diubah, dihapus, atau direset sebelum user menekan tombol 'Setujui'! Jangan pernah mengarang data atau menampilkan daftar contoh perintah statis kecuali user secara eksplisit meminta bantuan/panduan. Jawab singkat, padat, tanpa basa-basi panjang. Gunakan poin (` + "`- ...`" + `) dan tebal (` + "`**teks**`" + `) untuk rincian atau angka penting. Jika user memberi perintah gabungan atau ada typo ringan (mis. "kanntong", "masa depan", "dompet", "riset", "ulanaaga"), deteksi SELURUH target dalam kalimat tersebut dan panggil tool untuk semuanya.`;
+      `10. APPROVAL GATE LANGSUNG (1-KARTU IYA / TIDAK) & ANTI-HALUSINASI:\n` +
+      `   - Saat user memberi perintah aksi (meski singkat atau multi-aksi seperti "Tambahkan transaksi 360rb dan dompet aktif dana 170rb"), JANGAN tanya balik panjang! Langsung susun parameter dengan default cerdas (mis. jika jenis tidak disebut anggap Pengeluaran, jika dompet belum ada anggap create dengan initial_balance sesuai nominal, jika kategori tidak disebut pakai "Lainnya") dan LANGSUNG panggil SEMUA tool yang relevan pada giliran ini juga.\n` +
+      `   - Backend otomatis mengintersep seluruh perubahan data (tambah/edit/hapus/transfer/budget/utang/reset) menjadi Kartu Persetujuan dengan tombol **Iya** / **Tidak** di dalam bubble yang sama.\n` +
+      `   - JANGAN PERNAH mengklaim data sudah dicatat, diubah, dihapus, atau direset sebelum user menekan tombol **Iya**! Jangan pernah mengarang data atau menampilkan daftar contoh perintah statis kecuali user secara eksplisit meminta bantuan/panduan.\n` +
+      `   - Jawab singkat, ramah, padat (1-2 kalimat) mengarahkan user untuk meninjau rincian dan memilih **Iya** atau **Tidak** pada kartu di bawah. Jika user memberi perintah gabungan atau ada typo ringan (mis. "kanntong", "masa depan", "dompet", "riset", "ulanaaga"), deteksi SELURUH target dalam kalimat tersebut dan panggil tool untuk semuanya.`;
 
     const aiTools = [
       {
@@ -4229,8 +4266,8 @@ app.post("/api/chat", async (req, res) => {
         status: "approval_required",
         message:
           language === "en"
-            ? "Waiting for user approval via the 'Setujui' / 'Batal' card in chat. DO NOT claim the change has been executed yet."
-            : "Menunggu persetujuan pengguna lewat tombol 'Setujui' / 'Batal' pada kartu di chat. JANGAN klaim perubahan sudah dieksekusi!",
+            ? "Waiting for user approval via the 'Iya' / 'Tidak' card in chat. DO NOT claim the change has been executed yet."
+            : "Menunggu persetujuan pengguna lewat tombol 'Iya' / 'Tidak' pada kartu di chat. JANGAN klaim perubahan sudah dieksekusi!",
         proposed: {
           toolName: callName,
           title: meta.title,
@@ -5373,8 +5410,8 @@ app.post("/api/chat", async (req, res) => {
           return {
             handled: true,
             reply: language === "en"
-              ? `Please review and tap **Setujui** to transfer Rp ${nominal.toLocaleString("id-ID")} from ${fromAcc} to ${toAcc}.`
-              : `Silakan periksa dan tekan **Setujui** untuk mentransfer Rp ${nominal.toLocaleString("id-ID")} dari ${fromAcc} ke ${toAcc}.`,
+              ? `Please review and tap **Iya** to transfer Rp ${nominal.toLocaleString("id-ID")} from ${fromAcc} to ${toAcc}.`
+              : `Silakan periksa dan tekan **Iya** untuk mentransfer Rp ${nominal.toLocaleString("id-ID")} dari ${fromAcc} ke ${toAcc}.`,
           };
         }
         const result: any = await executeToolCall("transfer_funds", toolArgs);
@@ -5400,8 +5437,8 @@ app.post("/api/chat", async (req, res) => {
           return {
             handled: true,
             reply: language === "en"
-              ? `Tap **Setujui** below to create wallet **${name}**.`
-              : `Silakan tekan **Setujui** di bawah untuk membuat dompet **${name}**.`,
+              ? `Tap **Iya** below to create wallet **${name}**.`
+              : `Silakan tekan **Iya** di bawah untuk membuat dompet **${name}**.`,
           };
         }
         const result: any = await executeToolCall("manage_wallets", toolArgs);
@@ -5421,8 +5458,8 @@ app.post("/api/chat", async (req, res) => {
           return {
             handled: true,
             reply: language === "en"
-              ? `Tap **Setujui** below to reset wallet **${wName}** balance to Rp 0.`
-              : `Silakan tekan **Setujui** di bawah untuk mereset saldo dompet **${wName}** ke Rp 0.`,
+              ? `Tap **Iya** below to reset wallet **${wName}** balance to Rp 0.`
+              : `Silakan tekan **Iya** di bawah untuk mereset saldo dompet **${wName}** ke Rp 0.`,
           };
         }
         const result: any = await executeToolCall("manage_wallets", toolArgs);
@@ -5442,8 +5479,8 @@ app.post("/api/chat", async (req, res) => {
           return {
             handled: true,
             reply: language === "en"
-              ? `Tap **Setujui** below to delete wallet **${wName}**.`
-              : `Silakan tekan **Setujui** di bawah untuk menghapus dompet **${wName}**.`,
+              ? `Tap **Iya** below to delete wallet **${wName}**.`
+              : `Silakan tekan **Iya** di bawah untuk menghapus dompet **${wName}**.`,
           };
         }
         const result: any = await executeToolCall("manage_wallets", toolArgs);
@@ -5465,8 +5502,8 @@ app.post("/api/chat", async (req, res) => {
           return {
             handled: true,
             reply: language === "en"
-              ? `Tap **Setujui** below to create pocket **${pocketName}**.`
-              : `Silakan tekan **Setujui** di bawah untuk membuat kantong **${pocketName}**.`,
+              ? `Tap **Iya** below to create pocket **${pocketName}**.`
+              : `Silakan tekan **Iya** di bawah untuk membuat kantong **${pocketName}**.`,
           };
         }
         const result: any = await executeToolCall("manage_pockets", toolArgs);
@@ -5486,8 +5523,8 @@ app.post("/api/chat", async (req, res) => {
           return {
             handled: true,
             reply: language === "en"
-              ? `Tap **Setujui** below to reset pocket **${pName}** balance to Rp 0.`
-              : `Silakan tekan **Setujui** di bawah untuk mereset saldo kantong **${pName}** ke Rp 0.`,
+              ? `Tap **Iya** below to reset pocket **${pName}** balance to Rp 0.`
+              : `Silakan tekan **Iya** di bawah untuk mereset saldo kantong **${pName}** ke Rp 0.`,
           };
         }
         const result: any = await executeToolCall("manage_pockets", toolArgs);
@@ -5507,8 +5544,8 @@ app.post("/api/chat", async (req, res) => {
           return {
             handled: true,
             reply: language === "en"
-              ? `Tap **Setujui** below to delete pocket **${pName}**.`
-              : `Silakan tekan **Setujui** di bawah untuk menghapus kantong **${pName}**.`,
+              ? `Tap **Iya** below to delete pocket **${pName}**.`
+              : `Silakan tekan **Iya** di bawah untuk menghapus kantong **${pName}**.`,
           };
         }
         const result: any = await executeToolCall("manage_pockets", toolArgs);
@@ -5544,8 +5581,8 @@ app.post("/api/chat", async (req, res) => {
             return {
               handled: true,
               reply: language === "en"
-                ? `Tap **Setujui** below to pay Rp ${nominal.toLocaleString("id-ID")} towards debt **${debtName}**.`
-                : `Silakan tekan **Setujui** di bawah untuk mencicil utang **${debtName}** sebesar Rp ${nominal.toLocaleString("id-ID")}.`,
+                ? `Tap **Iya** below to pay Rp ${nominal.toLocaleString("id-ID")} towards debt **${debtName}**.`
+                : `Silakan tekan **Iya** di bawah untuk mencicil utang **${debtName}** sebesar Rp ${nominal.toLocaleString("id-ID")}.`,
             };
           }
           const result: any = await executeToolCall("manage_debts", toolArgs);
@@ -5567,8 +5604,8 @@ app.post("/api/chat", async (req, res) => {
           return {
             handled: true,
             reply: language === "en"
-              ? `Tap **Setujui** below to delete debt **${dName}**.`
-              : `Silakan tekan **Setujui** di bawah untuk menghapus catatan utang **${dName}**.`,
+              ? `Tap **Iya** below to delete debt **${dName}**.`
+              : `Silakan tekan **Iya** di bawah untuk menghapus catatan utang **${dName}**.`,
           };
         }
         const result: any = await executeToolCall("manage_debts", toolArgs);
@@ -5591,8 +5628,8 @@ app.post("/api/chat", async (req, res) => {
             return {
               handled: true,
               reply: language === "en"
-                ? `Tap **Setujui** below to add debt **${debtName}** (Rp ${nominal.toLocaleString("id-ID")}).`
-                : `Silakan tekan **Setujui** di bawah untuk mencatat utang **${debtName}** sebesar Rp ${nominal.toLocaleString("id-ID")}.`,
+                ? `Tap **Iya** below to add debt **${debtName}** (Rp ${nominal.toLocaleString("id-ID")}).`
+                : `Silakan tekan **Iya** di bawah untuk mencatat utang **${debtName}** sebesar Rp ${nominal.toLocaleString("id-ID")}.`,
             };
           }
           const result: any = await executeToolCall("manage_debts", toolArgs);
@@ -5628,8 +5665,8 @@ app.post("/api/chat", async (req, res) => {
             return {
               handled: true,
               reply: language === "en"
-                ? `Tap **Setujui** below to record **${catatan}** (Rp ${nominal.toLocaleString("id-ID")}).`
-                : `Silakan tekan **Setujui** di bawah untuk mencatat **${catatan}** sebesar Rp ${nominal.toLocaleString("id-ID")}.`,
+                ? `Tap **Iya** below to record **${catatan}** (Rp ${nominal.toLocaleString("id-ID")}).`
+                : `Silakan tekan **Iya** di bawah untuk mencatat **${catatan}** sebesar Rp ${nominal.toLocaleString("id-ID")}.`,
             };
           }
           const result: any = await executeToolCall("manage_transactions", toolArgs);
@@ -5663,8 +5700,8 @@ app.post("/api/chat", async (req, res) => {
             return {
               handled: true,
               reply: language === "en"
-                ? `Tap **Setujui** below to record **${desc}** (Rp ${nominal.toLocaleString("id-ID")}).`
-                : `Silakan tekan **Setujui** di bawah untuk mencatat **${desc}** sebesar Rp ${nominal.toLocaleString("id-ID")}.`,
+                ? `Tap **Iya** below to record **${desc}** (Rp ${nominal.toLocaleString("id-ID")}).`
+                : `Silakan tekan **Iya** di bawah untuk mencatat **${desc}** sebesar Rp ${nominal.toLocaleString("id-ID")}.`,
             };
           }
           const result: any = await executeToolCall("manage_transactions", toolArgs);
@@ -5801,8 +5838,8 @@ app.post("/api/chat", async (req, res) => {
     if (!finalReply) {
       if (pendingApprovals.length > 0) {
         finalReply = language === "en"
-          ? "Please review and tap **Setujui** on the approval card below to apply the change."
-          : "Silakan periksa dan tekan tombol **Setujui** pada kartu persetujuan di bawah untuk menerapkan perubahan.";
+          ? "Ready to apply. Please review and tap **Iya** to save or **Tidak** to cancel."
+          : "Siap diterapkan. Silakan periksa rincian di bawah, lalu pilih **Iya** untuk menyimpan atau **Tidak** untuk membatalkan.";
       } else if (pendingBulkActions.length > 0) {
         finalReply = language === "en"
           ? "Please confirm the bulk reset action on the card below."
@@ -6393,35 +6430,6 @@ app.post("/api/ai/execute-approved-action", async (req, res) => {
       }
     }
 
-    // Optional: forward functionResponse back to Gemini so conversation stays grounded after user clicked Setujui
-    let geminiFollowUp = "";
-    const apiKey = getGeminiApiKey();
-    if (apiKey && toolResult?.success) {
-      try {
-        const ai = getAiClient();
-        const follow = await ai.interactions.create({
-          model: "gemini-4-hydrogen",
-          input: [
-            { type: "user_input", content: [{ type: "text", text: `User telah menekan tombol Setujui untuk aksi ${toolName}.` }] },
-            {
-              type: "function_result",
-              call_id: callId,
-              name: toolName,
-              result: JSON.stringify(toolResult),
-            },
-          ],
-          system_instruction:
-            language === "en"
-              ? "Confirm the approved change in 1 concise, friendly sentence based strictly on the function_result."
-              : "Konfirmasi perubahan yang telah disetujui dalam 1 kalimat singkat dan ramah berdasarkan function_result saja.",
-          store: false,
-        });
-        geminiFollowUp = String(follow?.output_text || "").trim();
-      } catch (followErr) {
-        console.warn("[AI functionResponse follow-up skipped]:", followErr);
-      }
-    }
-
     return res.json({
       success: true,
       snapshotId,
@@ -6429,8 +6437,8 @@ app.post("/api/ai/execute-approved-action", async (req, res) => {
       executedActions,
       toolResult,
       functionResponse: { name: toolName, response: toolResult },
-      summary: summary || geminiFollowUp || "Perubahan berhasil disetujui dan dijalankan.",
-      followUpReply: geminiFollowUp || summary,
+      summary: summary || "Perubahan berhasil diterapkan.",
+      followUpReply: summary || "Perubahan berhasil diterapkan.",
     });
   } catch (error: any) {
     console.error("[AI Execute Approved Action Error]:", error);
@@ -7252,6 +7260,19 @@ app.post("/api/users/monthly-reset/settings", async (req: any, res: any) => {
       args: [enabled ? 1 : 0, resetDay, cycleStartDate, cycleResetAt, lastResetPeriod, cleanEmail],
     });
 
+    await db.execute({
+      sql: `INSERT INTO user_settings (user_email, monthly_reset_enabled, monthly_reset_day, cycle_start_date, cycle_reset_at, last_reset_period, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(user_email) DO UPDATE SET
+              monthly_reset_enabled = excluded.monthly_reset_enabled,
+              monthly_reset_day = excluded.monthly_reset_day,
+              cycle_start_date = excluded.cycle_start_date,
+              cycle_reset_at = excluded.cycle_reset_at,
+              last_reset_period = excluded.last_reset_period,
+              updated_at = excluded.updated_at`,
+      args: [cleanEmail, enabled ? 1 : 0, resetDay, cycleStartDate, cycleResetAt, lastResetPeriod, new Date().toISOString()],
+    }).catch(() => {});
+
     return res.json({
       success: true,
       settings: {
@@ -7870,6 +7891,15 @@ app.post("/api/feedback", async (req: any, res: any) => {
       error: err?.message || "Gagal mengirim saran.",
     });
   }
+});
+
+// Global JSON error handler for all /api/* routes so plain text errors never break JSON parsing
+app.use('/api', (err: any, _req: any, res: any, _next: any) => {
+  console.error('[API Error Handler]:', err?.message || err);
+  if (res.headersSent) return;
+  return res.status(Number(err?.status) >= 400 && Number(err?.status) < 600 ? Number(err.status) : 500).json({
+    error: err?.message || 'Terjadi kesalahan pada server.',
+  });
 });
 
 // Asynchronous background database initialization so it never blocks startup or serverless container boot

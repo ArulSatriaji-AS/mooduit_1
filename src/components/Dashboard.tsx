@@ -38,6 +38,7 @@ import {
   fetchAiStreakMotivation,
   updateTransactionDB,
   deleteTransactionDB,
+  safeFetchJson,
 } from "../utils/api";
 import { callGeminiHybrid } from "../utils/geminiClient";
 import { isDobMatchingLocalToday } from "../hooks/useAutoNotifications";
@@ -172,11 +173,80 @@ interface PendingApprovalItem {
 interface ChatMessage {
   text: string;
   isAi: boolean;
+  isNew?: boolean;
   executedActions?: ExecutedActionItem[];
   pendingDeletes?: PendingDeleteItem[];
   pendingBulkActions?: PendingBulkActionItem[];
   pendingApprovals?: PendingApprovalItem[];
 }
+
+interface AnimatedMessageTextProps {
+  text: string;
+  isAi: boolean;
+  animate?: boolean;
+  renderMarkdown: (text: string, isAi?: boolean) => { __html: string };
+  onTick?: () => void;
+  onComplete?: () => void;
+}
+
+const AnimatedMessageText: React.FC<AnimatedMessageTextProps> = ({
+  text,
+  isAi,
+  animate = false,
+  renderMarkdown,
+  onTick,
+  onComplete,
+}) => {
+  const [displayedText, setDisplayedText] = React.useState<string>(animate ? "" : text);
+  const doneRef = React.useRef(false);
+
+  React.useEffect(() => {
+    if (!animate) {
+      setDisplayedText(text);
+      return;
+    }
+    const tokens = text.match(/\S+\s*/g) || (text ? [text] : []);
+    if (tokens.length === 0) {
+      setDisplayedText("");
+      return;
+    }
+    doneRef.current = false;
+    let index = 0;
+    let cancelled = false;
+    setDisplayedText("");
+
+    const timer = window.setInterval(() => {
+      if (cancelled) return;
+      index += 1;
+      const chunk = tokens.slice(0, index).join("");
+      setDisplayedText(chunk);
+      onTick?.();
+      if (index >= tokens.length) {
+        window.clearInterval(timer);
+        if (!doneRef.current) {
+          doneRef.current = true;
+          onComplete?.();
+        }
+      }
+    }, 18);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [text, animate]);
+
+  return (
+    <div
+      className={
+        isAi
+          ? "text-sm leading-relaxed text-[#0F172A] dark:text-slate-100 space-y-1.5 mb-0 break-words overflow-visible h-auto max-h-none"
+          : "text-sm leading-relaxed text-white space-y-1.5 mb-0 break-words overflow-visible h-auto max-h-none"
+      }
+      dangerouslySetInnerHTML={renderMarkdown(displayedText || (animate ? " " : text), isAi)}
+    />
+  );
+};
 
 interface DashboardProps {
   onNavigate: (page: string) => void;
@@ -1620,10 +1690,11 @@ export default function Dashboard({
             text:
               String(data?.reply || data?.text || "").trim() ||
               t(
-                "Silakan tekan tombol Setujui pada kartu di bawah untuk menerapkan perubahan.",
-                "Please tap Setujui below to apply this change.",
+                "Siap diterapkan. Silakan periksa rincian di bawah, lalu pilih **Iya** untuk menyimpan atau **Tidak** untuk membatalkan.",
+                "Ready to apply. Please review below and tap **Iya** to save or **Tidak** to cancel.",
               ),
             isAi: true,
+            isNew: true,
             pendingApprovals: qpApprovals,
             pendingBulkActions: qpBulk,
           },
@@ -3054,10 +3125,10 @@ export default function Dashboard({
     );
 
     try {
-      const res = await fetch("/api/ai/execute-approved-action", {
+      const result = await safeFetchJson<any>("/api/ai/execute-approved-action", {
         method: "POST",
         credentials: "include",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "user-email": userEmail },
         body: JSON.stringify({
           user_email: userEmail,
           toolName: targetAppr.toolName,
@@ -3067,9 +3138,9 @@ export default function Dashboard({
           clientLocalDate: getDeviceLocalDate(),
         }),
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data?.success) {
-        throw new Error(data?.error || t("Gagal menjalankan aksi yang disetujui.", "Failed to apply approved action."));
+      const data = result.data || {};
+      if (!result.ok || !data?.success) {
+        throw new Error(result.error || data?.error || t("Gagal menjalankan aksi yang disetujui.", "Failed to apply approved action."));
       }
 
       const applied = data?.appliedFlags || null;
@@ -3176,15 +3247,15 @@ export default function Dashboard({
     );
 
     try {
-      const res = await fetch("/api/ai/restore-snapshot", {
+      const result = await safeFetchJson<any>("/api/ai/restore-snapshot", {
         method: "POST",
         credentials: "include",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "user-email": userEmail },
         body: JSON.stringify({ user_email: userEmail, snapshotId: targetAppr.snapshotId }),
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data?.success) {
-        throw new Error(data?.error || t("Gagal memulihkan snapshot.", "Failed to restore snapshot."));
+      const data = result.data || {};
+      if (!result.ok || !data?.success) {
+        throw new Error(result.error || data?.error || t("Gagal memulihkan snapshot.", "Failed to restore snapshot."));
       }
 
       await syncAfterAiMutation();
@@ -3337,10 +3408,10 @@ export default function Dashboard({
 
     while (attempts < maxAttempts) {
       try {
-        const res = await fetch("/api/chat", {
+        const fetchRes = await safeFetchJson<any>("/api/chat", {
           method: "POST",
           credentials: "include",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", "user-email": user_email },
           body: JSON.stringify({
             message: userMessage,
             messages: updatedMessages.map((m) => ({ text: m.text, isAi: m.isAi })),
@@ -3351,11 +3422,11 @@ export default function Dashboard({
           }),
         });
 
-        const status = res.status;
-        const data = await res.json().catch(() => ({}));
+        const status = fetchRes.status;
+        const data = fetchRes.data || {};
 
-        if (!res.ok) {
-          const errStr = String(data?.error || data?.text || data?.reply || `Server error ${status}`);
+        if (!fetchRes.ok) {
+          const errStr = String(fetchRes.error || data?.error || data?.text || data?.reply || `Server error ${status}`);
           lastError = errStr;
           const errLower = errStr.toLowerCase();
           const isRetryable =
@@ -3499,7 +3570,7 @@ export default function Dashboard({
       const finalText =
         replyText ||
         (pendingApprovals.length > 0
-          ? t("Silakan periksa dan tekan tombol Setujui pada kartu berikut:", "Please review and tap Setujui below:")
+          ? t("Siap diterapkan. Silakan pilih **Iya** atau **Tidak** pada kartu di bawah:", "Ready to apply. Please tap **Iya** or **Tidak** below:")
           : pendingBulkActions.length > 0
           ? t("Silakan konfirmasi aksi reset/hapus massal pada kartu berikut:", "Please confirm the bulk reset action below:")
           : pendingDeletes.length > 0
@@ -3512,6 +3583,7 @@ export default function Dashboard({
           {
             text: finalText,
             isAi: true,
+            isNew: true,
             executedActions,
             pendingDeletes,
             pendingBulkActions,
@@ -3542,7 +3614,7 @@ export default function Dashboard({
         });
         if (hybridRes.text) {
           hybridRecovered = true;
-          setMessages((prev) => [...prev, { text: hybridRes.text, isAi: true }]);
+          setMessages((prev) => [...prev, { text: hybridRes.text, isAi: true, isNew: true }]);
         }
       } catch (hybridErr) {
         console.warn("[MOODUIT AI Advisor] Hybrid fallback failed:", hybridErr);
@@ -4757,13 +4829,21 @@ export default function Dashboard({
                     </div>
                   )}
 
-                  <div
-                    className={
-                      msg.isAi
-                        ? "text-sm leading-relaxed text-[#0F172A] dark:text-slate-100 space-y-1.5 mb-0 break-words overflow-visible h-auto max-h-none"
-                        : "text-sm leading-relaxed text-white space-y-1.5 mb-0 break-words overflow-visible h-auto max-h-none"
-                    }
-                    dangerouslySetInnerHTML={renderMarkdown(msg.text, msg.isAi)}
+                  <AnimatedMessageText
+                    text={msg.text}
+                    isAi={msg.isAi}
+                    animate={Boolean(msg.isAi && msg.isNew)}
+                    renderMarkdown={renderMarkdown}
+                    onTick={() => {
+                      if (chatScrollRef.current) {
+                        chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
+                      }
+                    }}
+                    onComplete={() => {
+                      setMessages((prev) =>
+                        prev.map((m, mi) => (mi === i && m.isNew ? { ...m, isNew: false } : m)),
+                      );
+                    }}
                   />
 
                   {/* KARTU HASIL AKSI AI (SERAGAM NAVY/BEIGE + UNDO) */}
@@ -5014,7 +5094,7 @@ export default function Dashboard({
                               <div className="flex items-start justify-between gap-2">
                                 <div className="min-w-0 flex-1">
                                   <span className="inline-block bg-[#112F58] dark:bg-[#B9AB8C] text-white dark:text-[#0A192F] text-[10px] font-semibold px-2 py-0.5 rounded-full">
-                                    {appr.undone ? t("Dipulihkan", "Undone") : t("Disetujui", "Approved")}
+                                    {appr.undone ? t("Dipulihkan", "Undone") : t("Berhasil Diterapkan", "Applied")}
                                   </span>
                                   <div className="text-xs font-semibold text-[#112F58] dark:text-white leading-snug mt-1 break-words">
                                     {appr.title}
@@ -5063,7 +5143,7 @@ export default function Dashboard({
                               }`}>
                                 {isCancelled
                                   ? t("Dibatalkan", "Cancelled")
-                                  : t("Persetujuan Perubahan", "Approval Required")}
+                                  : t("Konfirmasi Aksi", "Confirm Action")}
                               </span>
                               <div className="text-xs font-semibold text-[#112F58] dark:text-white mt-1 leading-snug break-words">
                                 {appr.title}
@@ -5092,7 +5172,7 @@ export default function Dashboard({
                                   className="w-full min-w-0 text-xs font-semibold py-2 px-2.5 bg-[#112F58] hover:bg-[#0A192F] text-white border-0 cursor-pointer disabled:opacity-60 transition-colors break-words"
                                   style={{ borderRadius: "8px" }}
                                 >
-                                  {appr.isProcessing ? t("Memproses...", "Processing...") : t("Setujui", "Approve")}
+                                  {appr.isProcessing ? t("Menyimpan...", "Saving...") : t("Iya", "Yes")}
                                 </button>
                                 <button
                                   type="button"
@@ -5101,7 +5181,7 @@ export default function Dashboard({
                                   className="w-full min-w-0 text-xs font-semibold py-2 px-2.5 bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:border-slate-600 dark:text-slate-200 cursor-pointer disabled:opacity-60 transition-colors break-words"
                                   style={{ borderRadius: "8px" }}
                                 >
-                                  {t("Batal", "Cancel")}
+                                  {t("Tidak", "No")}
                                 </button>
                               </div>
                             )}
@@ -5193,7 +5273,7 @@ export default function Dashboard({
                                 >
                                   {bulk.isProcessing
                                     ? t("Memproses...", "Processing...")
-                                    : t("Setujui", "Approve")}
+                                    : t("Iya", "Yes")}
                                 </button>
                                 <button
                                   type="button"
@@ -5202,7 +5282,7 @@ export default function Dashboard({
                                   className="w-full min-w-0 text-xs font-semibold py-2 px-2.5 bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:border-slate-600 dark:text-slate-200 cursor-pointer disabled:opacity-60 transition-colors break-words"
                                   style={{ borderRadius: "8px" }}
                                 >
-                                  {t("Batal", "Cancel")}
+                                  {t("Tidak", "No")}
                                 </button>
                               </div>
                             )}
@@ -5234,20 +5314,21 @@ export default function Dashboard({
                   <span>{t("🎙️ Bicara sekarang... MOODUIT sedang mendengarkan", "🎙️ Speak now... MOODUIT is listening")}</span>
                 </div>
               )}
-              <div className="flex items-center gap-2 mooduit-chat-input-wrapper bg-slate-100 dark:bg-[#0F172A] border border-[#CBD5E1] dark:border-slate-600 rounded-2xl px-2.5 py-1.5">
+              <div className="flex items-center gap-2 mooduit-chat-input-wrapper bg-slate-100 dark:bg-[#0F172A] border border-[#CBD5E1] dark:border-slate-600 rounded-2xl px-3 py-2">
                 <textarea
                   rows={2}
                   value={chatInput}
                   onChange={(e) => setChatInput(e.target.value)}
                   onKeyDown={handleKeyDown}
-                  className="w-full border-none bg-transparent p-1 shadow-none resize-none flex-1 outline-none focus:ring-0 text-[#0A192F] dark:text-white placeholder:text-[#334155] dark:placeholder:text-[#CBD5E1] text-sm sm:text-base font-medium leading-normal"
+                  className="bg-transparent border-0 outline-none focus:ring-0 resize-none shadow-none p-0 pr-2 flex-1 min-w-0 text-[#0A192F] dark:text-white placeholder:text-[#334155] dark:placeholder:text-[#CBD5E1] text-sm sm:text-base font-medium leading-normal"
                   placeholder={isListening ? t("Mendengarkan suara kamu...", "Listening to your voice...") : t("Catat, edit, hapus, atau tanya saldo...", "Log, edit, delete, or check balance...")}
                   style={{
                     minHeight: "44px",
                     maxHeight: "120px",
                     outline: "none",
-                    border: "none",
+                    border: 0,
                     boxShadow: "none",
+                    background: "transparent",
                   }}
                 />
                 <button
