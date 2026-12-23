@@ -3,7 +3,6 @@ import { motion, AnimatePresence } from 'motion/react';
 import { toast } from 'react-hot-toast';
 import { 
   User, 
-  Languages, 
   LogOut,
   ChevronRight,
   ChevronDown,
@@ -12,7 +11,6 @@ import {
   Camera,
   Eye,
   EyeOff,
-  Lock,
   BookOpen,
   X,
   Gift,
@@ -20,7 +18,8 @@ import {
   Calendar,
   RotateCcw,
   AlertTriangle,
-  Sparkles
+  Sparkles,
+  ExternalLink
 } from 'lucide-react';
 import { useThemeLanguage } from '../context/ThemeLanguageContext';
 import { BirthdayModal, isUserBirthdayToday } from './BirthdayModal';
@@ -46,6 +45,8 @@ export default function Settings({ onLogout, monthlyResetSettings, onMonthlyRese
   const { theme, toggleTheme, language, setLanguage, t } = useThemeLanguage();
   const [notifEnabled, setNotifEnabled] = useState(true);
   const [isLangOpen, setIsLangOpen] = useState(false);
+  const langBtnRef = useRef<HTMLButtonElement>(null);
+  const [langMenuPos, setLangMenuPos] = useState<{ top: number; right: number } | null>(null);
   const darkMode = theme === 'dark';
 
   const [currentAvatar, setCurrentAvatar] = useState(() => {
@@ -60,7 +61,7 @@ export default function Settings({ onLogout, monthlyResetSettings, onMonthlyRese
   const [isEditingPassword, setIsEditingPassword] = useState(false);
 
   // VIEW NAVIGATION STATE
-  const [activeView, setActiveView] = useState<'main' | 'profile'>('main');
+  const [activeView, setActiveView] = useState<'main' | 'profile' | 'donation' | 'feedback'>('main');
 
   // USER PROFILE FIELDS
   const [userName, setUserName] = useState(() => {
@@ -87,6 +88,99 @@ export default function Settings({ onLogout, monthlyResetSettings, onMonthlyRese
   const [isResetConfirmModalOpen, setIsResetConfirmModalOpen] = useState(false);
   const [isResetCalendarOpen, setIsResetCalendarOpen] = useState(false);
   const resetCalendarRef = useRef<HTMLDivElement>(null);
+
+  // Donasi Peduli Bencana & Kirim Saran ke Pengembang
+  const RUMAH_ZAKAT_DONATION_URL =
+    'https://www.rumahzakat.org/donasi/bantu-gempa-ntt?source=1012022001023&utm_campaign=button_list_PeduliGempaNTT&utm_medium=referral&utm_source=later-linkinbio';
+  const DEVELOPER_EMAIL = 'arulsatriaji5@gmail.com';
+
+  const [feedbackSubject, setFeedbackSubject] = useState('');
+  const [feedbackMessage, setFeedbackMessage] = useState('');
+  const [isSendingFeedback, setIsSendingFeedback] = useState(false);
+  const [feedbackStatus, setFeedbackStatus] = useState<{ type: 'success' | 'info' | 'error'; text: string } | null>(null);
+
+  const triggerMailtoFallback = (targetEmail: string, subjectText: string, message: string) => {
+    const cleanTarget = targetEmail || DEVELOPER_EMAIL;
+    const finalSubject = subjectText.trim() || `[MOODUIT] Masukan dari ${userName || 'Pengguna'}`;
+    const body = [
+      `Nama: ${userName || 'Pengguna MOODUIT'}`,
+      `Email: ${userEmail || '-'}`,
+      '',
+      message,
+    ].join('\n');
+    const mailtoHref = `mailto:${encodeURIComponent(cleanTarget)}?subject=${encodeURIComponent(finalSubject)}&body=${encodeURIComponent(body)}`;
+    const link = document.createElement('a');
+    link.href = mailtoHref;
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  const handleSendFeedback = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanSubject = feedbackSubject.trim();
+    const cleanMsg = feedbackMessage.trim();
+    if (!cleanMsg) {
+      setFeedbackStatus({
+        type: 'error',
+        text: t('Tulis pesan terlebih dahulu sebelum mengirim.', 'Please write your message before sending.'),
+      });
+      return;
+    }
+
+    setIsSendingFeedback(true);
+    setFeedbackStatus(null);
+    let devEmailFound = DEVELOPER_EMAIL;
+
+    try {
+      const apiRes = await fetch('/api/feedback', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userName: userName || 'Pengguna MOODUIT',
+          userEmail: userEmail || '',
+          subject: cleanSubject || `Masukan MOODUIT - ${userName || 'Pengguna'}`,
+          topic: cleanSubject || 'Masukan Umum',
+          message: cleanMsg,
+        }),
+      });
+      const apiData = await apiRes.json().catch(() => null);
+      if (apiData?.developerEmail) devEmailFound = String(apiData.developerEmail);
+
+      if (apiRes.ok && apiData?.success) {
+        setFeedbackSubject('');
+        setFeedbackMessage('');
+        const okText = t(
+          `Pesan kamu berhasil terkirim ke ${devEmailFound}. Terima kasih!`,
+          `Your message was sent to ${devEmailFound}. Thank you!`
+        );
+        setFeedbackStatus({ type: 'success', text: okText });
+        toast.success(okText);
+        return;
+      }
+
+      // Automatic mailto fallback
+      triggerMailtoFallback(devEmailFound, cleanSubject, cleanMsg);
+      const infoText = t(
+        `Membuka aplikasi email default ke ${devEmailFound}.`,
+        `Opening your default email app addressed to ${devEmailFound}.`
+      );
+      setFeedbackStatus({ type: 'info', text: infoText });
+      toast.success(infoText);
+    } catch {
+      triggerMailtoFallback(devEmailFound, cleanSubject, cleanMsg);
+      setFeedbackStatus({
+        type: 'info',
+        text: t(
+          `Layanan kirim langsung belum tersedia. Aplikasi email default ke ${devEmailFound} dibuka sebagai alternatif.`,
+          `Direct sending is unavailable. Opening your default email app to ${devEmailFound}.`
+        ),
+      });
+    } finally {
+      setIsSendingFeedback(false);
+    }
+  };
 
   React.useEffect(() => {
     if (!isResetCalendarOpen) return;
@@ -412,8 +506,8 @@ export default function Settings({ onLogout, monthlyResetSettings, onMonthlyRese
   return (
     <div className="w-full max-w-full px-4 mx-auto box-border min-h-screen overflow-x-hidden flex flex-col items-center pb-32 md:pb-12 !bg-transparent dark:bg-slate-900">
       
-      {/* CONTAINER KONTEN - BEBAS DARI WARNA ABU-ABU */}
-      <div className="w-full max-w-md md:max-w-2xl lg:max-w-3xl mx-auto flex flex-col gap-5 pt-6 md:pt-10 !bg-transparent box-border">
+      {/* CONTAINER KONTEN - LEBAR SEJAJAR DENGAN HALAMAN LAIN */}
+      <div className="max-w-5xl w-full mx-auto flex flex-col gap-5 pt-6 md:pt-10 !bg-transparent box-border">
         
         <AnimatePresence mode="wait">
           {activeView === 'main' ? (
@@ -481,23 +575,8 @@ export default function Settings({ onLogout, monthlyResetSettings, onMonthlyRese
                   boxSizing: 'border-box'
                 }}>
                   
-                  {/* Bagian Kiri: Ikon dan Teks Dipaksa Muncul */}
-                  <div className="flex-grow-1 min-w-0" style={{ display: 'flex', alignItems: 'center', gap: '1rem', minWidth: 0, overflow: 'hidden' }}>
-                    <div style={{
-                      width: '40px',
-                      height: '40px',
-                      borderRadius: '9999px',
-                      backgroundColor: theme === 'dark' ? '#334155' : '#f1f5f9',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      color: theme === 'dark' ? '#cbd5e1' : '#64748b',
-                      flexShrink: 0
-                    }}>
-                      <svg style={{ width: '20px', height: '20px' }} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z"></path></svg>
-                    </div>
-                    
-                    {/* INLINE STYLE MUTLAK UNTUK TEKS */}
+                  {/* Bagian Kiri: Teks Ringkas */}
+                  <div className="flex-grow-1 min-w-0" style={{ display: 'flex', alignItems: 'center', minWidth: 0, overflow: 'hidden' }}>
                     <span className="truncate text-sm sm:text-base font-bold text-[#112F58] dark:text-white">
                       {t("Mode Gelap", "Dark Mode")}
                     </span>
@@ -544,42 +623,58 @@ export default function Settings({ onLogout, monthlyResetSettings, onMonthlyRese
                   </button>
                 </div>
 
-                <div className="w-full card-mooduit mb-4 p-0 box-border relative overflow-visible">
-                  <div className="list-group list-group-flush border-0">
-                    <div className="list-group-item d-flex align-items-center justify-content-between p-3 border-0 border-bottom w-full flex-nowrap relative overflow-visible" style={{ minWidth: 0 }}>
-                      <div className="d-flex align-items-center gap-3 flex-grow-1 min-w-0 overflow-hidden" style={{ minWidth: 0 }}>
-                        <div className="p-2 bg-light rounded-lg flex-shrink-0"><Languages size={20} /></div>
+                <div
+                  className="w-full card-mooduit mb-4 p-0 box-border relative rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 shadow-sm"
+                  style={{ borderRadius: '16px' }}
+                >
+                  <div className="list-group list-group-flush border-0 rounded-none">
+                    <div className="list-group-item d-flex align-items-center justify-content-between p-3 border-0 border-bottom w-full flex-nowrap relative bg-transparent" style={{ minWidth: 0, borderRadius: 0 }}>
+                      <div className="d-flex align-items-center flex-grow-1 min-w-0 overflow-hidden" style={{ minWidth: 0 }}>
                         <span className="font-semibold text-sm sm:text-base truncate text-slate-800 dark:text-slate-100" style={{ minWidth: 0 }}>{t("Bahasa", "Language")}</span>
                       </div>
                       
                       {/* CUSTOM DROPDOWN LANGUAGE */}
                       <div className="relative flex-shrink-0">
                         <button
+                          ref={langBtnRef}
                           type="button"
-                          onClick={() => setIsLangOpen(!isLangOpen)}
-                          className="flex items-center justify-end gap-2 bg-transparent border-0 !text-[#112F58] dark:!text-slate-100 font-extrabold cursor-pointer p-0 m-0 outline-none shadow-none text-xs sm:text-sm"
+                          onClick={() => {
+                            if (!isLangOpen && langBtnRef.current) {
+                              const rect = langBtnRef.current.getBoundingClientRect();
+                              setLangMenuPos({
+                                top: rect.bottom + 8,
+                                right: Math.max(12, window.innerWidth - rect.right),
+                              });
+                            }
+                            setIsLangOpen((prev) => !prev);
+                          }}
+                          className="flex items-center justify-end gap-2 bg-transparent border-0 rounded-none !text-[#112F58] dark:!text-slate-100 font-extrabold cursor-pointer p-0 m-0 outline-none focus:outline-none focus:ring-0 shadow-none text-xs sm:text-sm"
+                          style={{ borderRadius: 0 }}
                           id="language_dropdown_button"
                         >
                           <span>{language === 'id' ? t("Bahasa Indonesia", "Indonesian") : t("Bahasa Inggris", "English")}</span>
                           <ChevronDown size={16} className={`transition-transform duration-200 ${isLangOpen ? 'rotate-180 text-[#112F58] dark:text-slate-100' : 'text-slate-400 dark:text-slate-300'}`} />
                         </button>
 
-                        {isLangOpen && (
+                        {isLangOpen && langMenuPos && (
                           <>
                             {/* Backdrop to catch clicks outside */}
                             <div 
-                              className="fixed inset-0 z-40 bg-transparent" 
+                              className="fixed inset-0 z-[1990] bg-transparent" 
                               onClick={() => setIsLangOpen(false)}
                             />
-                            {/* Curved Pop-up Menu */}
-                            <div className="absolute top-full right-0 mt-2 w-48 bg-white dark:bg-slate-800 border border-slate-100 dark:border-slate-600 rounded-2xl shadow-xl overflow-hidden z-50">
+                            {/* Curved Pop-up Menu positioned outside overflow-hidden card */}
+                            <div
+                              className="fixed w-48 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-600 rounded-2xl shadow-xl overflow-hidden z-[2000]"
+                              style={{ top: `${langMenuPos.top}px`, right: `${langMenuPos.right}px` }}
+                            >
                               <button
                                 type="button"
                                 onClick={() => {
                                   setLanguage('id');
                                   setIsLangOpen(false);
                                 }}
-                                className={`w-full text-left px-4 py-3 text-sm font-bold !text-[#112F58] dark:!text-slate-100 transition-colors cursor-pointer border-b border-slate-100 dark:border-slate-600 last:border-0 ${
+                                className={`w-full text-left px-4 py-3 text-sm font-bold !text-[#112F58] dark:!text-slate-100 transition-colors cursor-pointer border-0 border-b border-slate-100 dark:border-slate-600 ${
                                   language === 'id' ? 'bg-slate-100 dark:bg-slate-700' : 'bg-white hover:bg-slate-50 dark:bg-slate-800 dark:hover:bg-slate-700'
                                 }`}
                               >
@@ -591,7 +686,7 @@ export default function Settings({ onLogout, monthlyResetSettings, onMonthlyRese
                                   setLanguage('en');
                                   setIsLangOpen(false);
                                 }}
-                                className={`w-full text-left px-4 py-3 text-sm font-bold !text-[#112F58] dark:!text-slate-100 transition-colors cursor-pointer border-b border-slate-100 dark:border-slate-600 last:border-0 ${
+                                className={`w-full text-left px-4 py-3 text-sm font-bold !text-[#112F58] dark:!text-slate-100 transition-colors cursor-pointer border-0 ${
                                   language === 'en' ? 'bg-slate-100 dark:bg-slate-700' : 'bg-white hover:bg-slate-50 dark:bg-slate-800 dark:hover:bg-slate-700'
                                 }`}
                               >
@@ -608,8 +703,7 @@ export default function Settings({ onLogout, monthlyResetSettings, onMonthlyRese
                       type="button"
                       style={{ minWidth: 0 }}
                     >
-                      <div className="privacy-left d-flex align-items-center gap-3 flex-grow-1 min-w-0 overflow-hidden" style={{ minWidth: 0 }}>
-                        <div className="privacy-icon-wrapper flex-shrink-0"><BookOpen size={20} /></div>
+                      <div className="privacy-left d-flex align-items-center flex-grow-1 min-w-0 overflow-hidden" style={{ minWidth: 0 }}>
                         <div className="text-left min-w-0 flex-1">
                           <span className="privacy-text truncate font-bold text-slate-800 dark:text-slate-100 block text-sm sm:text-base" style={{ margin: 0 }}>
                             {t("Panduan Aplikasi", "App Guide")}
@@ -630,21 +724,16 @@ export default function Settings({ onLogout, monthlyResetSettings, onMonthlyRese
                 </h2>
                 <div className="w-full card-mooduit p-4 sm:p-5 mb-4 border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-800 rounded-2xl flex flex-col gap-4 relative overflow-visible">
                   <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-start gap-3 min-w-0">
-                      <div className="w-10 h-10 rounded-xl bg-[#112F58] text-white flex items-center justify-center shrink-0">
-                        <Calendar size={20} />
-                      </div>
-                      <div className="min-w-0">
-                        <h3 className="text-base sm:text-lg font-extrabold text-[#0A192F] dark:text-white m-0">
-                          {t("Siklus & Reset Uang Bulanan", "Monthly Cycle & Balance Reset")}
-                        </h3>
-                        <p className="text-xs sm:text-sm font-medium text-[#334155] dark:text-[#CBD5E1] mt-1 mb-0">
-                          {t(
-                            "Atur tanggal reset saldo aktif setiap bulan (misal tanggal gajian). Riwayat lama tetap aman tersimpan di Riwayat, Analisa, & AI.",
-                            "Set a monthly active balance reset day (e.g., payday). Past records stay intact in History, Analysis & AI."
-                          )}
-                        </p>
-                      </div>
+                    <div className="min-w-0">
+                      <h3 className="text-base sm:text-lg font-extrabold text-[#0A192F] dark:text-white m-0">
+                        {t("Siklus & Reset Uang Bulanan", "Monthly Cycle & Balance Reset")}
+                      </h3>
+                      <p className="text-xs sm:text-sm font-medium text-[#334155] dark:text-[#CBD5E1] mt-1 mb-0">
+                        {t(
+                          "Atur tanggal reset saldo aktif setiap bulan (misal tanggal gajian). Riwayat lama tetap aman tersimpan di Riwayat, Analisa, & AI.",
+                          "Set a monthly active balance reset day (e.g., payday). Past records stay intact in History, Analysis & AI."
+                        )}
+                      </p>
                     </div>
 
                     <button
@@ -852,8 +941,7 @@ export default function Settings({ onLogout, monthlyResetSettings, onMonthlyRese
                       type="button"
                       style={{ minWidth: 0 }}
                     >
-                      <div className="privacy-left d-flex align-items-center gap-3 flex-grow-1 min-w-0 overflow-hidden" style={{ minWidth: 0 }}>
-                        <div className="privacy-icon-wrapper flex-shrink-0"><Lock size={20} /></div>
+                      <div className="privacy-left d-flex align-items-center flex-grow-1 min-w-0 overflow-hidden" style={{ minWidth: 0 }}>
                         <div className="text-left min-w-0 flex-1">
                           <span className="privacy-text truncate font-bold text-[#0A192F] dark:text-white block text-sm sm:text-base" style={{ margin: 0 }}>
                             {t("Keamanan Akun", "Account Security")}
@@ -873,8 +961,7 @@ export default function Settings({ onLogout, monthlyResetSettings, onMonthlyRese
                       type="button"
                       style={{ minWidth: 0 }}
                     >
-                      <div className="privacy-left d-flex align-items-center gap-3 flex-grow-1 min-w-0 overflow-hidden" style={{ minWidth: 0 }}>
-                        <div className="privacy-icon-wrapper flex-shrink-0"><Shield size={20} /></div>
+                      <div className="privacy-left d-flex align-items-center flex-grow-1 min-w-0 overflow-hidden" style={{ minWidth: 0 }}>
                         <div className="text-left min-w-0 flex-1">
                           <span className="privacy-text truncate font-bold text-[#0A192F] dark:text-white block text-sm sm:text-base" style={{ margin: 0 }}>
                             {t("Privasi & Keamanan", "Privacy & Security")}
@@ -883,6 +970,51 @@ export default function Settings({ onLogout, monthlyResetSettings, onMonthlyRese
                             {t("Aturan & enkripsi perlindungan data", "Data protection rules & encryption")}
                           </span>
                         </div>
+                      </div>
+                      <ChevronRight size={18} className="privacy-chevron flex-shrink-0" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* DUKUNG & MASUKAN (NAVIGASI KE SUB-HALAMAN) */}
+                <h2 className="font-bold text-[#334155] dark:text-[#CBD5E1] text-xs sm:text-sm uppercase tracking-wider mb-3 px-2">
+                  {t("Dukung & Masukan", "Support & Feedback")}
+                </h2>
+                <div className="w-full card-mooduit overflow-hidden mb-4 p-0 box-border border border-[#CBD5E1] dark:border-slate-700">
+                  <div className="list-group list-group-flush border-0">
+                    <button
+                      type="button"
+                      onClick={() => setActiveView('donation')}
+                      className="privacy-btn d-flex align-items-center justify-content-between p-3.5 border-0 border-bottom w-full overflow-hidden flex-nowrap"
+                      style={{ minWidth: 0 }}
+                    >
+                      <div className="text-left min-w-0 flex-1">
+                        <span className="privacy-text truncate font-bold text-[#0A192F] dark:text-white block text-sm sm:text-base" style={{ margin: 0 }}>
+                          {t("Donasi Peduli Bencana", "Disaster Relief Donation")}
+                        </span>
+                        <span className="text-xs sm:text-sm font-medium text-[#334155] dark:text-[#CBD5E1] block mt-0.5 truncate">
+                          {t("Salurkan bantuan kemanusiaan via Rumah Zakat", "Send humanitarian aid via Rumah Zakat")}
+                        </span>
+                      </div>
+                      <ChevronRight size={18} className="privacy-chevron flex-shrink-0" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFeedbackStatus(null);
+                        setActiveView('feedback');
+                      }}
+                      className="privacy-btn d-flex align-items-center justify-content-between p-3.5 border-0 w-full overflow-hidden flex-nowrap"
+                      style={{ minWidth: 0 }}
+                    >
+                      <div className="text-left min-w-0 flex-1">
+                        <span className="privacy-text truncate font-bold text-[#0A192F] dark:text-white block text-sm sm:text-base" style={{ margin: 0 }}>
+                          {t("Kirim Saran ke Pengembang", "Send Feedback to Developer")}
+                        </span>
+                        <span className="text-xs sm:text-sm font-medium text-[#334155] dark:text-[#CBD5E1] block mt-0.5 truncate">
+                          {t("Ide fitur, laporan kendala, atau masukan langsung", "Feature ideas, bug reports, or direct feedback")}
+                        </span>
                       </div>
                       <ChevronRight size={18} className="privacy-chevron flex-shrink-0" />
                     </button>
@@ -902,6 +1034,153 @@ export default function Settings({ onLogout, monthlyResetSettings, onMonthlyRese
                   <p className="text-muted text-xs sm:text-sm">{t("Dibuat dengan ❤️ untuk Gen Z", "Made with ❤️ for Gen Z")}</p>
                 </div>
               </div>
+            </motion.div>
+          ) : activeView === 'donation' ? (
+            <motion.div
+              key="donation-settings"
+              initial={{ opacity: 0, x: 15 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: -15 }}
+              transition={{ duration: 0.25, ease: "easeInOut" }}
+              className="w-full flex flex-col gap-5 !bg-transparent"
+            >
+              <div className="mooduit-profile-header">
+                <button
+                  type="button"
+                  onClick={() => setActiveView('main')}
+                  className="mooduit-profile-back-btn"
+                >
+                  <ArrowLeft size={20} />
+                  <span>{t("Kembali ke Pengaturan", "Back to Settings")}</span>
+                </button>
+                <h2 className="mooduit-profile-title">{t("Donasi Peduli Bencana", "Disaster Relief Donation")}</h2>
+              </div>
+
+              <div className="w-full card-mooduit border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-800 rounded-2xl p-6 sm:p-8 space-y-5">
+                <div className="space-y-3 border-l-4 border-l-[#B9AB8C] pl-4">
+                  <h3 className="text-lg sm:text-xl font-extrabold text-[#0A192F] dark:text-white m-0">
+                    {t("Ulurkan Tangan untuk Saudara Terdampak Bencana", "Extend a Hand to Disaster-Affected Communities")}
+                  </h3>
+                  <p className="text-sm sm:text-base text-[#334155] dark:text-[#CBD5E1] leading-relaxed m-0">
+                    {t(
+                      "MOODUIT tidak mengambil komisi atau membuka donasi pribadi. Jika kamu ingin menyisihkan sebagian rezeki, kamu dapat menyalurkan bantuan kemanusiaan langsung melalui lembaga resmi Rumah Zakat untuk membantu kebutuhan pangan, tempat tinggal sementara, dan pemulihan pascabencana.",
+                      "MOODUIT takes no commission and does not collect personal donations. If you wish to share a portion of your blessings, you can donate directly through Rumah Zakat to support food, shelter, and recovery."
+                    )}
+                  </p>
+                </div>
+
+                <div className="rounded-xl bg-slate-50 dark:bg-[#0F172A] border border-[#CBD5E1] dark:border-slate-700 p-4 text-xs sm:text-sm text-[#334155] dark:text-[#CBD5E1] leading-relaxed">
+                  {t(
+                    "Setiap rupiah yang kamu salurkan diproses sepenuhnya oleh halaman resmi Rumah Zakat di tab baru browser kamu.",
+                    "Every donation is processed entirely on the official Rumah Zakat page opened in a new tab."
+                  )}
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-3 pt-1">
+                  <a
+                    href={RUMAH_ZAKAT_DONATION_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full sm:w-auto px-6 py-3 rounded-xl bg-[#112F58] hover:bg-[#0c2240] dark:bg-[#B9AB8C] dark:hover:bg-[#a69878] text-white dark:text-[#0A192F] font-bold text-sm inline-flex items-center justify-center gap-2 no-underline transition-colors shadow-sm"
+                  >
+                    <span>{t("Donasi Sekarang via Rumah Zakat", "Donate Now via Rumah Zakat")}</span>
+                    <ExternalLink size={16} />
+                  </a>
+                </div>
+              </div>
+            </motion.div>
+          ) : activeView === 'feedback' ? (
+            <motion.div
+              key="feedback-settings"
+              initial={{ opacity: 0, x: 15 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: -15 }}
+              transition={{ duration: 0.25, ease: "easeInOut" }}
+              className="w-full flex flex-col gap-5 !bg-transparent"
+            >
+              <div className="mooduit-profile-header">
+                <button
+                  type="button"
+                  onClick={() => setActiveView('main')}
+                  className="mooduit-profile-back-btn"
+                >
+                  <ArrowLeft size={20} />
+                  <span>{t("Kembali ke Pengaturan", "Back to Settings")}</span>
+                </button>
+                <h2 className="mooduit-profile-title">{t("Kirim Saran ke Pengembang", "Send Feedback to Developer")}</h2>
+              </div>
+
+              <form
+                onSubmit={handleSendFeedback}
+                className="w-full card-mooduit border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-800 rounded-2xl p-5 sm:p-7 space-y-4"
+              >
+                <p className="text-xs sm:text-sm text-[#334155] dark:text-[#CBD5E1] leading-relaxed m-0">
+                  {t(
+                    `Tulis ide fitur, laporan kendala, atau saran apa pun secara bebas. Pesan akan diteruskan langsung ke email pengembang (${DEVELOPER_EMAIL}).`,
+                    `Share any feature idea, bug report, or feedback freely. Your message will be sent directly to the developer email (${DEVELOPER_EMAIL}).`
+                  )}
+                </p>
+
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-xs sm:text-sm font-bold text-[#0A192F] dark:text-white">
+                    {t("Subjek Pesan", "Message Subject")}
+                  </label>
+                  <input
+                    type="text"
+                    value={feedbackSubject}
+                    onChange={(e) => {
+                      setFeedbackSubject(e.target.value);
+                      if (feedbackStatus) setFeedbackStatus(null);
+                    }}
+                    placeholder={t("Contoh: Usulan fitur laporan mingguan / Kendala sinkronisasi", "Example: Weekly report suggestion / Sync issue")}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#CBD5E1] dark:border-slate-600 bg-white dark:bg-[#0F172A] text-[#0A192F] dark:text-white text-sm font-medium focus:outline-none focus:border-[#112F58] dark:focus:border-[#B9AB8C]"
+                  />
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-xs sm:text-sm font-bold text-[#0A192F] dark:text-white">
+                    {t("Isi Pesan", "Message")}
+                  </label>
+                  <textarea
+                    rows={8}
+                    value={feedbackMessage}
+                    onChange={(e) => {
+                      setFeedbackMessage(e.target.value);
+                      if (feedbackStatus) setFeedbackStatus(null);
+                    }}
+                    placeholder={t(
+                      "Tulis pesan lengkapmu di sini tanpa batas karakter...",
+                      "Write your full message here with no character limit..."
+                    )}
+                    className="w-full px-3.5 py-3 rounded-xl border border-[#CBD5E1] dark:border-slate-600 bg-white dark:bg-[#0F172A] text-[#0A192F] dark:text-white text-sm font-medium leading-relaxed resize-y focus:outline-none focus:border-[#112F58] dark:focus:border-[#B9AB8C]"
+                  />
+                </div>
+
+                {feedbackStatus && (
+                  <div
+                    className={`px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold border ${
+                      feedbackStatus.type === 'success'
+                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800'
+                        : feedbackStatus.type === 'error'
+                        ? 'bg-red-50 text-red-700 border-red-200 dark:bg-red-950/40 dark:text-red-300 dark:border-red-800'
+                        : 'bg-slate-100 text-[#112F58] border-[#CBD5E1] dark:bg-slate-900 dark:text-[#B9AB8C] dark:border-slate-700'
+                    }`}
+                  >
+                    {feedbackStatus.text}
+                  </div>
+                )}
+
+                <div className="flex flex-col sm:flex-row sm:justify-end gap-2.5 pt-1">
+                  <button
+                    type="submit"
+                    disabled={isSendingFeedback}
+                    className="w-full sm:w-auto px-6 py-3 rounded-xl bg-[#112F58] hover:bg-[#0c2240] dark:bg-[#B9AB8C] dark:hover:bg-[#a69878] text-white dark:text-[#0A192F] text-sm font-bold border-0 cursor-pointer inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
+                  >
+                    {isSendingFeedback && <Loader2 size={15} className="animate-spin" />}
+                    <span>{isSendingFeedback ? t("Mengirim...", "Sending...") : t("Kirim ke Email Pengembang", "Send to Developer Email")}</span>
+                  </button>
+                </div>
+              </form>
             </motion.div>
           ) : (
             <motion.div

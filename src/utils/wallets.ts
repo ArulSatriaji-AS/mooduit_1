@@ -260,16 +260,16 @@ export function computeWalletBalance(
   transactions: any[],
   transfers: WalletTransfer[],
   pocketMovements: PocketMovement[],
-  isDefaultWallet = false
+  _isDefaultWallet = false
 ): number {
   let balance = Number(wallet.initial_balance) || 0;
+  const walletId = String(wallet.id);
 
   for (const tx of transactions || []) {
     const amount = Number(tx?.nominal ?? tx?.amount ?? 0);
     if (!Number.isFinite(amount) || amount <= 0) continue;
-    const txWalletId = tx?.wallet_id ? String(tx.wallet_id) : '';
-    const belongsHere = txWalletId ? txWalletId === String(wallet.id) : isDefaultWallet;
-    if (!belongsHere) continue;
+    const txWalletId = tx?.wallet_id ? String(tx.wallet_id).trim() : '';
+    if (txWalletId !== walletId) continue;
 
     const jenis = String(tx?.jenis || (tx?.type === 'income' ? 'pemasukan' : 'pengeluaran')).toLowerCase();
     if (jenis === 'pemasukan' || jenis === 'income') {
@@ -282,16 +282,15 @@ export function computeWalletBalance(
   for (const tr of transfers || []) {
     const amount = Number(tr?.amount) || 0;
     if (!Number.isFinite(amount) || amount <= 0) continue;
-    if (String(tr.from_wallet_id) === String(wallet.id)) balance -= amount;
-    if (String(tr.to_wallet_id) === String(wallet.id)) balance += amount;
+    if (String(tr.from_wallet_id) === walletId) balance -= amount;
+    if (String(tr.to_wallet_id) === walletId) balance += amount;
   }
 
   for (const mv of pocketMovements || []) {
     const amount = Number(mv?.amount) || 0;
     if (!Number.isFinite(amount) || amount <= 0) continue;
-    const mvWalletId = mv?.wallet_id ? String(mv.wallet_id) : '';
-    const belongsHere = mvWalletId ? mvWalletId === String(wallet.id) : isDefaultWallet;
-    if (!belongsHere) continue;
+    const mvWalletId = mv?.wallet_id ? String(mv.wallet_id).trim() : '';
+    if (mvWalletId !== walletId) continue;
     if (mv.direction === 'in') {
       // Allocated from wallet INTO pocket -> deduct from wallet
       balance -= amount;
@@ -302,6 +301,50 @@ export function computeWalletBalance(
   }
 
   return Math.round(balance);
+}
+
+export function computeUnassignedNetBalance(
+  transactions: any[],
+  wallets: Wallet[],
+  pockets: FuturePocket[] = [],
+  pocketMovements: PocketMovement[] = []
+): number {
+  const walletIds = new Set((wallets || []).map((w) => String(w.id)));
+  const pocketIds = new Set((pockets || []).map((p) => String(p.id)));
+  let net = 0;
+
+  for (const tx of transactions || []) {
+    const amount = Number(tx?.nominal ?? tx?.amount ?? 0);
+    if (!Number.isFinite(amount) || amount <= 0) continue;
+    const txWalletId = tx?.wallet_id ? String(tx.wallet_id).trim() : '';
+    // Skip transactions tied to an existing Active Wallet or a Future Pocket (e.g. pocket admin fee marker)
+    if (
+      txWalletId &&
+      (walletIds.has(txWalletId) || pocketIds.has(txWalletId) || txWalletId.startsWith('pocket_'))
+    ) {
+      continue;
+    }
+    const jenis = String(tx?.jenis || (tx?.type === 'income' ? 'pemasukan' : 'pengeluaran')).toLowerCase();
+    if (jenis === 'pemasukan' || jenis === 'income') {
+      net += amount;
+    } else if (jenis === 'pengeluaran' || jenis === 'expense') {
+      net -= amount;
+    }
+  }
+
+  for (const mv of pocketMovements || []) {
+    const amount = Number(mv?.amount) || 0;
+    if (!Number.isFinite(amount) || amount <= 0) continue;
+    const mvWalletId = mv?.wallet_id ? String(mv.wallet_id).trim() : '';
+    if (mvWalletId && walletIds.has(mvWalletId)) continue;
+    if (mv.direction === 'in') {
+      net -= amount;
+    } else if (mv.direction === 'out') {
+      net += amount;
+    }
+  }
+
+  return Math.round(net);
 }
 
 const SOURCE_ALIASES: Record<string, string[]> = {

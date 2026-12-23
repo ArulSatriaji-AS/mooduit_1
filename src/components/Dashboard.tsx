@@ -63,6 +63,7 @@ import {
   buildGradientCss,
   getWalletCardStyle,
   computeWalletBalance,
+  computeUnassignedNetBalance,
   fetchWalletsData,
   createWalletAPI,
   updateWalletAPI,
@@ -75,6 +76,15 @@ import {
   movePocketFundsAPI,
   deletePocketMovementAPI,
 } from "../utils/wallets";
+import {
+  DebtItem,
+  loadLocalDebts,
+  fetchDebtsAPI,
+  createDebtAPI,
+  updateDebtAPI,
+  deleteDebtAPI,
+  payDebtAPI,
+} from "../utils/debts";
 import { BirthdayModal, isUserBirthdayToday } from "./BirthdayModal";
 import { generateBirthdayPoster } from "../utils/birthdayPoster";
 import {
@@ -99,7 +109,10 @@ interface ExecutedActionItem {
     | "wallet_edit"
     | "wallet_delete"
     | "target_update"
-    | "budget_update";
+    | "budget_update"
+    | "debt_create"
+    | "debt_pay"
+    | "debt_delete";
   transaction?: any;
   transfer?: any;
   wallet?: any;
@@ -107,6 +120,9 @@ interface ExecutedActionItem {
   movement?: any;
   target?: any;
   budget?: any;
+  debt?: any;
+  paid?: number;
+  wallet_name?: string | null;
   label?: string;
   previousData?: any;
   streakInfo?: { streakCount?: number; streakIncreasedToday?: boolean };
@@ -485,28 +501,12 @@ export default function Dashboard({
     const inputNominal = Number(walletFormBalance.replace(/\D/g, "")) || 0;
 
     // Hitung balik initial_balance = inputNominal - netTransactions agar saldo live selalu 100% sesuai input user
+    // Dompet baru berdiri sendiri dan tidak menelan transaksi umum (unassignedNetBalance)
     let initialBalanceToSave = inputNominal;
     if (editingWallet) {
       const currentLive = getWalletLiveBalance(editingWallet);
       const netTransactions = currentLive - (Number(editingWallet.initial_balance) || 0);
       initialBalanceToSave = inputNominal - netTransactions;
-    } else if (activeWallets.length === 0) {
-      const unlinkedNet = computeWalletBalance(
-        {
-          id: "__new_default_wallet__",
-          user_email: userEmail,
-          name: cleanName,
-          icon: "",
-          color_preset: walletFormPreset,
-          initial_balance: 0,
-          created_at: "",
-        },
-        transactions,
-        [],
-        activePocketMovements,
-        true
-      );
-      initialBalanceToSave = inputNominal - unlinkedNet;
     }
 
     setIsSavingWallet(true);
@@ -568,8 +568,7 @@ export default function Dashboard({
   };
 
   const getWalletLiveBalance = (wallet: WalletItem) => {
-    const idx = activeWallets.findIndex((w) => w.id === wallet.id);
-    return computeWalletBalance(wallet, transactions, activeTransfers, activePocketMovements, idx === 0);
+    return computeWalletBalance(wallet, transactions, activeTransfers, activePocketMovements, false);
   };
 
   const getAccountInfo = (value: string) => {
@@ -1347,14 +1346,14 @@ export default function Dashboard({
   const totalSaldoDompet = React.useMemo(
     () =>
       activeWallets.reduce(
-        (sum, wallet, idx) =>
+        (sum, wallet) =>
           sum +
           computeWalletBalance(
             wallet,
             transactions,
             activeTransfers,
             activePocketMovements,
-            idx === 0,
+            false,
           ),
         0,
       ),
@@ -1368,11 +1367,237 @@ export default function Dashboard({
       ),
     [activePockets],
   );
+  // Catatan Utang / Kewajiban state & handlers
+  const [debts, setDebts] = React.useState<DebtItem[]>(() => {
+    const email = typeof window !== "undefined" ? localStorage.getItem("userEmail") || "" : "";
+    return email ? loadLocalDebts(email) : [];
+  });
+  const [isDebtModalOpen, setIsDebtModalOpen] = React.useState(false);
+  const [editingDebt, setEditingDebt] = React.useState<DebtItem | null>(null);
+  const [debtFormName, setDebtFormName] = React.useState("");
+  const [debtFormAmount, setDebtFormAmount] = React.useState("");
+  const [debtFormRemaining, setDebtFormRemaining] = React.useState("");
+  const [debtFormNote, setDebtFormNote] = React.useState("");
+  const [debtFormDueDate, setDebtFormDueDate] = React.useState("");
+  const [isSavingDebt, setIsSavingDebt] = React.useState(false);
+
+  const [payDebtModal, setPayDebtModal] = React.useState<{ open: boolean; debt: DebtItem | null }>({ open: false, debt: null });
+  const [payDebtAmount, setPayDebtAmount] = React.useState("");
+  const [payDebtWalletId, setPayDebtWalletId] = React.useState("");
+  const [isPayingDebt, setIsPayingDebt] = React.useState(false);
+
+  const [quickInputText, setQuickInputText] = React.useState("");
+  const [isQuickInputSubmitting, setIsQuickInputSubmitting] = React.useState(false);
+
+  const loadDebtsLocal = React.useCallback(async () => {
+    const email = localStorage.getItem("userEmail") || "";
+    if (!email) return;
+    try {
+      const list = await fetchDebtsAPI(email);
+      setDebts(list);
+    } catch {
+      // keep cached list if offline
+    }
+  }, []);
+
+  React.useEffect(() => {
+    loadDebtsLocal();
+  }, [loadDebtsLocal]);
+
+  const openAddDebtModal = () => {
+    setEditingDebt(null);
+    setDebtFormName("");
+    setDebtFormAmount("");
+    setDebtFormRemaining("");
+    setDebtFormNote("");
+    setDebtFormDueDate("");
+    setIsDebtModalOpen(true);
+  };
+
+  const openEditDebtModal = (debt: DebtItem) => {
+    setEditingDebt(debt);
+    setDebtFormName(debt.name);
+    setDebtFormAmount(debt.total_amount > 0 ? debt.total_amount.toLocaleString("id-ID") : "0");
+    setDebtFormRemaining(debt.remaining_amount > 0 ? debt.remaining_amount.toLocaleString("id-ID") : "0");
+    setDebtFormNote(debt.note || "");
+    setDebtFormDueDate(debt.due_date || "");
+    setIsDebtModalOpen(true);
+  };
+
+  const handleSaveDebt = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const userEmail = localStorage.getItem("userEmail") || "";
+    if (!userEmail) return toast.error(t("Silakan login terlebih dahulu.", "Please login first."));
+    const cleanName = debtFormName.trim();
+    const totalAmt = Number(debtFormAmount.replace(/\D/g, "")) || 0;
+    const remAmt = editingDebt
+      ? Number(debtFormRemaining.replace(/\D/g, "")) || 0
+      : totalAmt;
+    if (!cleanName) return toast.error(t("Nama pemberi/keperluan utang wajib diisi.", "Debt name is required."));
+    if (totalAmt <= 0) return toast.error(t("Nominal utang harus lebih dari 0.", "Debt amount must be greater than 0."));
+
+    setIsSavingDebt(true);
+    try {
+      const res = editingDebt
+        ? await updateDebtAPI(editingDebt.id, {
+            user_email: userEmail,
+            name: cleanName,
+            total_amount: totalAmt,
+            remaining_amount: Math.min(remAmt, totalAmt > 0 ? totalAmt : remAmt),
+            note: debtFormNote.trim(),
+            due_date: debtFormDueDate.trim(),
+          })
+        : await createDebtAPI({
+            user_email: userEmail,
+            name: cleanName,
+            total_amount: totalAmt,
+            remaining_amount: totalAmt,
+            note: debtFormNote.trim(),
+            due_date: debtFormDueDate.trim(),
+          });
+      if (!res.success) {
+        toast.error(res.error || t("Gagal menyimpan catatan utang.", "Failed to save debt."));
+        return;
+      }
+      await loadDebtsLocal();
+      toast.success(editingDebt ? t("Catatan utang diperbarui.", "Debt updated.") : t("Catatan utang ditambahkan.", "Debt added."));
+      setIsDebtModalOpen(false);
+    } finally {
+      setIsSavingDebt(false);
+    }
+  };
+
+  const handleDeleteDebt = async () => {
+    if (!editingDebt) return;
+    const userEmail = localStorage.getItem("userEmail") || "";
+    if (!userEmail) return;
+    setIsSavingDebt(true);
+    try {
+      const res = await deleteDebtAPI(editingDebt.id, userEmail);
+      if (!res.success) {
+        toast.error(res.error || t("Gagal menghapus utang.", "Failed to delete debt."));
+        return;
+      }
+      setDebts((prev) => prev.filter((d) => d.id !== editingDebt.id));
+      await loadDebtsLocal();
+      toast.success(t("Catatan utang dihapus.", "Debt deleted."));
+      setIsDebtModalOpen(false);
+    } finally {
+      setIsSavingDebt(false);
+    }
+  };
+
+  const openPayDebtModal = (debt: DebtItem) => {
+    setPayDebtModal({ open: true, debt });
+    setPayDebtAmount(debt.remaining_amount > 0 ? debt.remaining_amount.toLocaleString("id-ID") : "");
+    setPayDebtWalletId(activeWallets[0]?.id || "");
+  };
+
+  const handlePayDebt = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!payDebtModal.debt) return;
+    const userEmail = localStorage.getItem("userEmail") || "";
+    if (!userEmail) return;
+    const amt = Number(payDebtAmount.replace(/\D/g, "")) || 0;
+    if (amt <= 0) return toast.error(t("Masukkan nominal cicilan yang valid.", "Enter a valid payment amount."));
+
+    setIsPayingDebt(true);
+    try {
+      const now = new Date();
+      const localDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+      const res = await payDebtAPI(payDebtModal.debt.id, {
+        user_email: userEmail,
+        amount: amt,
+        wallet_id: payDebtWalletId || null,
+        clientLocalDate: localDate,
+      });
+      if (!res.success) {
+        toast.error(res.error || t("Gagal mencicil utang.", "Failed to pay debt."));
+        return;
+      }
+      await loadDebtsLocal();
+      if (onRefreshTransactions) await onRefreshTransactions();
+      if (onRefreshWallets) await onRefreshWallets();
+      else await loadWalletsLocal();
+      toast.success(
+        t(
+          `Cicilan Rp ${amt.toLocaleString("id-ID")} berhasil dicatat!`,
+          `Payment of Rp ${amt.toLocaleString("id-ID")} recorded!`,
+        ),
+      );
+      setPayDebtModal({ open: false, debt: null });
+    } finally {
+      setIsPayingDebt(false);
+    }
+  };
+
+  const handleQuickInputSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const text = quickInputText.trim();
+    if (!text || isQuickInputSubmitting) return;
+    const userEmail = localStorage.getItem("userEmail") || "";
+    if (!userEmail) {
+      toast.error(t("Silakan login terlebih dahulu.", "Please login first."));
+      return;
+    }
+
+    setIsQuickInputSubmitting(true);
+    try {
+      const now = new Date();
+      const clientLocalDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+      const res = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "user-email": userEmail },
+        body: JSON.stringify({
+          user_email: userEmail,
+          clientLocalDate,
+          language,
+          messages: [{ text, isAi: false }],
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        toast.error(data?.error || t("Gagal memproses catatan cepat.", "Failed to process quick note."));
+        return;
+      }
+      setQuickInputText("");
+      await loadDebtsLocal();
+      if (onRefreshTransactions) await onRefreshTransactions();
+      if (onRefreshWallets) await onRefreshWallets();
+      else await loadWalletsLocal();
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new Event("walletsUpdated"));
+        window.dispatchEvent(new Event("debtsUpdated"));
+      }
+      const cleanReply = String(data?.reply || data?.text || t("Berhasil dicatat!", "Recorded!"))
+        .replace(/\*\*/g, "")
+        .replace(/\s+/g, " ")
+        .trim();
+      toast.success(cleanReply.length > 110 ? `${cleanReply.slice(0, 107)}...` : cleanReply);
+    } catch {
+      toast.error(t("Koneksi gagal saat mencatat cepat.", "Connection failed while saving quick note."));
+    } finally {
+      setIsQuickInputSubmitting(false);
+    }
+  };
+
+  const totalSisaUtang = React.useMemo(
+    () => debts.reduce((sum, d) => sum + Math.max(0, Number(d.remaining_amount) || 0), 0),
+    [debts],
+  );
+  const unassignedNetBalance = React.useMemo(
+    () =>
+      computeUnassignedNetBalance(
+        transactions,
+        activeWallets,
+        activePockets,
+        activePocketMovements,
+      ),
+    [transactions, activeWallets, activePockets, activePocketMovements],
+  );
   const hasWalletsOrPockets =
     activeWallets.length > 0 || activePockets.length > 0;
-  const totalSaldo = hasWalletsOrPockets
-    ? totalSaldoDompet + totalSaldoKantong
-    : totalPemasukan - totalPengeluaran;
+  const totalSaldo = totalSaldoDompet + totalSaldoKantong + unassignedNetBalance - totalSisaUtang;
 
   React.useEffect(() => {
     if (isCelebrationOpen || selectedTargetForCelebration) return;
@@ -1539,6 +1764,170 @@ export default function Dashboard({
   const [targetToDelete, setTargetToDelete] = React.useState<any | null>(null);
   const [isDeletingTarget, setIsDeletingTarget] = React.useState(false);
   const chatScrollRef = React.useRef<HTMLDivElement>(null);
+
+  // 8-way desktop resize state for floating MOODUIT AI Advisor panel
+  const [chatBox, setChatBox] = React.useState<{
+    width: number;
+    height: number;
+    right: number;
+    bottom: number;
+  }>({ width: 380, height: 540, right: 32, bottom: 80 });
+  const chatResizeRef = React.useRef<{
+    dir: string;
+    startX: number;
+    startY: number;
+    startWidth: number;
+    startHeight: number;
+    startRight: number;
+    startBottom: number;
+  } | null>(null);
+
+  const clampChatBox = React.useCallback(
+    (next: { width: number; height: number; right: number; bottom: number }) => {
+      if (typeof window === "undefined") return next;
+      const minW = 320;
+      const maxW = Math.max(minW, Math.floor(window.innerWidth * 0.9));
+      const minH = 400;
+      const maxH = Math.max(minH, Math.floor(window.innerHeight * 0.88));
+      const width = Math.min(maxW, Math.max(minW, next.width));
+      const height = Math.min(maxH, Math.max(minH, next.height));
+      const maxRight = Math.max(8, window.innerWidth - width - 8);
+      const maxBottom = Math.max(8, window.innerHeight - height - 8);
+      const right = Math.min(maxRight, Math.max(8, next.right));
+      const bottom = Math.min(maxBottom, Math.max(8, next.bottom));
+      return { width, height, right, bottom };
+    },
+    [],
+  );
+
+  React.useEffect(() => {
+    const handleWinResize = () => {
+      setChatBox((prev) => clampChatBox(prev));
+    };
+    window.addEventListener("resize", handleWinResize);
+    return () => window.removeEventListener("resize", handleWinResize);
+  }, [clampChatBox]);
+
+  const startChatResize = React.useCallback(
+    (dir: string) => (e: React.PointerEvent<HTMLDivElement>) => {
+      if (typeof window !== "undefined" && window.innerWidth < 768) return;
+      e.preventDefault();
+      e.stopPropagation();
+      chatResizeRef.current = {
+        dir,
+        startX: e.clientX,
+        startY: e.clientY,
+        startWidth: chatBox.width,
+        startHeight: chatBox.height,
+        startRight: chatBox.right,
+        startBottom: chatBox.bottom,
+      };
+      const onPointerMove = (ev: PointerEvent) => {
+        const state = chatResizeRef.current;
+        if (!state) return;
+        const dx = ev.clientX - state.startX;
+        const dy = ev.clientY - state.startY;
+        const minW = 320;
+        const maxW = Math.max(minW, Math.floor(window.innerWidth * 0.9));
+        const minH = 400;
+        const maxH = Math.max(minH, Math.floor(window.innerHeight * 0.88));
+
+        let nextW = state.startWidth;
+        let nextH = state.startHeight;
+        let nextR = state.startRight;
+        let nextB = state.startBottom;
+
+        if (state.dir.includes("w")) {
+          const maxGrowW = Math.min(maxW, window.innerWidth - state.startRight - 8);
+          nextW = Math.min(maxGrowW, Math.max(minW, state.startWidth - dx));
+        }
+        if (state.dir.includes("e")) {
+          const maxGrowE = Math.min(maxW, state.startWidth + state.startRight - 8);
+          nextW = Math.min(maxGrowE, Math.max(minW, state.startWidth + dx));
+          nextR = state.startRight - (nextW - state.startWidth);
+        }
+        if (state.dir.includes("n")) {
+          const maxGrowN = Math.min(maxH, window.innerHeight - state.startBottom - 8);
+          nextH = Math.min(maxGrowN, Math.max(minH, state.startHeight - dy));
+        }
+        if (state.dir.includes("s")) {
+          const maxGrowS = Math.min(maxH, state.startHeight + state.startBottom - 8);
+          nextH = Math.min(maxGrowS, Math.max(minH, state.startHeight + dy));
+          nextB = state.startBottom - (nextH - state.startHeight);
+        }
+
+        setChatBox(
+          clampChatBox({ width: nextW, height: nextH, right: nextR, bottom: nextB }),
+        );
+      };
+      const onPointerUp = () => {
+        chatResizeRef.current = null;
+        window.removeEventListener("pointermove", onPointerMove);
+        window.removeEventListener("pointerup", onPointerUp);
+        window.removeEventListener("pointercancel", onPointerUp);
+      };
+      window.addEventListener("pointermove", onPointerMove);
+      window.addEventListener("pointerup", onPointerUp);
+      window.addEventListener("pointercancel", onPointerUp);
+    },
+    [chatBox, clampChatBox],
+  );
+
+  const chatDragRef = React.useRef<{
+    startX: number;
+    startY: number;
+    startRight: number;
+    startBottom: number;
+  } | null>(null);
+
+  const startChatDrag = React.useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (typeof window !== "undefined" && window.innerWidth < 768) return;
+      if (e.button !== 0) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        target.closest(
+          "button, input, textarea, select, a, label, [contenteditable='true'], [data-no-drag='true']",
+        )
+      ) {
+        return;
+      }
+      e.preventDefault();
+      chatDragRef.current = {
+        startX: e.clientX,
+        startY: e.clientY,
+        startRight: chatBox.right,
+        startBottom: chatBox.bottom,
+      };
+      const onPointerMove = (ev: PointerEvent) => {
+        const state = chatDragRef.current;
+        if (!state) return;
+        const dx = ev.clientX - state.startX;
+        const dy = ev.clientY - state.startY;
+        const nextRight = state.startRight - dx;
+        const nextBottom = state.startBottom - dy;
+        setChatBox((prev) =>
+          clampChatBox({
+            width: prev.width,
+            height: prev.height,
+            right: nextRight,
+            bottom: nextBottom,
+          }),
+        );
+      };
+      const onPointerUp = () => {
+        chatDragRef.current = null;
+        window.removeEventListener("pointermove", onPointerMove);
+        window.removeEventListener("pointerup", onPointerUp);
+        window.removeEventListener("pointercancel", onPointerUp);
+      };
+      window.addEventListener("pointermove", onPointerMove);
+      window.addEventListener("pointerup", onPointerUp);
+      window.addEventListener("pointercancel", onPointerUp);
+    },
+    [chatBox.right, chatBox.bottom, clampChatBox],
+  );
 
   const savingsPockets = React.useMemo(() => {
     let darurat = 0;
@@ -2153,11 +2542,13 @@ export default function Dashboard({
       await loadWalletsLocal();
     }
     await reloadGoalsAndBudgets();
+    await loadDebtsLocal();
     if (typeof window !== "undefined") {
       window.dispatchEvent(new Event("budgetsUpdated"));
       window.dispatchEvent(new Event("walletsUpdated"));
+      window.dispatchEvent(new Event("debtsUpdated"));
     }
-  }, [onRefreshTransactions, onRefreshWallets, loadWalletsLocal, reloadGoalsAndBudgets]);
+  }, [onRefreshTransactions, onRefreshWallets, loadWalletsLocal, reloadGoalsAndBudgets, loadDebtsLocal]);
 
   const handleUndoExecutedAction = async (msgIdx: number, actionIdx: number) => {
     const targetMsg = messages[msgIdx];
@@ -2694,8 +3085,11 @@ export default function Dashboard({
         const walletActions = executedActions.filter((a) => a.action === "wallet_create" || a.action === "wallet_edit" || a.action === "wallet_delete");
         const pocketActions = executedActions.filter((a) => a.action === "pocket_move" || a.action === "pocket_create" || a.action === "pocket_edit" || a.action === "pocket_delete");
         const targetBudgetActions = executedActions.filter((a) => a.action === "target_update" || a.action === "budget_update");
+        const debtActions = executedActions.filter((a) => a.action === "debt_create" || a.action === "debt_pay" || a.action === "debt_delete");
 
-        if (addedActions.length > 0 && addedActions[addedActions.length - 1].transaction) {
+        if (debtActions.length > 0) {
+          toast.success(t("Catatan utang berhasil diperbarui!", "Debt record updated!"));
+        } else if (addedActions.length > 0 && addedActions[addedActions.length - 1].transaction) {
           const lastAdded = addedActions[addedActions.length - 1];
           if (typeof window !== "undefined" && (window as any).triggerTransactionSuccess) {
             (window as any).triggerTransactionSuccess(
@@ -3007,14 +3401,14 @@ export default function Dashboard({
                     }`
               }
             >
-              {activeWallets.map((wallet, idx) => {
+              {activeWallets.map((wallet) => {
                 const cardStyle = getWalletCardStyle(wallet.color_preset);
                 const liveBalance = computeWalletBalance(
                   wallet,
                   transactions,
                   activeTransfers,
                   activePocketMovements,
-                  idx === 0
+                  false
                 );
                 return (
                   <div
@@ -3160,20 +3554,68 @@ export default function Dashboard({
             <div className="h-8 w-44 bg-slate-200 dark:bg-slate-700 rounded-lg animate-pulse my-0.5" />
           ) : (
             <>
-              <h2 className="text-xl sm:text-2xl md:text-3xl font-extrabold text-[#0A192F] dark:text-white leading-tight mb-0">
-                {showBalance ? `Rp ${totalSaldo.toLocaleString("id-ID")}` : "Rp ••••••••"}
+              <h2
+                className={`text-xl sm:text-2xl md:text-3xl font-extrabold leading-tight mb-0 ${
+                  showBalance && totalSaldo < 0
+                    ? "text-rose-600 dark:text-rose-400"
+                    : "text-[#0A192F] dark:text-white"
+                }`}
+              >
+                {showBalance
+                  ? totalSaldo < 0
+                    ? `-Rp ${Math.abs(totalSaldo).toLocaleString("id-ID")}`
+                    : `Rp ${totalSaldo.toLocaleString("id-ID")}`
+                  : "Rp ••••••••"}
               </h2>
-              {hasWalletsOrPockets && (
+              {(hasWalletsOrPockets || unassignedNetBalance !== 0 || totalSisaUtang > 0) && (
                 <p className="text-xs font-medium text-[#334155] dark:text-[#CBD5E1] mt-1.5 mb-0">
                   {showBalance
-                    ? t(
-                        `Dompet Aktif: Rp ${totalSaldoDompet.toLocaleString("id-ID")} • Kantong Masa Depan: Rp ${totalSaldoKantong.toLocaleString("id-ID")}`,
-                        `Active Wallets: Rp ${totalSaldoDompet.toLocaleString("id-ID")} • Future Pockets: Rp ${totalSaldoKantong.toLocaleString("id-ID")}`,
-                      )
-                    : t(
-                        "Dompet Aktif: Rp •••••• • Kantong Masa Depan: Rp ••••••",
-                        "Active Wallets: Rp •••••• • Future Pockets: Rp ••••••",
-                      )}
+                    ? (() => {
+                        const fmtRp = (val: number) =>
+                          val < 0
+                            ? `-Rp ${Math.abs(val).toLocaleString("id-ID")}`
+                            : `Rp ${val.toLocaleString("id-ID")}`;
+                        const parts = [
+                          t(
+                            `Dompet Aktif: ${fmtRp(totalSaldoDompet)}`,
+                            `Active Wallets: ${fmtRp(totalSaldoDompet)}`,
+                          ),
+                          t(
+                            `Kantong: ${fmtRp(totalSaldoKantong)}`,
+                            `Pockets: ${fmtRp(totalSaldoKantong)}`,
+                          ),
+                        ];
+                        if (unassignedNetBalance !== 0) {
+                          parts.push(
+                            t(
+                              `Kas Umum: ${fmtRp(unassignedNetBalance)}`,
+                              `General Cash: ${fmtRp(unassignedNetBalance)}`,
+                            ),
+                          );
+                        }
+                        if (totalSisaUtang > 0) {
+                          parts.push(
+                            t(
+                              `Utang: -Rp ${totalSisaUtang.toLocaleString("id-ID")}`,
+                              `Debt: -Rp ${totalSisaUtang.toLocaleString("id-ID")}`,
+                            ),
+                          );
+                        }
+                        return parts.join(" • ");
+                      })()
+                    : (() => {
+                        const parts = [
+                          t("Dompet Aktif: Rp ••••••", "Active Wallets: Rp ••••••"),
+                          t("Kantong: Rp ••••••", "Pockets: Rp ••••••"),
+                        ];
+                        if (unassignedNetBalance !== 0) {
+                          parts.push(t("Kas Umum: Rp ••••••", "General Cash: Rp ••••••"));
+                        }
+                        if (totalSisaUtang > 0) {
+                          parts.push(t("Utang: -Rp ••••••", "Debt: -Rp ••••••"));
+                        }
+                        return parts.join(" • ");
+                      })()}
                 </p>
               )}
             </>
@@ -3522,6 +3964,180 @@ export default function Dashboard({
         )}
       </div>
 
+      {/* SECTION CATATAN UTANG / KEWAJIBAN */}
+      <section className="mb-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div>
+            <h2 className="fw-800 text-[#0A192F] dark:text-white text-lg sm:text-xl mb-0">
+              {t("Catatan Utang", "Debt Tracker")}
+            </h2>
+            <p className="text-xs sm:text-sm font-medium text-[#334155] dark:text-[#CBD5E1] mb-0 mt-0.5">
+              {t(
+                "Catat kewajiban atau pinjaman tanpa mengubah saldo dompet sampai dicicil.",
+                "Track debts or liabilities without altering wallet balances until paid."
+              )}
+            </p>
+          </div>
+          {debts.length > 0 && (
+            <button
+              type="button"
+              onClick={openAddDebtModal}
+              className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-semibold text-xs sm:text-sm inline-flex items-center gap-1.5 border-0 transition-all cursor-pointer shadow-sm shrink-0"
+            >
+              <Plus size={15} />
+              <span>{t("Tambah Utang", "Add Debt")}</span>
+            </button>
+          )}
+        </div>
+
+        {debts.length === 0 ? (
+          <div className="w-full rounded-2xl p-4 sm:p-5 bg-white border border-slate-200 border-l-4 border-l-rose-600 text-[#0A192F] dark:bg-slate-800 dark:border-slate-700 dark:border-l-rose-500 dark:text-white flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-sm">
+            <div>
+              <div className="text-sm sm:text-base font-bold text-[#0A192F] dark:text-white">
+                {t("Tidak ada catatan utang", "No debts recorded")}
+              </div>
+              <p className="text-xs sm:text-sm font-medium text-[#334155] dark:text-[#CBD5E1] mb-0 mt-0.5">
+                {t(
+                  "Tambahkan kewajiban agar perhitungan Total Saldo mencerminkan kondisi finansialmu yang sebenarnya.",
+                  "Add any liabilities so your Total Balance reflects your true net position."
+                )}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={openAddDebtModal}
+              className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-semibold text-xs sm:text-sm border-0 cursor-pointer shrink-0 inline-flex items-center gap-1.5 shadow-sm"
+            >
+              <Plus size={15} />
+              <span>{t("Tambah Utang", "Add Debt")}</span>
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {debts.map((debt) => {
+              const isPaidOff = debt.remaining_amount <= 0;
+              const progressPct =
+                debt.total_amount > 0
+                  ? Math.min(100, Math.round(((debt.total_amount - debt.remaining_amount) / debt.total_amount) * 100))
+                  : 100;
+              return (
+                <div
+                  key={debt.id}
+                  onClick={() => openEditDebtModal(debt)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") openEditDebtModal(debt);
+                  }}
+                  className="rounded-2xl p-4 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 border-l-4 border-l-rose-600 dark:border-l-rose-500 shadow-sm cursor-pointer flex flex-col justify-between gap-3 transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/80"
+                >
+                  <div>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-sm sm:text-base font-extrabold text-[#0A192F] dark:text-white truncate">
+                          {debt.name}
+                        </div>
+                        {(debt.due_date || debt.note) && (
+                          <p className="text-[11px] sm:text-xs font-medium text-[#334155] dark:text-[#CBD5E1] mb-0 mt-0.5 truncate">
+                            {[debt.due_date ? `${t("Jatuh tempo", "Due")}: ${debt.due_date}` : "", debt.note]
+                              .filter(Boolean)
+                              .join(" • ")}
+                          </p>
+                        )}
+                      </div>
+                      <span
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${
+                          isPaidOff
+                            ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300"
+                            : "bg-rose-50 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300"
+                        }`}
+                      >
+                        {isPaidOff ? t("Lunas", "Paid") : `${progressPct}%`}
+                      </span>
+                    </div>
+
+                    <div className="mt-2.5">
+                      <div
+                        className={`text-lg font-extrabold leading-tight ${
+                          isPaidOff
+                            ? "text-emerald-700 dark:text-emerald-400"
+                            : "text-rose-600 dark:text-rose-400"
+                        }`}
+                      >
+                        {showBalance
+                          ? isPaidOff
+                            ? "Rp 0"
+                            : `-Rp ${debt.remaining_amount.toLocaleString("id-ID")}`
+                          : "Rp ••••••"}
+                      </div>
+                      <div className="text-[11px] font-medium text-[#334155] dark:text-[#CBD5E1] mt-0.5">
+                        {t("Total awal", "Initial")}:{" "}
+                        {showBalance ? `Rp ${debt.total_amount.toLocaleString("id-ID")}` : "Rp ••••••"}
+                      </div>
+                    </div>
+
+                    <div className="w-full h-1.5 bg-slate-100 dark:bg-slate-700 rounded-full overflow-hidden mt-2.5">
+                      <div
+                        className={`h-full rounded-full transition-all duration-300 ${
+                          isPaidOff ? "bg-emerald-500" : "bg-rose-500"
+                        }`}
+                        style={{ width: `${progressPct}%` }}
+                      />
+                    </div>
+                  </div>
+
+                  {!isPaidOff && (
+                    <div className="flex justify-end pt-1">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openPayDebtModal(debt);
+                        }}
+                        className="px-3.5 py-1.5 rounded-xl bg-[#112F58] hover:bg-[#0c2240] dark:bg-[#B9AB8C] dark:hover:bg-[#a69878] text-white dark:text-[#0A192F] font-bold text-xs border-0 cursor-pointer transition-colors"
+                      >
+                        {t("Cicil", "Pay")}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* QUICK INPUT AI 1-BARIS (PENGGANTI BUKU CATATAN CEPAT) */}
+      <form
+        onSubmit={handleQuickInputSubmit}
+        className="mb-4 flex items-center gap-2 rounded-2xl bg-white dark:bg-slate-800 border border-[#CBD5E1] dark:border-slate-700 p-2 pl-3.5 shadow-sm focus-within:border-[#112F58] dark:focus-within:border-[#B9AB8C] transition-colors"
+      >
+        <input
+          type="text"
+          value={quickInputText}
+          onChange={(e) => setQuickInputText(e.target.value)}
+          disabled={isQuickInputSubmitting}
+          placeholder={t(
+            "Catat cepat (misal: kopi 15rb, utang ke Budi 50rb)...",
+            "Quick log (e.g. coffee 15k, debt to Budi 50k)..."
+          )}
+          className="flex-1 min-w-0 bg-transparent border-0 outline-none text-xs sm:text-sm font-medium text-[#0A192F] dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-400"
+        />
+        <button
+          type="submit"
+          disabled={!quickInputText.trim() || isQuickInputSubmitting}
+          aria-label={t("Kirim catatan cepat", "Send quick note")}
+          className="px-3.5 py-2 rounded-xl bg-[#112F58] hover:bg-[#0c2240] dark:bg-[#B9AB8C] dark:hover:bg-[#a69878] text-white dark:text-[#0A192F] font-bold text-xs sm:text-sm border-0 cursor-pointer inline-flex items-center justify-center gap-1.5 shrink-0 disabled:opacity-50 transition-colors"
+        >
+          {isQuickInputSubmitting ? (
+            <Loader2 size={15} className="animate-spin" />
+          ) : (
+            <Send size={14} />
+          )}
+          <span className="hidden sm:inline">{t("Catat", "Log")}</span>
+        </button>
+      </form>
+
       {/* SECTION TRANSAKSI TERAKHIR (RIWAYAT) */}
       <div className="mb-6">
         <div className="card-mooduit p-4 shadow-sm bg-white dark:bg-slate-800 border border-[#CBD5E1] dark:border-slate-700 rounded-2xl">
@@ -3619,14 +4235,46 @@ export default function Dashboard({
             animate={{ y: 0, opacity: 1, scale: 1 }}
             exit={isMobile ? { y: "100%" } : { opacity: 0, scale: 0.9, y: 50 }}
             transition={{ type: "spring", damping: 25, stiffness: 220 }}
-            className="fixed inset-0 md:inset-auto md:bottom-20 md:right-8 w-full md:w-[420px] flex flex-col h-[100dvh] md:h-[560px] max-h-[100dvh] overflow-hidden bg-white dark:bg-slate-900 md:rounded-3xl shadow-2xl md:border border-[#CBD5E1] dark:border-slate-700 z-[99999]"
+            style={
+              isMobile
+                ? undefined
+                : {
+                    width: `${chatBox.width}px`,
+                    height: `${chatBox.height}px`,
+                    right: `${chatBox.right}px`,
+                    bottom: `${chatBox.bottom}px`,
+                    minWidth: "320px",
+                    maxWidth: "90vw",
+                    minHeight: "400px",
+                    maxHeight: "88vh",
+                  }
+            }
+            className="fixed inset-0 md:inset-auto w-full h-[100dvh] max-h-[100dvh] bg-white dark:bg-slate-900 md:rounded-3xl shadow-2xl md:border border-[#CBD5E1] dark:border-slate-700 z-[99999]"
           >
+            {/* 8 invisible resize handles (desktop md: and above, 6px thin edges) */}
+            <div data-no-drag="true" onPointerDown={startChatResize("n")} className="hidden md:block absolute -top-[3px] left-3 right-3 h-[6px] cursor-n-resize touch-none z-20" />
+            <div data-no-drag="true" onPointerDown={startChatResize("s")} className="hidden md:block absolute -bottom-[3px] left-3 right-3 h-[6px] cursor-s-resize touch-none z-20" />
+            <div data-no-drag="true" onPointerDown={startChatResize("w")} className="hidden md:block absolute top-3 bottom-3 -left-[3px] w-[6px] cursor-w-resize touch-none z-20" />
+            <div data-no-drag="true" onPointerDown={startChatResize("e")} className="hidden md:block absolute top-3 bottom-3 -right-[3px] w-[6px] cursor-e-resize touch-none z-20" />
+            <div data-no-drag="true" onPointerDown={startChatResize("nw")} className="hidden md:block absolute -top-[3px] -left-[3px] w-3.5 h-3.5 cursor-nw-resize touch-none z-30" />
+            <div data-no-drag="true" onPointerDown={startChatResize("ne")} className="hidden md:block absolute -top-[3px] -right-[3px] w-3.5 h-3.5 cursor-ne-resize touch-none z-30" />
+            <div data-no-drag="true" onPointerDown={startChatResize("sw")} className="hidden md:block absolute -bottom-[3px] -left-[3px] w-3.5 h-3.5 cursor-sw-resize touch-none z-30" />
+            <div data-no-drag="true" onPointerDown={startChatResize("se")} className="hidden md:block absolute -bottom-[3px] -right-[3px] w-3.5 h-3.5 cursor-se-resize touch-none z-30" />
+
+            {/* INNER LOCKED FLEX CONTAINER (non-edge frame drag supported) */}
+            <div
+              onPointerDown={startChatDrag}
+              className="flex flex-col w-full h-full overflow-hidden md:rounded-3xl"
+            >
             {/* HEADER CHAT */}
-            <div className="bg-[#112F58] p-4 flex justify-between items-center text-white shrink-0 mooduit-chat-header">
-              <div className="flex items-center gap-2">
-                <h3 className="font-bold flex items-center gap-2 mb-0 text-base sm:text-lg text-white">
+            <div
+              onPointerDown={startChatDrag}
+              className="bg-[#112F58] p-4 flex justify-between items-center text-white shrink-0 mooduit-chat-header md:cursor-grab md:active:cursor-grabbing md:select-none"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <h3 className="font-bold flex items-center gap-2 mb-0 text-base sm:text-lg text-white truncate">
                   <Sparkles size={20} className="text-[#B9AB8C] shrink-0" />
-                  <span>MOODUIT AI Advisor</span>
+                  <span className="truncate">MOODUIT AI Advisor</span>
                 </h3>
               </div>
               <button 
@@ -3648,7 +4296,8 @@ export default function Dashboard({
             {/* AREA OBROLAN */}
             <div 
               ref={chatScrollRef}
-              className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain p-4 flex flex-col gap-3 bg-slate-100 dark:bg-slate-950"
+              data-no-drag="true"
+              className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain p-4 flex flex-col gap-3 bg-slate-100 dark:bg-slate-950 cursor-auto select-text"
             >
               {messages.map((msg, i) => (
                 <motion.div
@@ -3657,8 +4306,8 @@ export default function Dashboard({
                   animate={{ opacity: 1, x: 0 }}
                   className={
                     msg.isAi
-                      ? "w-full max-w-[92%] box-border overflow-hidden bg-white border border-slate-200 rounded-2xl rounded-tl-sm p-3.5 shadow-sm text-[#0F172A] dark:bg-slate-800 dark:border-slate-700 dark:text-slate-100 self-start"
-                      : "max-w-[92%] box-border overflow-hidden bg-[#112F58] border border-[#112F58] rounded-2xl rounded-tr-sm p-3.5 shadow-sm text-white self-end"
+                      ? "w-full max-w-full min-w-0 box-border overflow-hidden bg-white border border-slate-200 rounded-2xl rounded-tl-sm p-3.5 shadow-sm text-[#0F172A] dark:bg-slate-800 dark:border-slate-700 dark:text-slate-100 self-start"
+                      : "max-w-[92%] min-w-0 box-border overflow-hidden bg-[#112F58] border border-[#112F58] rounded-2xl rounded-tr-sm p-3.5 shadow-sm text-white self-end"
                   }
                   style={{
                     borderRadius: msg.isAi ? "4px 16px 16px 16px" : "16px 4px 16px 16px",
@@ -3770,6 +4419,23 @@ export default function Dashboard({
                             detailText = `${act.target.name} • Rp ${Number(act.target.price).toLocaleString("id-ID")}`;
                           } else if (act.budget?.total_income !== undefined) {
                             detailText = `${t("Anggaran", "Budget")}: Rp ${Number(act.budget.total_income || 0).toLocaleString("id-ID")}`;
+                          }
+                        } else if ((act.action === "debt_create" || act.action === "debt_pay" || act.action === "debt_delete") && act.debt) {
+                          const dbItem = act.debt;
+                          cardKey = `${dbItem.id || actIdx}_${actIdx}`;
+                          if (act.action === "debt_create") {
+                            badgeText = t("Utang Baru", "New Debt");
+                            titleText = t("Catatan Utang Ditambahkan", "Debt Recorded");
+                            detailText = `${dbItem.name} • -Rp ${Number(dbItem.remaining_amount || dbItem.total_amount || 0).toLocaleString("id-ID")}`;
+                          } else if (act.action === "debt_pay") {
+                            badgeText = t("Cicilan", "Payment");
+                            titleText = t("Cicilan Utang Dicatat", "Debt Payment Logged");
+                            detailText = `${dbItem.name} • Rp ${Number(act.paid || 0).toLocaleString("id-ID")}`;
+                            subDetailText = `${t("Sisa utang", "Remaining")}: Rp ${Number(dbItem.remaining_amount || 0).toLocaleString("id-ID")}${act.wallet_name ? ` • ${act.wallet_name}` : ""}`;
+                          } else {
+                            badgeText = t("Dihapus", "Deleted");
+                            titleText = t("Catatan Utang Dihapus", "Debt Deleted");
+                            detailText = String(dbItem.name || "");
                           }
                         } else if (act.transaction) {
                           const tx = act.transaction;
@@ -4078,6 +4744,7 @@ export default function Dashboard({
                   <Send size={18} />
                 </button>
               </div>
+            </div>
             </div>
           </motion.div>
         )}
@@ -5482,6 +6149,218 @@ export default function Dashboard({
                   : pocketMoveModal.direction === "in"
                   ? t("Simpan Alokasi", "Save Allocation")
                   : t("Konfirmasi Penarikan", "Confirm Withdrawal")}
+              </button>
+            </motion.form>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Modal Tambah / Edit Catatan Utang */}
+      <AnimatePresence>
+        {isDebtModalOpen && (
+          <div className="fixed inset-0 z-[2200] flex items-center justify-center p-4 bg-[#0A192F]/60 backdrop-blur-sm">
+            <motion.form
+              onSubmit={handleSaveDebt}
+              initial={{ opacity: 0, scale: 0.94 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.94 }}
+              className="w-full max-w-md bg-white dark:bg-slate-900 border border-[#CBD5E1] dark:border-slate-700 rounded-3xl p-5 shadow-2xl space-y-4"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="text-lg font-extrabold text-[#0A192F] dark:text-white mb-0">
+                  {editingDebt ? t("Edit Catatan Utang", "Edit Debt") : t("Tambah Utang", "Add Debt")}
+                </h3>
+                <button
+                  type="button"
+                  aria-label={t("Tutup", "Close")}
+                  onClick={() => setIsDebtModalOpen(false)}
+                  className="w-8 h-8 p-0 bg-transparent border-0 text-slate-500 dark:text-slate-300 rounded-full transition-all duration-200 hover:scale-105 active:scale-95 hover:bg-red-50 hover:text-red-600 active:bg-red-100 active:text-red-700 dark:hover:bg-red-950/60 dark:hover:text-red-400 cursor-pointer flex items-center justify-center shrink-0"
+                  style={{ borderRadius: "9999px" }}
+                >
+                  <X size={18} strokeWidth={2.2} />
+                </button>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold uppercase text-[#334155] dark:text-[#CBD5E1] mb-1">
+                  {t("Nama Pemberi / Keperluan", "Creditor / Purpose")}
+                </label>
+                <input
+                  type="text"
+                  required
+                  maxLength={80}
+                  value={debtFormName}
+                  onChange={(e) => setDebtFormName(e.target.value)}
+                  placeholder={t("Contoh: Budi / Paylater", "e.g. John / Paylater")}
+                  className="w-full rounded-xl p-3 bg-slate-50 dark:bg-[#0F172A] border border-[#CBD5E1] dark:border-slate-600 text-[#0A192F] dark:text-white font-semibold text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold uppercase text-[#334155] dark:text-[#CBD5E1] mb-1">
+                  {t("Nominal Utang (Rp)", "Total Debt (Rp)")}
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  required
+                  value={debtFormAmount}
+                  onChange={(e) => {
+                    const raw = e.target.value.replace(/\D/g, "");
+                    setDebtFormAmount(raw ? Number(raw).toLocaleString("id-ID") : "");
+                  }}
+                  placeholder="0"
+                  className="w-full rounded-xl p-3 bg-slate-50 dark:bg-[#0F172A] border border-[#CBD5E1] dark:border-slate-600 text-[#0A192F] dark:text-white font-bold text-sm"
+                />
+              </div>
+
+              {editingDebt && (
+                <div>
+                  <label className="block text-xs font-bold uppercase text-[#334155] dark:text-[#CBD5E1] mb-1">
+                    {t("Sisa Utang Saat Ini (Rp)", "Remaining Debt (Rp)")}
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={debtFormRemaining}
+                    onChange={(e) => {
+                      const raw = e.target.value.replace(/\D/g, "");
+                      setDebtFormRemaining(raw ? Number(raw).toLocaleString("id-ID") : "");
+                    }}
+                    placeholder="0"
+                    className="w-full rounded-xl p-3 bg-slate-50 dark:bg-[#0F172A] border border-[#CBD5E1] dark:border-slate-600 text-rose-600 dark:text-rose-400 font-bold text-sm"
+                  />
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold uppercase text-[#334155] dark:text-[#CBD5E1] mb-1">
+                    {t("Jatuh Tempo (Opsional)", "Due Date (Optional)")}
+                  </label>
+                  <input
+                    type="date"
+                    value={debtFormDueDate}
+                    onChange={(e) => setDebtFormDueDate(e.target.value)}
+                    className="w-full rounded-xl p-3 bg-slate-50 dark:bg-[#0F172A] border border-[#CBD5E1] dark:border-slate-600 text-[#0A192F] dark:text-white font-semibold text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold uppercase text-[#334155] dark:text-[#CBD5E1] mb-1">
+                    {t("Catatan (Opsional)", "Note (Optional)")}
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={200}
+                    value={debtFormNote}
+                    onChange={(e) => setDebtFormNote(e.target.value)}
+                    placeholder={t("Cicilan / keterangan...", "Installment note...")}
+                    className="w-full rounded-xl p-3 bg-slate-50 dark:bg-[#0F172A] border border-[#CBD5E1] dark:border-slate-600 text-[#0A192F] dark:text-white font-semibold text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="flex gap-2 pt-1">
+                {editingDebt && (
+                  <button
+                    type="button"
+                    disabled={isSavingDebt}
+                    onClick={handleDeleteDebt}
+                    className="px-4 py-3 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300 font-bold text-sm border border-rose-200 dark:border-rose-900 cursor-pointer shrink-0"
+                  >
+                    {t("Hapus", "Delete")}
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  disabled={isSavingDebt}
+                  className="flex-1 py-3 rounded-xl bg-[#112F58] hover:bg-[#0c2240] text-white font-bold text-sm border-0 cursor-pointer disabled:opacity-60"
+                >
+                  {isSavingDebt ? t("Menyimpan...", "Saving...") : t("Simpan Utang", "Save Debt")}
+                </button>
+              </div>
+            </motion.form>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Modal Cicil Utang */}
+      <AnimatePresence>
+        {payDebtModal.open && payDebtModal.debt && (
+          <div className="fixed inset-0 z-[2200] flex items-center justify-center p-4 bg-[#0A192F]/60 backdrop-blur-sm">
+            <motion.form
+              onSubmit={handlePayDebt}
+              initial={{ opacity: 0, scale: 0.94 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.94 }}
+              className="w-full max-w-md bg-white dark:bg-slate-900 border border-[#CBD5E1] dark:border-slate-700 rounded-3xl p-5 shadow-2xl space-y-4"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="text-lg font-extrabold text-[#0A192F] dark:text-white mb-0">
+                  {t("Cicil Utang:", "Pay Debt:")} {payDebtModal.debt.name}
+                </h3>
+                <button
+                  type="button"
+                  aria-label={t("Tutup", "Close")}
+                  onClick={() => setPayDebtModal({ open: false, debt: null })}
+                  className="w-8 h-8 p-0 bg-transparent border-0 text-slate-500 dark:text-slate-300 rounded-full transition-all duration-200 hover:scale-105 active:scale-95 hover:bg-red-50 hover:text-red-600 active:bg-red-100 active:text-red-700 dark:hover:bg-red-950/60 dark:hover:text-red-400 cursor-pointer flex items-center justify-center shrink-0"
+                  style={{ borderRadius: "9999px" }}
+                >
+                  <X size={18} strokeWidth={2.2} />
+                </button>
+              </div>
+
+              <div className="text-xs font-semibold text-[#334155] dark:text-[#CBD5E1]">
+                {t("Sisa utang saat ini:", "Remaining balance:")}{" "}
+                <strong className="text-rose-600 dark:text-rose-400">
+                  Rp {payDebtModal.debt.remaining_amount.toLocaleString("id-ID")}
+                </strong>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold uppercase text-[#334155] dark:text-[#CBD5E1] mb-1">
+                  {t("Nominal Cicilan (Rp)", "Payment Amount (Rp)")}
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  required
+                  value={payDebtAmount}
+                  onChange={(e) => {
+                    const raw = e.target.value.replace(/\D/g, "");
+                    setPayDebtAmount(raw ? Number(raw).toLocaleString("id-ID") : "");
+                  }}
+                  placeholder="0"
+                  className="w-full rounded-xl p-3 bg-slate-50 dark:bg-[#0F172A] border border-[#CBD5E1] dark:border-slate-600 text-[#0A192F] dark:text-white font-bold text-sm"
+                />
+              </div>
+
+              {activeWallets.length > 0 && (
+                <div>
+                  <label className="block text-xs font-bold uppercase text-[#334155] dark:text-[#CBD5E1] mb-1">
+                    {t("Potong dari Dompet Aktif", "Deduct from Active Wallet")}
+                  </label>
+                  <select
+                    value={payDebtWalletId}
+                    onChange={(e) => setPayDebtWalletId(e.target.value)}
+                    className="w-full rounded-xl p-3 bg-slate-50 dark:bg-[#0F172A] border border-[#CBD5E1] dark:border-slate-600 text-[#0A192F] dark:text-white font-semibold text-sm"
+                  >
+                    <option value="">{t("Kas Umum (Tanpa Dompet)", "General Cash (No Wallet)")}</option>
+                    {activeWallets.map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {w.name} (Rp {getWalletLiveBalance(w).toLocaleString("id-ID")})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={isPayingDebt}
+                className="w-full py-3 rounded-xl bg-[#112F58] hover:bg-[#0c2240] text-white font-bold text-sm border-0 cursor-pointer disabled:opacity-60"
+              >
+                {isPayingDebt ? t("Memproses...", "Processing...") : t("Konfirmasi Cicilan", "Confirm Payment")}
               </button>
             </motion.form>
           </div>

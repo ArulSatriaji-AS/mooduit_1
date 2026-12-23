@@ -8,6 +8,7 @@ import {
   X,
   AlertCircle,
   Download,
+  Printer,
   Calendar,
   Filter,
   Wallet as WalletIcon
@@ -16,6 +17,7 @@ import { useThemeLanguage } from '../context/ThemeLanguageContext';
 import { updateTransactionDB, deleteTransactionDB, fetchAllTransactions } from '../utils/api';
 import { getDeviceLocalDate } from '../utils/monthlyCycle';
 import { Wallet, fetchWalletsData, dispatchWalletsUpdated } from '../utils/wallets';
+import { DebtItem, fetchDebtsAPI, loadLocalDebts } from '../utils/debts';
 
 interface TransactionsProps {
   transactions?: any[];
@@ -319,26 +321,257 @@ export default function Transactions({ transactions: propsTransactions, setTrans
   const totalPemasukan = filteredTransactions.filter(t => t && t.jenis === 'pemasukan').reduce((sum, t) => sum + (Number(String(t.nominal).replace(/\D/g, "")) || 0), 0);
   const totalFormat = (val: number) => new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(val);
 
-  const handleDownloadCSV = () => {
-    if (filteredTransactions.length === 0) {
+  const csvEscape = (val: unknown) => {
+    const str = String(val ?? '').replace(/\r?\n/g, ' ');
+    return `"${str.replace(/"/g, '""')}"`;
+  };
+
+  const escapeHtml = (val: unknown) =>
+    String(val ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+
+  const getDebtsForExport = async (): Promise<DebtItem[]> => {
+    const email = localStorage.getItem('userEmail') || '';
+    try {
+      return await fetchDebtsAPI(email);
+    } catch {
+      return loadLocalDebts(email);
+    }
+  };
+
+  const handleDownloadCSV = async () => {
+    const debtsList = await getDebtsForExport();
+    if (filteredTransactions.length === 0 && debtsList.length === 0) {
       toast.error(t("Tidak ada data untuk diunduh.", "No data available to download."));
       return;
     }
     const isId = language === 'id';
-    const csvRows = [isId ? "Tanggal,Deskripsi,Kategori,Tipe,Nominal (Rp)" : "Date,Description,Category,Type,Nominal (Rp)"];
+    const csvRows: string[] = [];
+
+    csvRows.push(isId ? "=== LAPORAN TRANSAKSI MOODUIT ===" : "=== MOODUIT TRANSACTION REPORT ===");
+    csvRows.push(
+      [
+        isId ? "Tanggal" : "Date",
+        isId ? "Deskripsi" : "Description",
+        isId ? "Kategori" : "Category",
+        isId ? "Dompet" : "Wallet",
+        isId ? "Tipe" : "Type",
+        isId ? "Nominal (Rp)" : "Nominal (Rp)"
+      ].map(csvEscape).join(",")
+    );
+
     filteredTransactions.forEach(tx => {
-      const deskripsi = (tx.catatan || tx.kategori || "Transaksi").replace(/,/g, " ");
+      const deskripsi = tx.catatan || tx.kategori || "Transaksi";
       const tipe = tx.jenis === 'pemasukan' ? (isId ? 'Pemasukan' : 'Income') : (isId ? 'Pengeluaran' : 'Expense');
-      csvRows.push(`${formatTanggalIndo(tx.tanggal)},${deskripsi},${tx.kategori || ""},${tipe},${tx.nominal || 0}`);
+      const walletObj = tx.wallet_id ? availableWallets.find(aw => String(aw.id) === String(tx.wallet_id)) : null;
+      const walletName = walletObj?.name || (isId ? 'Kas Umum' : 'General Cash');
+      csvRows.push(
+        [
+          formatTanggalIndo(tx.tanggal),
+          deskripsi,
+          tx.kategori || "",
+          walletName,
+          tipe,
+          Number(String(tx.nominal).replace(/\D/g, "")) || 0
+        ].map(csvEscape).join(",")
+      );
     });
-    const blob = new Blob([csvRows.join("\n")], { type: 'text/csv;charset=utf-8;' });
+
+    csvRows.push("");
+    csvRows.push(csvEscape(isId ? `Total Pemasukan: ${totalPemasukan}` : `Total Income: ${totalPemasukan}`));
+    csvRows.push(csvEscape(isId ? `Total Pengeluaran: ${totalPengeluaran}` : `Total Expense: ${totalPengeluaran}`));
+    csvRows.push(csvEscape(isId ? `Selisih Periode: ${totalPemasukan - totalPengeluaran}` : `Net Period: ${totalPemasukan - totalPengeluaran}`));
+
+    csvRows.push("");
+    csvRows.push(isId ? "=== CATATAN UTANG / KEWAJIBAN ===" : "=== DEBT / LIABILITY RECORDS ===");
+    csvRows.push(
+      [
+        isId ? "Nama Utang / Pihak" : "Debt Name",
+        isId ? "Total Awal (Rp)" : "Initial Total (Rp)",
+        isId ? "Sisa Utang (Rp)" : "Remaining (Rp)",
+        isId ? "Jatuh Tempo" : "Due Date",
+        isId ? "Catatan" : "Note"
+      ].map(csvEscape).join(",")
+    );
+
+    let totalSisa = 0;
+    debtsList.forEach(d => {
+      const rem = Number(d.remaining_amount) || 0;
+      totalSisa += rem;
+      csvRows.push(
+        [
+          d.name,
+          Number(d.total_amount) || 0,
+          rem,
+          d.due_date || '-',
+          d.note || '-'
+        ].map(csvEscape).join(",")
+      );
+    });
+    csvRows.push(csvEscape(isId ? `Total Sisa Utang: ${totalSisa}` : `Total Remaining Debt: ${totalSisa}`));
+
+    const blob = new Blob(["\uFEFF" + csvRows.join("\n")], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.setAttribute("href", url);
-    link.setAttribute("download", `Laporan_MOODUIT_${filterBulan}_${Date.now()}.csv`);
+    link.setAttribute("download", `mooduit-buku-kas-${filterBulan}.csv`);
     document.body.appendChild(link);
     link.click();
     link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast.success(t("Laporan CSV berhasil diunduh.", "CSV report downloaded."));
+  };
+
+  const handlePrintReport = async () => {
+    const debtsList = await getDebtsForExport();
+    if (filteredTransactions.length === 0 && debtsList.length === 0) {
+      toast.error(t("Tidak ada data untuk dicetak.", "No data available to print."));
+      return;
+    }
+    const isId = language === 'id';
+    const userName = localStorage.getItem('userName') || 'Pengguna MOODUIT';
+    const periodLabel = getMonthName(filterBulan);
+    const printedAt = new Date().toLocaleString(isId ? 'id-ID' : 'en-US');
+    const totalSisaUtang = debtsList.reduce((acc, d) => acc + (Number(d.remaining_amount) || 0), 0);
+
+    const txRowsHtml = filteredTransactions.length > 0
+      ? filteredTransactions.map(tx => {
+          const isInc = tx.jenis === 'pemasukan';
+          const nom = Number(String(tx.nominal).replace(/\D/g, "")) || 0;
+          const walletObj = tx.wallet_id ? availableWallets.find(aw => String(aw.id) === String(tx.wallet_id)) : null;
+          return `
+            <tr>
+              <td>${escapeHtml(formatTanggalIndo(tx.tanggal))}</td>
+              <td>${escapeHtml(tx.catatan || tx.kategori || 'Transaksi')}</td>
+              <td>${escapeHtml(tx.kategori || '-')}</td>
+              <td>${escapeHtml(walletObj?.name || (isId ? 'Kas Umum' : 'General Cash'))}</td>
+              <td class="${isInc ? 'inc' : 'exp'}">${isInc ? (isId ? 'Masuk' : 'Income') : (isId ? 'Keluar' : 'Expense')}</td>
+              <td class="num ${isInc ? 'inc' : 'exp'}">${isInc ? '+' : '-'}${escapeHtml(totalFormat(nom))}</td>
+            </tr>
+          `;
+        }).join('')
+      : `<tr><td colspan="6" style="text-align:center;color:#64748b;padding:16px;">${isId ? 'Tidak ada transaksi pada periode ini.' : 'No transactions in this period.'}</td></tr>`;
+
+    const debtRowsHtml = debtsList.length > 0
+      ? debtsList.map(d => `
+          <tr>
+            <td>${escapeHtml(d.name)}</td>
+            <td class="num">${escapeHtml(totalFormat(Number(d.total_amount) || 0))}</td>
+            <td class="num exp">${escapeHtml(totalFormat(Number(d.remaining_amount) || 0))}</td>
+            <td>${escapeHtml(d.due_date || '-')}</td>
+            <td>${escapeHtml(d.note || '-')}</td>
+          </tr>
+        `).join('')
+      : `<tr><td colspan="5" style="text-align:center;color:#64748b;padding:16px;">${isId ? 'Tidak ada catatan utang aktif.' : 'No active debt records.'}</td></tr>`;
+
+    const html = `<!doctype html>
+<html lang="${isId ? 'id' : 'en'}">
+<head>
+  <meta charset="utf-8" />
+  <title>MOODUIT - ${escapeHtml(isId ? 'Buku Kas & Utang' : 'Cash Ledger & Debts')}</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #0A192F; margin: 28px; font-size: 12px; }
+    .header { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #112F58; padding-bottom: 12px; margin-bottom: 18px; }
+    .brand { font-size: 20px; font-weight: 800; color: #112F58; letter-spacing: 0.04em; }
+    .meta { text-align: right; color: #334155; font-size: 11px; line-height: 1.5; }
+    .summary { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 20px; }
+    .box { border: 1px solid #cbd5e1; border-radius: 10px; padding: 10px 12px; background: #f8fafc; }
+    .box-label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.04em; color: #475569; font-weight: 700; }
+    .box-val { font-size: 14px; font-weight: 800; margin-top: 4px; }
+    h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; color: #112F58; margin: 18px 0 8px; }
+    table { width: 100%; border-collapse: collapse; margin-bottom: 16px; }
+    th, td { border: 1px solid #cbd5e1; padding: 7px 9px; text-align: left; }
+    th { background: #112F58; color: #fff; font-size: 11px; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .inc { color: #047857; font-weight: 700; }
+    .exp { color: #be123c; font-weight: 700; }
+    .footer { margin-top: 24px; font-size: 10px; color: #64748b; text-align: center; border-top: 1px solid #e2e8f0; padding-top: 10px; }
+    @media print { body { margin: 12mm; } }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <div class="brand">MOODUIT</div>
+      <div style="font-weight:700;color:#334155;margin-top:2px;">${escapeHtml(isId ? 'Laporan Buku Kas & Catatan Utang' : 'Cash Ledger & Debt Report')}</div>
+    </div>
+    <div class="meta">
+      <div><strong>${escapeHtml(userName)}</strong></div>
+      <div>${escapeHtml(isId ? 'Periode' : 'Period')}: ${escapeHtml(periodLabel)}</div>
+      <div>${escapeHtml(isId ? 'Dicetak' : 'Printed')}: ${escapeHtml(printedAt)}</div>
+    </div>
+  </div>
+  <div class="summary">
+    <div class="box"><div class="box-label">${isId ? 'Pemasukan' : 'Income'}</div><div class="box-val inc">${escapeHtml(totalFormat(totalPemasukan))}</div></div>
+    <div class="box"><div class="box-label">${isId ? 'Pengeluaran' : 'Expense'}</div><div class="box-val exp">${escapeHtml(totalFormat(totalPengeluaran))}</div></div>
+    <div class="box"><div class="box-label">${isId ? 'Selisih Bersih' : 'Net Flow'}</div><div class="box-val">${escapeHtml(totalFormat(totalPemasukan - totalPengeluaran))}</div></div>
+    <div class="box"><div class="box-label">${isId ? 'Sisa Utang' : 'Remaining Debt'}</div><div class="box-val exp">${escapeHtml(totalFormat(totalSisaUtang))}</div></div>
+  </div>
+  <h2>${isId ? 'Rincian Transaksi' : 'Transaction Details'}</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>${isId ? 'Tanggal' : 'Date'}</th>
+        <th>${isId ? 'Deskripsi' : 'Description'}</th>
+        <th>${isId ? 'Kategori' : 'Category'}</th>
+        <th>${isId ? 'Dompet' : 'Wallet'}</th>
+        <th>${isId ? 'Tipe' : 'Type'}</th>
+        <th class="num">${isId ? 'Nominal' : 'Amount'}</th>
+      </tr>
+    </thead>
+    <tbody>${txRowsHtml}</tbody>
+  </table>
+  <h2>${isId ? 'Catatan Utang / Kewajiban' : 'Debt / Liability Records'}</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>${isId ? 'Nama / Pihak' : 'Name / Party'}</th>
+        <th class="num">${isId ? 'Total Awal' : 'Initial Total'}</th>
+        <th class="num">${isId ? 'Sisa Utang' : 'Remaining'}</th>
+        <th>${isId ? 'Jatuh Tempo' : 'Due Date'}</th>
+        <th>${isId ? 'Catatan' : 'Note'}</th>
+      </tr>
+    </thead>
+    <tbody>${debtRowsHtml}</tbody>
+  </table>
+  <div class="footer">MOODUIT • ${escapeHtml(isId ? 'Dicetak otomatis dari aplikasi' : 'Generated from MOODUIT')}</div>
+</body>
+</html>`;
+
+    const existing = document.getElementById('mooduit-print-iframe');
+    if (existing) existing.remove();
+
+    const iframe = document.createElement('iframe');
+    iframe.id = 'mooduit-print-iframe';
+    iframe.style.position = 'fixed';
+    iframe.style.right = '0';
+    iframe.style.bottom = '0';
+    iframe.style.width = '0';
+    iframe.style.height = '0';
+    iframe.style.border = '0';
+    document.body.appendChild(iframe);
+
+    const doc = iframe.contentDocument || iframe.contentWindow?.document;
+    if (!doc) {
+      iframe.remove();
+      toast.error(t("Gagal menyiapkan tampilan cetak.", "Failed to prepare print preview."));
+      return;
+    }
+    doc.open();
+    doc.write(html);
+    doc.close();
+    setTimeout(() => {
+      try {
+        iframe.contentWindow?.focus();
+        iframe.contentWindow?.print();
+      } finally {
+        setTimeout(() => iframe.remove(), 2000);
+      }
+    }, 250);
   };
 
   return (
@@ -377,7 +610,7 @@ export default function Transactions({ transactions: propsTransactions, setTrans
           />
         </div>
         
-        <div className="history-filter-actions d-flex gap-2 w-full sm:w-auto relative">
+        <div className="history-filter-actions d-flex flex-wrap gap-2 w-full sm:w-auto relative">
           <div className="relative flex-1 sm:flex-none filter-bulan-select">
             <button
               type="button"
@@ -430,11 +663,29 @@ export default function Transactions({ transactions: propsTransactions, setTrans
               }
               setIsFilterModalOpen(true); 
             }}
-            className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2.5 bg-white dark:bg-slate-800 border border-[#CBD5E1] dark:border-slate-700 rounded-xl font-bold text-[#0A192F] dark:text-white shadow-sm cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-700"
+            className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2.5 bg-white dark:bg-slate-800 border border-[#CBD5E1] dark:border-slate-700 rounded-xl font-bold text-[#0A192F] dark:text-white text-sm shadow-sm cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-700"
           >
             <Filter size={16} />
             {t('Filter', 'Filter')}
             {filterJenis !== 'semua' && <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse ml-1"></span>}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleDownloadCSV}
+            className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-3.5 py-2.5 bg-white dark:bg-slate-800 border border-[#CBD5E1] dark:border-slate-700 rounded-xl font-bold text-[#0A192F] dark:text-white text-sm shadow-sm cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-700 whitespace-nowrap"
+          >
+            <Download size={15} />
+            <span>{t('Ekspor CSV', 'Export CSV')}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handlePrintReport}
+            className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-3.5 py-2.5 bg-[#112F58] dark:bg-[#B9AB8C] border-0 rounded-xl font-bold text-white dark:text-[#0A192F] text-sm shadow-sm cursor-pointer hover:opacity-90 whitespace-nowrap"
+          >
+            <Printer size={15} />
+            <span>{t('Cetak / PDF', 'Print / PDF')}</span>
           </button>
         </div>
       </div>
