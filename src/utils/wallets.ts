@@ -463,17 +463,36 @@ export async function createWalletAPI(payload: {
   icon: string;
   color_preset: WalletPresetKey;
   initial_balance: number;
-}): Promise<{ success: boolean; wallet?: Wallet; error?: string }> {
+}): Promise<{ success: boolean; wallet?: Wallet; localOnly?: boolean; error?: string }> {
   const res = await safeFetchJson<any>('/api/wallets', {
     method: 'POST',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json', 'user-email': payload.user_email },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) return { success: false, error: res.error || 'Gagal menambah dompet' };
+  if (!res.ok) {
+    const localWallet: Wallet = {
+      id: `wallet_local_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      user_email: payload.user_email,
+      name: payload.name,
+      icon: payload.icon,
+      color_preset: payload.color_preset,
+      initial_balance: payload.initial_balance,
+      current_balance: payload.initial_balance,
+      created_at: new Date().toISOString(),
+    };
+    const cached = loadLocalWalletsData(payload.user_email);
+    saveLocalWalletsData(payload.user_email, { ...cached, wallets: [...cached.wallets, localWallet] });
+    console.warn('Wallet saved locally (Turso API unavailable):', res.error);
+    dispatchWalletsUpdated();
+    return { success: true, wallet: localWallet, localOnly: true };
+  }
   if (res.data?.wallet) {
     const cached = loadLocalWalletsData(payload.user_email);
-    saveLocalWalletsData(payload.user_email, { ...cached, wallets: [...cached.wallets, res.data.wallet] });
+    saveLocalWalletsData(payload.user_email, {
+      ...cached,
+      wallets: [...cached.wallets.filter((w) => String(w.id) !== String(res.data.wallet.id)), res.data.wallet],
+    });
   }
   dispatchWalletsUpdated();
   return { success: true, wallet: res.data?.wallet };
@@ -488,14 +507,34 @@ export async function updateWalletAPI(
     color_preset: WalletPresetKey;
     initial_balance: number;
   }
-): Promise<{ success: boolean; wallet?: Wallet; error?: string }> {
+): Promise<{ success: boolean; wallet?: Wallet; localOnly?: boolean; error?: string }> {
   const res = await safeFetchJson<any>(`/api/wallets/${encodeURIComponent(id)}`, {
     method: 'PUT',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json', 'user-email': payload.user_email },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) return { success: false, error: res.error || 'Gagal memperbarui dompet' };
+  if (!res.ok) {
+    const cached = loadLocalWalletsData(payload.user_email);
+    const existing = cached.wallets.find((w) => String(w.id) === String(id));
+    if (existing) {
+      const updatedLocal: Wallet = {
+        ...existing,
+        name: payload.name,
+        icon: payload.icon,
+        color_preset: payload.color_preset,
+        initial_balance: payload.initial_balance,
+      };
+      saveLocalWalletsData(payload.user_email, {
+        ...cached,
+        wallets: cached.wallets.map((w) => (String(w.id) === String(id) ? updatedLocal : w)),
+      });
+      console.warn('Wallet updated locally (Turso API unavailable):', res.error);
+      dispatchWalletsUpdated();
+      return { success: true, wallet: updatedLocal, localOnly: true };
+    }
+    return { success: false, error: res.error || 'Gagal memperbarui dompet' };
+  }
   if (res.data?.wallet) {
     const cached = loadLocalWalletsData(payload.user_email);
     saveLocalWalletsData(payload.user_email, {
@@ -507,16 +546,19 @@ export async function updateWalletAPI(
   return { success: true, wallet: res.data?.wallet };
 }
 
-export async function deleteWalletAPI(id: string, user_email: string): Promise<{ success: boolean; error?: string }> {
+export async function deleteWalletAPI(id: string, user_email: string): Promise<{ success: boolean; localOnly?: boolean; error?: string }> {
   const res = await safeFetchJson<any>(`/api/wallets/${encodeURIComponent(id)}?user_email=${encodeURIComponent(user_email)}`, {
     method: 'DELETE',
     credentials: 'include',
     headers: { 'user-email': user_email },
   });
-  if (!res.ok) return { success: false, error: res.error || 'Gagal menghapus dompet' };
   const cached = loadLocalWalletsData(user_email);
   saveLocalWalletsData(user_email, { ...cached, wallets: cached.wallets.filter((w) => String(w.id) !== String(id)) });
   dispatchWalletsUpdated();
+  if (!res.ok) {
+    console.warn('Wallet deleted locally (Turso API unavailable):', res.error);
+    return { success: true, localOnly: true };
+  }
   return { success: true };
 }
 

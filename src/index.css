@@ -913,14 +913,7 @@ canvas {
 
 @media (max-width: 575.98px) {
   .history-filter-actions > * {
-    width: 0 !important;
-    min-width: 0 !important;
-    flex: 1 1 0% !important;
-  }
-
-.history-filter-actions button {
-    min-height: 52px;
-    padding-inline: 0.75rem !important;
+    min-width: 0;
   }
 }
 

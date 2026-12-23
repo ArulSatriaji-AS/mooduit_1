@@ -125,7 +125,8 @@ export async function updateMonthlyResetSettingsAPI(
     }),
   });
   if (!res.ok || !res.data?.settings) {
-    throw new Error(res.error || "Gagal menyimpan pengaturan siklus bulanan ke server");
+    console.warn("Monthly reset settings saved locally (Turso API unavailable):", res.error);
+    return optimistic;
   }
   const s = res.data.settings;
   const nextSettings: MonthlyResetSettings = {

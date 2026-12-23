@@ -2,13 +2,13 @@
 import express from "express";
 import path from "path";
 import { GoogleGenAI } from "@google/genai";
-import geminiHandler from "./gemini";
+import geminiHandler from "./gemini.js";
 import dotenv from "dotenv";
 import fs from "fs/promises";
 import { writeFileSync } from "fs";
 import nodemailer from "nodemailer";
 import crypto from "crypto";
-import { createClient } from "@libsql/client";
+import { createClient as createWebClient } from "@libsql/client/web";
 
 dotenv.config({ override: true });
 
@@ -18,29 +18,52 @@ const resolvedDirname = typeof __dirname !== "undefined"
   ? __dirname
   : (resolvedFilename ? path.dirname(resolvedFilename) : process.cwd());
 
-// Turso Connection Singleton with SQLite local file fallback for maximum resilience
+function getTursoConfig() {
+  const rawUrl = (process.env.TURSO_DATABASE_URL || process.env.VITE_TURSO_DATABASE_URL || "").trim();
+  const url = rawUrl ? rawUrl.replace(/^libsql:\/\//i, "https://") : "";
+  const authToken = (process.env.TURSO_AUTH_TOKEN || process.env.VITE_TURSO_AUTH_TOKEN || "").trim();
+  return { url, authToken };
+}
+
+// Turso Connection Singleton using @libsql/client/web on Vercel (no native binary crashes)
 let dbInstance: any = null;
 
-function getDb() {
-  if (!dbInstance) {
-    const dbUrl = process.env.TURSO_DATABASE_URL || process.env.VITE_TURSO_DATABASE_URL || "file:local.db";
-    const dbAuthToken = process.env.TURSO_AUTH_TOKEN || process.env.VITE_TURSO_AUTH_TOKEN;
-
-    if (!process.env.TURSO_DATABASE_URL && !process.env.VITE_TURSO_DATABASE_URL) {
-      console.warn("TURSO WARNING: Neither TURSO_DATABASE_URL nor VITE_TURSO_DATABASE_URL is defined. Falling back to local.db");
-    }
-
-    dbInstance = createClient({
-      url: dbUrl,
-      authToken: dbAuthToken,
+async function ensureDbClient() {
+  if (dbInstance) return dbInstance;
+  const { url, authToken } = getTursoConfig();
+  if (url) {
+    dbInstance = createWebClient({
+      url,
+      authToken: authToken || undefined,
     });
+    return dbInstance;
   }
-  return dbInstance;
+  if (process.env.VERCEL !== "1") {
+    const { createClient: createLocalClient } = await import("@libsql/client");
+    dbInstance = createLocalClient({
+      url: "file:local.db",
+    });
+    return dbInstance;
+  }
+  throw new Error("TURSO_DATABASE_URL belum dikonfigurasi pada environment Vercel.");
+}
+
+function getDb() {
+  if (dbInstance) return dbInstance;
+  const { url, authToken } = getTursoConfig();
+  if (url) {
+    dbInstance = createWebClient({
+      url,
+      authToken: authToken || undefined,
+    });
+    return dbInstance;
+  }
+  throw new Error("Database Turso belum terhubung. Pastikan TURSO_DATABASE_URL dan TURSO_AUTH_TOKEN aktif.");
 }
 
 async function initDB() {
+  const db = await ensureDbClient();
   try {
-    const db = getDb();
     await db.execute(`
       CREATE TABLE IF NOT EXISTS users (
         id TEXT PRIMARY KEY,
@@ -425,12 +448,19 @@ async function initDB() {
 }
 
 let dbInitPromise: Promise<void> | null = null;
+let dbSchemaReady = false;
 
 async function ensureDB() {
+  if (dbSchemaReady && dbInstance) return;
   if (!dbInitPromise) {
-    dbInitPromise = initDB().catch(err => {
-      console.error("Async DB initialization failed:", err.message || err);
+    dbInitPromise = (async () => {
+      await ensureDbClient();
+      await initDB();
+      dbSchemaReady = true;
+    })().catch(err => {
       dbInitPromise = null;
+      dbSchemaReady = false;
+      throw err;
     });
   }
   await dbInitPromise;
@@ -454,12 +484,21 @@ app.use((req: any, res: any, next: any) => {
 });
 
 app.use(async (req: any, res: any, next: any) => {
+  if (req.path === "/api/ping" || req.path === "/api/gemini") {
+    return next();
+  }
+  if (!req.path.startsWith("/api/")) {
+    return next();
+  }
   try {
     await ensureDB();
-  } catch (e) {
-    console.error("ensureDB middleware error:", e);
+    return next();
+  } catch (e: any) {
+    console.error("ensureDB middleware error:", e?.message || e);
+    return res.status(500).json({
+      error: e?.message || "Gagal menginisialisasi koneksi database Turso.",
+    });
   }
-  next();
 });
 
 app.get('/api/ping', (req, res) => { res.status(200).send('PONG! Backend MOODUIT Menyala!'); });
@@ -7902,10 +7941,12 @@ app.use('/api', (err: any, _req: any, res: any, _next: any) => {
   });
 });
 
-// Asynchronous background database initialization so it never blocks startup or serverless container boot
-initDB().catch(err => {
-  console.error("Async DB initialization failed on startup:", err.message || err);
-});
+// Run background DB init only outside Vercel serverless to prevent top-level cold-start crashes
+if (process.env.VERCEL !== "1") {
+  ensureDB().catch(err => {
+    console.error("Async DB initialization failed on startup:", err.message || err);
+  });
+}
 
 // Start dev server / serving middleware only if NOT inside Vercel Serverless environment
 if (process.env.VERCEL !== "1") {
