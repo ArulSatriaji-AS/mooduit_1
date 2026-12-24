@@ -249,6 +249,66 @@ const AnimatedMessageText: React.FC<AnimatedMessageTextProps> = ({
   );
 };
 
+const SNOWFLAKES_CONFIG = [
+  { left: "8%", size: "text-[11px]", duration: "7.2s", delay: "-1.4s", glyph: "❄" },
+  { left: "21%", size: "text-[8px]", duration: "8.8s", delay: "-4.1s", glyph: "•" },
+  { left: "36%", size: "text-[10px]", duration: "6.6s", delay: "-2.7s", glyph: "❄" },
+  { left: "52%", size: "text-[7px]", duration: "9.6s", delay: "-6.0s", glyph: "•" },
+  { left: "67%", size: "text-[12px]", duration: "7.8s", delay: "-0.8s", glyph: "❄" },
+  { left: "81%", size: "text-[8px]", duration: "9.1s", delay: "-3.5s", glyph: "•" },
+  { left: "92%", size: "text-[10px]", duration: "8.1s", delay: "-5.2s", glyph: "❄" },
+] as const;
+
+const ChristmasCardEffect: React.FC<{ tone?: "dark-bg" | "light-bg" | "auto" }> = ({
+  tone = "auto",
+}) => {
+  const snowColorClass =
+    tone === "dark-bg"
+      ? "text-white/40"
+      : tone === "light-bg"
+      ? "text-[#64748B]/35"
+      : "text-[#94A3B8]/40 dark:text-white/35";
+
+  return (
+    <div
+      aria-hidden="true"
+      className="pointer-events-none select-none overflow-hidden rounded-[inherit] absolute inset-0 z-0"
+    >
+      {SNOWFLAKES_CONFIG.map((flake, idx) => (
+        <span
+          key={idx}
+          className={`mooduit-snowflake absolute -top-4 leading-none ${flake.size} ${snowColorClass}`}
+          style={{
+            left: flake.left,
+            animationDuration: flake.duration,
+            animationDelay: flake.delay,
+          }}
+        >
+          {flake.glyph}
+        </span>
+      ))}
+      <span
+        className="absolute top-2.5 right-10 text-[11px] leading-none text-[#B9AB8C] opacity-45 animate-pulse"
+        style={{ animationDuration: "2.8s" }}
+      >
+        ✦
+      </span>
+      <span
+        className="absolute bottom-3 right-3.5 text-[13px] leading-none text-[#B9AB8C] opacity-40 animate-pulse"
+        style={{ animationDuration: "3.4s", animationDelay: "0.9s" }}
+      >
+        ✦
+      </span>
+      <span
+        className="absolute top-3 left-2.5 text-[9px] leading-none text-[#B9AB8C] opacity-35 animate-pulse"
+        style={{ animationDuration: "4.1s", animationDelay: "1.6s" }}
+      >
+        ✦
+      </span>
+    </div>
+  );
+};
+
 interface DashboardProps {
   onNavigate: (page: string) => void;
   saldoDanaDarurat: number;
@@ -452,9 +512,9 @@ export default function Dashboard({
   const [pocketMoveNote, setPocketMoveNote] = React.useState("");
   const [isSavingPocketMove, setIsSavingPocketMove] = React.useState(false);
 
-  // Mobile horizontal auto-carousel state & refs (Dompet Aktif & Kantong Masa Depan)
-  const walletCarouselRef = React.useRef<HTMLDivElement | null>(null);
-  const pocketCarouselRef = React.useRef<HTMLDivElement | null>(null);
+  // Single-card auto-carousel state & refs (Dompet Aktif & Kantong Masa Depan — HP & Laptop)
+  const walletTouchStartXRef = React.useRef<number | null>(null);
+  const pocketTouchStartXRef = React.useRef<number | null>(null);
   const walletSlideIndexRef = React.useRef(0);
   const pocketSlideIndexRef = React.useRef(0);
   const walletPausedRef = React.useRef(false);
@@ -463,40 +523,6 @@ export default function Dashboard({
   const [pocketSlideIndex, setPocketSlideIndex] = React.useState(0);
   const [walletCarouselPaused, setWalletCarouselPaused] = React.useState(false);
   const [pocketCarouselPaused, setPocketCarouselPaused] = React.useState(false);
-
-  const scrollCarouselToIndex = React.useCallback((container: HTMLDivElement | null, index: number) => {
-    if (!container) return;
-    const child = container.children[index] as HTMLElement | undefined;
-    if (!child) return;
-    if (index === 0) {
-      container.scrollTo({ left: 0, behavior: "smooth" });
-      return;
-    }
-    const cRect = container.getBoundingClientRect();
-    const childRect = child.getBoundingClientRect();
-    const targetLeft =
-      container.scrollLeft + (childRect.left - cRect.left) - (container.clientWidth - child.clientWidth) / 2;
-    container.scrollTo({ left: Math.max(0, targetLeft), behavior: "smooth" });
-  }, []);
-
-  const detectClosestCarouselIndex = React.useCallback((container: HTMLDivElement | null) => {
-    if (!container || container.children.length === 0) return 0;
-    const cRect = container.getBoundingClientRect();
-    const center = cRect.left + cRect.width / 2;
-    let closestIdx = 0;
-    let minDist = Number.POSITIVE_INFINITY;
-    for (let i = 0; i < container.children.length; i += 1) {
-      const child = container.children[i] as HTMLElement;
-      const rect = child.getBoundingClientRect();
-      const childCenter = rect.left + rect.width / 2;
-      const dist = Math.abs(childCenter - center);
-      if (dist < minDist) {
-        minDist = dist;
-        closestIdx = i;
-      }
-    }
-    return closestIdx;
-  }, []);
 
   React.useEffect(() => {
     if (walletSlideIndex >= activeWallets.length) {
@@ -523,26 +549,24 @@ export default function Dashboard({
   React.useEffect(() => {
     if (activeWallets.length <= 1 || walletCarouselPaused || isWalletModalOpen || isTransferModalOpen) return;
     const interval = window.setInterval(() => {
-      if (walletPausedRef.current || window.innerWidth >= 768) return;
+      if (walletPausedRef.current) return;
       const next = (walletSlideIndexRef.current + 1) % activeWallets.length;
       walletSlideIndexRef.current = next;
       setWalletSlideIndex(next);
-      scrollCarouselToIndex(walletCarouselRef.current, next);
-    }, 2000);
+    }, 2500);
     return () => window.clearInterval(interval);
-  }, [activeWallets.length, walletCarouselPaused, isWalletModalOpen, isTransferModalOpen, scrollCarouselToIndex]);
+  }, [activeWallets.length, walletCarouselPaused, isWalletModalOpen, isTransferModalOpen]);
 
   React.useEffect(() => {
     if (activePockets.length <= 1 || pocketCarouselPaused || isPocketModalOpen || isTransferModalOpen) return;
     const interval = window.setInterval(() => {
-      if (pocketPausedRef.current || window.innerWidth >= 768) return;
+      if (pocketPausedRef.current) return;
       const next = (pocketSlideIndexRef.current + 1) % activePockets.length;
       pocketSlideIndexRef.current = next;
       setPocketSlideIndex(next);
-      scrollCarouselToIndex(pocketCarouselRef.current, next);
-    }, 2000);
+    }, 2500);
     return () => window.clearInterval(interval);
-  }, [activePockets.length, pocketCarouselPaused, isPocketModalOpen, isTransferModalOpen, scrollCarouselToIndex]);
+  }, [activePockets.length, pocketCarouselPaused, isPocketModalOpen, isTransferModalOpen]);
 
   const openAddWalletModal = () => {
     setEditingWallet(null);
@@ -3813,14 +3837,6 @@ export default function Dashboard({
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => openTransferModal()}
-                className="hidden md:inline-flex px-3 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-[#CBD5E1] dark:border-slate-600 text-[#0A192F] dark:text-white font-semibold text-xs sm:text-sm items-center gap-1.5 hover:bg-slate-50 dark:hover:bg-slate-700 transition-all cursor-pointer shadow-sm"
-              >
-                <ArrowLeftRight size={14} />
-                <span>{t("Transfer", "Transfer")}</span>
-              </button>
-              <button
-                type="button"
                 onClick={openAddWalletModal}
                 className="px-3 py-1.5 rounded-xl bg-[#112F58] hover:bg-[#0c2240] text-white font-semibold text-xs sm:text-sm inline-flex items-center gap-1.5 border-0 transition-all cursor-pointer shadow-sm"
               >
@@ -3832,10 +3848,8 @@ export default function Dashboard({
         </div>
 
         {isWalletsLoading && activeWallets.length === 0 ? (
-          <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
-            {[1, 2].map((n) => (
-              <div key={n} className="h-[104px] rounded-2xl bg-slate-200 dark:bg-slate-800 animate-pulse" />
-            ))}
+          <div className="w-full">
+            <div className="h-[112px] w-full rounded-2xl bg-slate-200 dark:bg-slate-800 animate-pulse" />
           </div>
         ) : activeWallets.length === 0 ? (
           <div className="w-full rounded-2xl p-4 sm:p-5 bg-white border border-slate-200 text-[#0A192F] dark:bg-slate-800 dark:border-slate-700 dark:text-white flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-sm">
@@ -3862,116 +3876,115 @@ export default function Dashboard({
         ) : (
           <>
             <div
-              ref={walletCarouselRef}
-              onScroll={() => {
-                if (activeWallets.length <= 1 || window.innerWidth >= 768) return;
-                const closest = detectClosestCarouselIndex(walletCarouselRef.current);
-                if (closest !== walletSlideIndexRef.current) {
-                  walletSlideIndexRef.current = closest;
-                  setWalletSlideIndex(closest);
-                }
-              }}
-              onTouchStart={() => {
+              onMouseEnter={() => {
                 walletPausedRef.current = true;
                 setWalletCarouselPaused(true);
               }}
-              onTouchEnd={() => {
+              onMouseLeave={() => {
+                walletPausedRef.current = false;
+                setWalletCarouselPaused(false);
+              }}
+              onTouchStart={(e) => {
+                walletPausedRef.current = true;
+                setWalletCarouselPaused(true);
+                walletTouchStartXRef.current = e.touches[0]?.clientX ?? null;
+              }}
+              onTouchEnd={(e) => {
+                const startX = walletTouchStartXRef.current;
+                const endX = e.changedTouches[0]?.clientX ?? null;
+                walletTouchStartXRef.current = null;
+                if (activeWallets.length > 1 && startX !== null && endX !== null) {
+                  const diff = startX - endX;
+                  if (Math.abs(diff) > 40) {
+                    const next =
+                      diff > 0
+                        ? (walletSlideIndexRef.current + 1) % activeWallets.length
+                        : (walletSlideIndexRef.current - 1 + activeWallets.length) % activeWallets.length;
+                    walletSlideIndexRef.current = next;
+                    setWalletSlideIndex(next);
+                  }
+                }
                 walletPausedRef.current = false;
                 setWalletCarouselPaused(false);
               }}
               onTouchCancel={() => {
+                walletTouchStartXRef.current = null;
                 walletPausedRef.current = false;
                 setWalletCarouselPaused(false);
               }}
-              onPointerDown={() => {
-                walletPausedRef.current = true;
-                setWalletCarouselPaused(true);
-              }}
-              onPointerUp={() => {
-                walletPausedRef.current = false;
-                setWalletCarouselPaused(false);
-              }}
-              onPointerCancel={() => {
-                walletPausedRef.current = false;
-                setWalletCarouselPaused(false);
-              }}
-              className={
-                activeWallets.length === 1
-                  ? "grid grid-cols-1 gap-3"
-                  : `relative flex overflow-x-auto snap-x snap-mandatory gap-3 no-scrollbar md:grid md:overflow-visible ${
-                      activeWallets.length === 2
-                        ? "md:grid-cols-2"
-                        : activeWallets.length === 3
-                        ? "md:grid-cols-3"
-                        : "md:grid-cols-2 lg:grid-cols-4"
-                    }`
-              }
+              className="w-full overflow-hidden rounded-2xl"
             >
-              {activeWallets.map((wallet) => {
-                const cardStyle = getWalletCardStyle(wallet.color_preset);
-                const liveBalance = computeWalletBalance(
-                  wallet,
-                  transactions,
-                  activeTransfers,
-                  activePocketMovements,
-                  false
-                );
-                return (
-                  <div
-                    key={wallet.id}
-                    onClick={() => openEditWalletModal(wallet)}
-                    role="button"
-                    tabIndex={0}
-                    onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") openEditWalletModal(wallet); }}
-                    style={{
-                      background: cardStyle.background,
-                      color: cardStyle.textColor,
-                      border: cardStyle.borderColor !== "transparent" ? `1px solid ${cardStyle.borderColor}` : "none",
-                    }}
-                    className={`${
-                      activeWallets.length > 1 ? "min-w-[85%] shrink-0 snap-center md:min-w-0 md:shrink" : "w-full"
-                    } rounded-2xl p-3.5 sm:p-4 shadow-md cursor-pointer transition-all duration-150 hover:brightness-95 relative overflow-hidden flex flex-col justify-between min-h-[108px]`}
-                  >
-                    <div className="flex items-center justify-between gap-2 mb-2">
-                      <span
-                        style={{ color: cardStyle.textColor }}
-                        className="text-xs sm:text-sm font-bold truncate"
-                      >
-                        {wallet.name}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          openEditWalletModal(wallet);
-                        }}
-                        aria-label={t(`Edit ${wallet.name}`, `Edit ${wallet.name}`)}
-                        style={{ color: cardStyle.textColor }}
-                        className="w-6 h-6 bg-transparent border-0 flex items-center justify-center shrink-0 cursor-pointer p-0 transition-opacity hover:opacity-75"
-                      >
-                        <Pencil size={13} />
-                      </button>
-                    </div>
-                    <div>
-                      <div
-                        style={{ color: cardStyle.subTextColor }}
-                        className="text-[11px] font-semibold leading-none mb-1"
-                      >
-                        {t("Saldo Aktif", "Balance")}
+              <div
+                className="flex transition-transform duration-500 ease-out"
+                style={{
+                  transform: `translateX(-${(activeWallets.length > 1 ? walletSlideIndex : 0) * 100}%)`,
+                }}
+              >
+                {activeWallets.map((wallet) => {
+                  const cardStyle = getWalletCardStyle(wallet.color_preset);
+                  const liveBalance = computeWalletBalance(
+                    wallet,
+                    transactions,
+                    activeTransfers,
+                    activePocketMovements,
+                    false
+                  );
+                  return (
+                    <div
+                      key={wallet.id}
+                      onClick={() => openEditWalletModal(wallet)}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") openEditWalletModal(wallet); }}
+                      style={{
+                        background: cardStyle.background,
+                        color: cardStyle.textColor,
+                        border: cardStyle.borderColor !== "transparent" ? `1px solid ${cardStyle.borderColor}` : "none",
+                      }}
+                      className="w-full shrink-0 rounded-2xl p-4 sm:p-5 shadow-md cursor-pointer transition-all duration-150 hover:brightness-95 relative overflow-hidden flex flex-col justify-between min-h-[112px]"
+                    >
+                      <ChristmasCardEffect tone={cardStyle.isLight ? "light-bg" : "dark-bg"} />
+                      <div className="relative z-10 flex items-center justify-between gap-2 mb-2">
+                        <span
+                          style={{ color: cardStyle.textColor }}
+                          className="text-sm sm:text-base font-bold truncate"
+                        >
+                          {wallet.name}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openEditWalletModal(wallet);
+                          }}
+                          aria-label={t(`Edit ${wallet.name}`, `Edit ${wallet.name}`)}
+                          style={{ color: cardStyle.textColor }}
+                          className="w-7 h-7 bg-transparent border-0 flex items-center justify-center shrink-0 cursor-pointer p-0 transition-opacity hover:opacity-75"
+                        >
+                          <Pencil size={14} />
+                        </button>
                       </div>
-                      <div
-                        style={{ color: cardStyle.textColor }}
-                        className="text-sm sm:text-lg font-extrabold tracking-tight truncate tabular-nums"
-                      >
-                        {showBalance ? `Rp ${liveBalance.toLocaleString("id-ID")}` : "Rp ••••••"}
+                      <div className="relative z-10">
+                        <div
+                          style={{ color: cardStyle.subTextColor }}
+                          className="text-[11px] sm:text-xs font-semibold leading-none mb-1.5"
+                        >
+                          {t("Saldo Aktif", "Balance")}
+                        </div>
+                        <div
+                          style={{ color: cardStyle.textColor }}
+                          className="text-base sm:text-xl font-extrabold tracking-tight truncate tabular-nums"
+                        >
+                          {showBalance ? `Rp ${liveBalance.toLocaleString("id-ID")}` : "Rp ••••••"}
+                        </div>
                       </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
             </div>
             {activeWallets.length > 1 && (
-              <div className="flex md:hidden items-center justify-center gap-1.5 mt-2.5">
+              <div className="flex items-center justify-center gap-1.5 mt-2.5">
                 {activeWallets.map((w, i) => {
                   const isActive = i === walletSlideIndex;
                   return (
@@ -3982,12 +3995,11 @@ export default function Dashboard({
                       onClick={() => {
                         walletSlideIndexRef.current = i;
                         setWalletSlideIndex(i);
-                        scrollCarouselToIndex(walletCarouselRef.current, i);
                       }}
                       className={`h-1.5 rounded-full border-0 p-0 cursor-pointer transition-all duration-300 ${
                         isActive
-                          ? "w-4 bg-[#112F58] dark:bg-[#B9AB8C]"
-                          : "w-1.5 bg-slate-300 dark:bg-slate-600"
+                          ? "w-5 bg-[#112F58] dark:bg-[#B9AB8C]"
+                          : "w-1.5 bg-slate-300 dark:bg-slate-600 hover:bg-slate-400"
                       }`}
                     />
                   );
@@ -4001,7 +4013,9 @@ export default function Dashboard({
       {/* Summary Cards Grid */}
       <div className="w-full flex flex-col gap-3 sm:gap-4 mb-5">
         {/* KARTU 1: Total Saldo (Full Width Compact) */}
-        <div className="w-full bg-white dark:bg-slate-800 rounded-2xl p-4 sm:p-5 shadow-sm border border-[#CBD5E1] dark:border-slate-700">
+        <div className="relative overflow-hidden w-full bg-white dark:bg-slate-800 rounded-2xl p-4 sm:p-5 shadow-sm border border-[#CBD5E1] dark:border-slate-700">
+          <ChristmasCardEffect tone="auto" />
+          <div className="relative z-10">
           <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
             <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-slate-100 dark:bg-slate-700 flex items-center justify-center">
               <svg
@@ -4126,6 +4140,7 @@ export default function Dashboard({
               )}
             </>
           )}
+          </div>
         </div>
 
         {/* KARTU RINGKASAN PEMASUKAN & PENGELUARAN (BALANCED GRID FIX) */}
@@ -4304,10 +4319,8 @@ export default function Dashboard({
         </div>
 
         {isWalletsLoading && activePockets.length === 0 ? (
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            {[1, 2, 3].map((n) => (
-              <div key={n} className="h-[108px] rounded-2xl bg-slate-200 dark:bg-slate-800 animate-pulse" />
-            ))}
+          <div className="w-full">
+            <div className="h-[112px] w-full rounded-2xl bg-slate-200 dark:bg-slate-800 animate-pulse" />
           </div>
         ) : activePockets.length === 0 ? (
           <div className="w-full rounded-2xl p-4 sm:p-5 bg-white border border-slate-200 text-[#0A192F] dark:bg-slate-800 dark:border-slate-700 dark:text-white flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-sm">
@@ -4334,116 +4347,115 @@ export default function Dashboard({
         ) : (
           <>
             <div
-              ref={pocketCarouselRef}
-              onScroll={() => {
-                if (activePockets.length <= 1 || window.innerWidth >= 768) return;
-                const closest = detectClosestCarouselIndex(pocketCarouselRef.current);
-                if (closest !== pocketSlideIndexRef.current) {
-                  pocketSlideIndexRef.current = closest;
-                  setPocketSlideIndex(closest);
-                }
-              }}
-              onTouchStart={() => {
+              onMouseEnter={() => {
                 pocketPausedRef.current = true;
                 setPocketCarouselPaused(true);
               }}
-              onTouchEnd={() => {
+              onMouseLeave={() => {
+                pocketPausedRef.current = false;
+                setPocketCarouselPaused(false);
+              }}
+              onTouchStart={(e) => {
+                pocketPausedRef.current = true;
+                setPocketCarouselPaused(true);
+                pocketTouchStartXRef.current = e.touches[0]?.clientX ?? null;
+              }}
+              onTouchEnd={(e) => {
+                const startX = pocketTouchStartXRef.current;
+                const endX = e.changedTouches[0]?.clientX ?? null;
+                pocketTouchStartXRef.current = null;
+                if (activePockets.length > 1 && startX !== null && endX !== null) {
+                  const diff = startX - endX;
+                  if (Math.abs(diff) > 40) {
+                    const next =
+                      diff > 0
+                        ? (pocketSlideIndexRef.current + 1) % activePockets.length
+                        : (pocketSlideIndexRef.current - 1 + activePockets.length) % activePockets.length;
+                    pocketSlideIndexRef.current = next;
+                    setPocketSlideIndex(next);
+                  }
+                }
                 pocketPausedRef.current = false;
                 setPocketCarouselPaused(false);
               }}
               onTouchCancel={() => {
+                pocketTouchStartXRef.current = null;
                 pocketPausedRef.current = false;
                 setPocketCarouselPaused(false);
               }}
-              onPointerDown={() => {
-                pocketPausedRef.current = true;
-                setPocketCarouselPaused(true);
-              }}
-              onPointerUp={() => {
-                pocketPausedRef.current = false;
-                setPocketCarouselPaused(false);
-              }}
-              onPointerCancel={() => {
-                pocketPausedRef.current = false;
-                setPocketCarouselPaused(false);
-              }}
-              className={
-                activePockets.length === 1
-                  ? "grid grid-cols-1 gap-3"
-                  : `relative flex overflow-x-auto snap-x snap-mandatory gap-3 no-scrollbar md:grid md:overflow-visible ${
-                      activePockets.length === 2
-                        ? "md:grid-cols-2"
-                        : activePockets.length === 3
-                        ? "md:grid-cols-3"
-                        : "md:grid-cols-2 lg:grid-cols-4"
-                    }`
-              }
+              className="w-full overflow-hidden rounded-2xl"
             >
-              {activePockets.map((pocket) => {
-                const bal = Number(pocket.balance || 0);
-                const isEmpty = bal <= 0;
-                return (
-                  <div
-                    key={pocket.id}
-                    onClick={() => openEditPocketModal(pocket)}
-                    role="button"
-                    tabIndex={0}
-                    onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") openEditPocketModal(pocket); }}
-                    className={`${
-                      activePockets.length > 1 ? "min-w-[85%] shrink-0 snap-center md:min-w-0 md:shrink" : "w-full"
-                    } card-mooduit p-3.5 sm:p-4 shadow-sm cursor-pointer transition-all duration-150 hover:border-slate-300 hover:brightness-[0.98] dark:hover:brightness-110 flex flex-col justify-between rounded-2xl min-h-[112px] ${
-                      isEmpty
-                        ? "border border-dashed border-slate-300 dark:border-slate-600 bg-slate-50/80 dark:bg-slate-800/70"
-                        : "border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-800"
-                    }`}
-                  >
-                    <div className="flex justify-between items-center gap-2 mb-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="text-lg sm:text-xl leading-none shrink-0">{pocket.icon}</span>
-                        <span className="font-bold text-[#0A192F] dark:text-white text-xs sm:text-sm truncate">
-                          {pocket.name}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          openEditPocketModal(pocket);
-                        }}
-                        aria-label={t(`Edit ${pocket.name}`, `Edit ${pocket.name}`)}
-                        className="w-6 h-6 bg-transparent border-0 text-[#334155] dark:text-[#CBD5E1] hover:text-[#0A192F] dark:hover:text-white flex items-center justify-center shrink-0 cursor-pointer p-0 transition-colors"
-                      >
-                        <Pencil size={13} />
-                      </button>
-                    </div>
-                    <div>
-                      {isEmpty ? (
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                            {t("Belum diisi", "Empty")}
-                          </span>
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#112F58]/10 dark:bg-[#B9AB8C]/20 text-[#112F58] dark:text-[#B9AB8C] text-[11px] font-bold">
-                            <Plus size={12} />
-                            <span>{t("Isi", "Add")}</span>
+              <div
+                className="flex transition-transform duration-500 ease-out"
+                style={{
+                  transform: `translateX(-${(activePockets.length > 1 ? pocketSlideIndex : 0) * 100}%)`,
+                }}
+              >
+                {activePockets.map((pocket) => {
+                  const bal = Number(pocket.balance || 0);
+                  const isEmpty = bal <= 0;
+                  return (
+                    <div
+                      key={pocket.id}
+                      onClick={() => openEditPocketModal(pocket)}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") openEditPocketModal(pocket); }}
+                      className={`w-full shrink-0 relative overflow-hidden card-mooduit p-4 sm:p-5 shadow-sm cursor-pointer transition-all duration-150 hover:border-slate-300 hover:brightness-[0.98] dark:hover:brightness-110 flex flex-col justify-between rounded-2xl min-h-[112px] ${
+                        isEmpty
+                          ? "border border-dashed border-slate-300 dark:border-slate-600 bg-slate-50/80 dark:bg-slate-800/70"
+                          : "border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-800"
+                      }`}
+                    >
+                      <ChristmasCardEffect tone="auto" />
+                      <div className="relative z-10 flex justify-between items-center gap-2 mb-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="text-lg sm:text-xl leading-none shrink-0">{pocket.icon}</span>
+                          <span className="font-bold text-[#0A192F] dark:text-white text-sm sm:text-base truncate">
+                            {pocket.name}
                           </span>
                         </div>
-                      ) : (
-                        <>
-                          <div className="text-[11px] font-semibold text-[#334155] dark:text-[#CBD5E1] leading-none mb-1">
-                            {t("Saldo Kantong", "Pocket Balance")}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openEditPocketModal(pocket);
+                          }}
+                          aria-label={t(`Edit ${pocket.name}`, `Edit ${pocket.name}`)}
+                          className="w-7 h-7 bg-transparent border-0 text-[#334155] dark:text-[#CBD5E1] hover:text-[#0A192F] dark:hover:text-white flex items-center justify-center shrink-0 cursor-pointer p-0 transition-colors"
+                        >
+                          <Pencil size={14} />
+                        </button>
+                      </div>
+                      <div className="relative z-10">
+                        {isEmpty ? (
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs sm:text-sm font-medium text-slate-500 dark:text-slate-400">
+                              {t("Belum diisi", "Empty")}
+                            </span>
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#112F58]/10 dark:bg-[#B9AB8C]/20 text-[#112F58] dark:text-[#B9AB8C] text-[11px] font-bold">
+                              <Plus size={12} />
+                              <span>{t("Isi", "Add")}</span>
+                            </span>
                           </div>
-                          <div className="fw-800 text-[#0A192F] dark:text-white text-sm sm:text-lg tracking-tight truncate tabular-nums">
-                            {showBalance ? `Rp ${bal.toLocaleString("id-ID")}` : "Rp ••••••"}
-                          </div>
-                        </>
-                      )}
+                        ) : (
+                          <>
+                            <div className="text-[11px] sm:text-xs font-semibold text-[#334155] dark:text-[#CBD5E1] leading-none mb-1.5">
+                              {t("Saldo Kantong", "Pocket Balance")}
+                            </div>
+                            <div className="fw-800 text-[#0A192F] dark:text-white text-base sm:text-xl tracking-tight truncate tabular-nums">
+                              {showBalance ? `Rp ${bal.toLocaleString("id-ID")}` : "Rp ••••••"}
+                            </div>
+                          </>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
             </div>
             {activePockets.length > 1 && (
-              <div className="flex md:hidden items-center justify-center gap-1.5 mt-2.5">
+              <div className="flex items-center justify-center gap-1.5 mt-2.5">
                 {activePockets.map((p, i) => {
                   const isActive = i === pocketSlideIndex;
                   return (
@@ -4454,12 +4466,11 @@ export default function Dashboard({
                       onClick={() => {
                         pocketSlideIndexRef.current = i;
                         setPocketSlideIndex(i);
-                        scrollCarouselToIndex(pocketCarouselRef.current, i);
                       }}
                       className={`h-1.5 rounded-full border-0 p-0 cursor-pointer transition-all duration-300 ${
                         isActive
-                          ? "w-4 bg-[#112F58] dark:bg-[#B9AB8C]"
-                          : "w-1.5 bg-slate-300 dark:bg-slate-600"
+                          ? "w-5 bg-[#112F58] dark:bg-[#B9AB8C]"
+                          : "w-1.5 bg-slate-300 dark:bg-slate-600 hover:bg-slate-400"
                       }`}
                     />
                   );

@@ -221,6 +221,9 @@ export async function insertTransaction(tx: any, user_email?: string): Promise<a
   }
   const current = loadLocalTransactions(user_email).filter((item) => String(item.id) !== String(savedTx.id));
   saveLocalTransactions(user_email, [savedTx, ...current]);
+  if (res.ok && res.data?.createdWallet && typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('walletsUpdated'));
+  }
   return savedTx;
 }
 

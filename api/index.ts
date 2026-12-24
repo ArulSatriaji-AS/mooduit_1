@@ -907,9 +907,17 @@ app.post("/api/transactions", async (req, res) => {
       ? String(req.body.clientLocalDate)
       : serverTodayStr;
     const recordedAt = new Date().toISOString();
-    const cleanWalletId = wallet_id ? String(wallet_id).trim() : null;
+    let cleanWalletId = wallet_id ? String(wallet_id).trim() : null;
 
     const isWalletInit = req.body?.is_wallet_init === true || Number(req.body?.is_wallet_init) === 1 || String(category || "").trim() === "Saldo Awal Dompet" ? 1 : 0;
+
+    let createdWallet: any = null;
+    if (!cleanWalletId && !isWalletInit) {
+      createdWallet = await ensureDefaultCashWalletIfNone(db, String(email));
+      if (createdWallet) {
+        cleanWalletId = createdWallet.id;
+      }
+    }
 
     const newTx = {
       id: id ? String(id) : String(Date.now()),
@@ -936,7 +944,8 @@ app.post("/api/transactions", async (req, res) => {
       ...newTx,
       success: true,
       currentStreak: streakInfo.streakCount,
-      streakIncreasedToday: streakInfo.streakIncreasedToday
+      streakIncreasedToday: streakInfo.streakIncreasedToday,
+      ...(createdWallet ? { createdWallet } : {}),
     };
 
     res.status(201).json(responsePayload);
@@ -1064,6 +1073,32 @@ function matchWalletServerSide(sourceText: string | undefined | null, wallets: a
     if (match) return match;
   }
   return null;
+}
+
+async function ensureDefaultCashWalletIfNone(db: any, rawEmail: string) {
+  const email = String(rawEmail || "").trim().toLowerCase();
+  if (!email) return null;
+  const existingRes = await db.execute({
+    sql: "SELECT id FROM wallets WHERE LOWER(user_email) = LOWER(?) LIMIT 1",
+    args: [email],
+  });
+  if (existingRes.rows.length > 0) return null;
+  const id = `wallet_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
+  const createdAt = new Date().toISOString();
+  await db.execute({
+    sql: "INSERT INTO wallets (id, user_email, name, icon, color_preset, initial_balance, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    args: [id, email, "Cash", "", "navy", 0, createdAt],
+  });
+  return {
+    id,
+    user_email: email,
+    name: "Cash",
+    icon: "",
+    color_preset: "navy",
+    initial_balance: 0,
+    current_balance: 0,
+    created_at: createdAt,
+  };
 }
 
 async function getUserWalletsAndPockets(db: any, rawEmail: string) {
@@ -4448,6 +4483,13 @@ app.post("/api/chat", async (req, res) => {
               resolvedWalletName = matchedW.name;
             }
           }
+          if (!resolvedWalletId) {
+            const autoCash = await ensureDefaultCashWalletIfNone(db, userEmail);
+            if (autoCash) {
+              resolvedWalletId = autoCash.id;
+              resolvedWalletName = autoCash.name;
+            }
+          }
 
           await db.execute({
             sql: "INSERT INTO transactions (id, user_email, amount, type, category, description, created_at, recorded_at, wallet_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -6119,6 +6161,13 @@ app.post("/api/ai/execute-approved-action", async (req, res) => {
           if (matchedW) {
             resolvedWalletId = matchedW.id;
             resolvedWalletName = matchedW.name;
+          }
+        }
+        if (!resolvedWalletId) {
+          const autoCash = await ensureDefaultCashWalletIfNone(db, userEmail);
+          if (autoCash) {
+            resolvedWalletId = autoCash.id;
+            resolvedWalletName = autoCash.name;
           }
         }
         await db.execute({
