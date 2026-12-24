@@ -1,12 +1,14 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Home, Clock, Shield, Calculator, PieChart, Settings as SettingsIcon, LogOut, Plus, Camera, Keyboard, X, Scan, Loader2, PanelLeftClose } from 'lucide-react';
+import { Home, Clock, Shield, Calculator, PieChart, Settings as SettingsIcon, LogOut, Plus, Camera, Keyboard, X, Scan, Loader2, PanelLeftClose, LogIn, User } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import Logo from './Logo';
 import { useThemeLanguage } from '../context/ThemeLanguageContext';
 import { insertTransaction } from '../utils/api';
 import { getDeviceLocalDate } from '../utils/monthlyCycle';
 import { Wallet, fetchWalletsData, dispatchWalletsUpdated } from '../utils/wallets';
+import { ensureGuestDefaultCashWalletIfNone, loadGuestWalletsData } from '../utils/guestStorage';
+import { CategoryIcon, EXPENSE_CATEGORIES, INCOME_CATEGORIES } from './CategoryIcon';
 
 interface LayoutProps {
   children: React.ReactNode;
@@ -18,16 +20,18 @@ interface LayoutProps {
   transactions?: any[];
   setTransactions?: React.Dispatch<React.SetStateAction<any[]>>;
   wallets?: Wallet[];
+  isLoggedIn?: boolean;
+  onRequestAuth?: () => void;
 }
 
-export default function Layout({ children, activePage, onNavigate, pendingData, onClearPendingData, transactions, setTransactions, wallets: propWallets }: LayoutProps) {
+export default function Layout({ children, activePage, onNavigate, pendingData, onClearPendingData, transactions, setTransactions, wallets: propWallets, isLoggedIn = true, onRequestAuth }: LayoutProps) {
   const { t } = useThemeLanguage();
   const [showActionModal, setShowActionModal] = useState(false);
   const [isManualModalOpen, setIsManualModalOpen] = useState(false);
   const [manualJenis, setManualJenis] = useState<'pemasukan' | 'pengeluaran'>('pengeluaran');
   const [manualTanggal, setManualTanggal] = useState(() => getDeviceLocalDate());
   const [manualNominal, setManualNominal] = useState("");
-  const [manualKategori, setManualKategori] = useState("Kebutuhan Pokok");
+  const [manualKategori, setManualKategori] = useState("Kebutuhan");
   const [manualCatatan, setManualCatatan] = useState("");
   const [manualWalletId, setManualWalletId] = useState<string>("");
   const [localWallets, setLocalWallets] = useState<Wallet[]>([]);
@@ -37,6 +41,10 @@ export default function Layout({ children, activePage, onNavigate, pendingData, 
 
   React.useEffect(() => {
     const loadWallets = async () => {
+      if (!isLoggedIn) {
+        setLocalWallets(loadGuestWalletsData().wallets);
+        return;
+      }
       const email = localStorage.getItem('userEmail') || '';
       if (!email) {
         setLocalWallets([]);
@@ -50,7 +58,7 @@ export default function Layout({ children, activePage, onNavigate, pendingData, 
     }
     window.addEventListener('walletsUpdated', loadWallets);
     return () => window.removeEventListener('walletsUpdated', loadWallets);
-  }, [propWallets, isManualModalOpen]);
+  }, [propWallets, isManualModalOpen, isLoggedIn]);
 
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => {
     try {
@@ -72,26 +80,8 @@ export default function Layout({ children, activePage, onNavigate, pendingData, 
     });
   };
 
-  const kategoriPengeluaran = [
-    { id: "Kebutuhan Pokok", icon: "🛒" },
-    { id: "Transportasi", icon: "🚗" },
-    { id: "Hiburan", icon: "🎬" },
-    { id: "Makan & Minum", icon: "🍜" },
-    { id: "Kesehatan", icon: "💊" },
-    { id: "Pendidikan", icon: "📚" },
-    { id: "Tagihan", icon: "📄" },
-    { id: "Belanja", icon: "👕" },
-    { id: "Lainnya", icon: "📦" }
-  ];
-
-  const kategoriPemasukan = [
-    { id: "Gaji & Upah", icon: "💰" },
-    { id: "Bonus & THR", icon: "🎉" },
-    { id: "Hasil Usaha", icon: "🏪" },
-    { id: "Investasi", icon: "📈" },
-    { id: "Pemberian", icon: "🎁" },
-    { id: "Lainnya", icon: "📦" }
-  ];
+  const kategoriPengeluaran = EXPENSE_CATEGORIES;
+  const kategoriPemasukan = INCOME_CATEGORIES;
 
   const kategoriAktif = manualJenis === "pengeluaran" ? kategoriPengeluaran : kategoriPemasukan;
 
@@ -122,6 +112,14 @@ export default function Layout({ children, activePage, onNavigate, pendingData, 
     const tempId = Date.now();
     const transactionType = manualJenis;
     const transactionCategory = manualKategori;
+    let resolvedWalletId: string | null = manualWalletId || null;
+    if (!isLoggedIn && !resolvedWalletId) {
+      const autoGuestCash = ensureGuestDefaultCashWalletIfNone();
+      if (autoGuestCash) {
+        resolvedWalletId = autoGuestCash.id;
+      }
+    }
+
     const newTransaction = {
       id: tempId,
       nominal,
@@ -129,10 +127,10 @@ export default function Layout({ children, activePage, onNavigate, pendingData, 
       kategori: transactionCategory,
       tanggal: manualTanggal,
       jenis: transactionType,
-      wallet_id: manualWalletId || null,
-      icon: kategoriAktif.find(k => k.id === transactionCategory)?.icon || "🧾"
+      wallet_id: resolvedWalletId,
+      icon: transactionCategory
     };
-    const userEmail = localStorage.getItem("userEmail") || "";
+    const userEmail = isLoggedIn ? (localStorage.getItem("userEmail") || "") : "";
 
     setIsSavingTransaction(true);
     if (setTransactions) {
@@ -140,6 +138,15 @@ export default function Layout({ children, activePage, onNavigate, pendingData, 
     }
 
     try {
+      if (!isLoggedIn) {
+        setIsManualModalOpen(false);
+        setManualNominal("");
+        setManualCatatan("");
+        dispatchWalletsUpdated();
+        toast.success(t('Transaksi tersimpan di Mode Tamu!', 'Transaction saved in Guest Mode!'));
+        onNavigate('dashboard');
+        return;
+      }
       const inserted = await insertTransaction(newTransaction, userEmail);
       if (setTransactions) {
         setTransactions(prev => {
@@ -311,25 +318,59 @@ export default function Layout({ children, activePage, onNavigate, pendingData, 
             })}
           </nav>
 
-          <button
-            type="button"
-            onClick={() => onNavigate('settings')}
-            title={`${userName} · ${t('Pengaturan', 'Settings')}`}
-            aria-label={`${userName} · ${t('Pengaturan', 'Settings')}`}
-            className={`app-sidebar-footer nav-footer mt-auto bg-transparent hover:bg-white/[0.06] transition-colors flex items-center cursor-pointer text-left w-full focus:outline-none ${
-              isSidebarCollapsed ? 'justify-center py-3 px-2' : 'px-4 py-3.5 gap-3'
-            }`}
-          >
-            <div className="rounded-full overflow-hidden shrink-0 w-10 h-10 bg-white/10">
-              <img src={userAvatar} alt="Avatar" className="w-full h-full object-cover" />
-            </div>
-            {!isSidebarCollapsed && (
-              <div className="flex-grow-1 overflow-hidden min-w-0">
-                <div className="text-white text-sm font-semibold text-truncate">{userName}</div>
-                <div className="text-slate-300 font-medium text-xs">{t('Pengguna Aktif', 'Active User')}</div>
+          {isLoggedIn ? (
+            <button
+              type="button"
+              onClick={() => onNavigate('settings')}
+              title={`${userName} · ${t('Pengaturan', 'Settings')}`}
+              aria-label={`${userName} · ${t('Pengaturan', 'Settings')}`}
+              className={`app-sidebar-footer nav-footer mt-auto bg-transparent hover:bg-white/[0.06] transition-colors flex items-center cursor-pointer text-left w-full focus:outline-none ${
+                isSidebarCollapsed ? 'justify-center py-3 px-2' : 'px-4 py-3.5 gap-3'
+              }`}
+            >
+              <div className="rounded-full overflow-hidden shrink-0 w-10 h-10 bg-white/10">
+                <img src={userAvatar} alt="Avatar" className="w-full h-full object-cover" />
               </div>
-            )}
-          </button>
+              {!isSidebarCollapsed && (
+                <div className="flex-grow-1 overflow-hidden min-w-0">
+                  <div className="text-white text-sm font-semibold text-truncate">{userName}</div>
+                  <div className="text-slate-300 font-medium text-xs">{t('Pengguna Aktif', 'Active User')}</div>
+                </div>
+              )}
+            </button>
+          ) : (
+            <div className={`app-sidebar-footer nav-footer mt-auto bg-white/[0.04] flex items-center w-full ${
+              isSidebarCollapsed ? 'justify-center py-3 px-2' : 'px-4 py-3 gap-2.5'
+            }`}>
+              {isSidebarCollapsed ? (
+                <button
+                  type="button"
+                  onClick={() => onRequestAuth?.()}
+                  title={t('Masuk', 'Sign In')}
+                  className="w-10 h-10 rounded-full bg-[#B9AB8C] text-[#0A192F] border-0 flex items-center justify-center cursor-pointer"
+                >
+                  <LogIn size={17} strokeWidth={2} />
+                </button>
+              ) : (
+                <>
+                  <div className="w-9 h-9 rounded-full bg-white/10 text-[#B9AB8C] flex items-center justify-center shrink-0">
+                    <User size={18} strokeWidth={1.75} />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="text-white text-xs font-bold truncate">{t('Mode Tamu', 'Guest Mode')}</div>
+                    <div className="text-slate-300 text-[11px] truncate">{t('Penyimpanan Lokal', 'Local Storage')}</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onRequestAuth?.()}
+                    className="px-3 py-1.5 rounded-lg bg-[#B9AB8C] hover:bg-[#A69776] text-[#0A192F] font-bold text-xs border-0 cursor-pointer shrink-0 transition-colors"
+                  >
+                    {t('Masuk', 'Sign In')}
+                  </button>
+                </>
+              )}
+            </div>
+          )}
         </aside>
 
         {/* Main Content Area */}
@@ -337,24 +378,43 @@ export default function Layout({ children, activePage, onNavigate, pendingData, 
           {/* Mobile Header */}
           <div className="app-mobile-header d-lg-none bg-primary-mooduit position-sticky top-0 w-100 d-flex justify-content-between align-items-center shadow-sm" style={{ zIndex: 1000 }}>
             <Logo size={32} showText={true} variant="light" />
-            <div 
-              onClick={() => onNavigate('settings')}
-              className="p-1 cursor-pointer transition-transform active:scale-95 flex items-center justify-center rounded-full"
-              title="Buka Pengaturan"
-              id="header_profile_btn"
-            >
-              {userAvatar ? (
-                <img 
-                  src={userAvatar} 
-                  alt="Profile" 
-                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-full object-cover border-2 border-transparent hover:border-blue-200 shadow-sm transition-all" 
-                />
-              ) : (
-                <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-blue-100 text-[#001F3F] font-bold flex items-center justify-center shadow-sm border border-blue-200 text-sm">
-                  {userName ? userName.charAt(0).toUpperCase() : 'U'}
-                </div>
-              )}
-            </div>
+            {isLoggedIn ? (
+              <div 
+                onClick={() => onNavigate('settings')}
+                className="p-1 cursor-pointer transition-transform active:scale-95 flex items-center justify-center rounded-full"
+                title="Buka Pengaturan"
+                id="header_profile_btn"
+              >
+                {userAvatar ? (
+                  <img 
+                    src={userAvatar} 
+                    alt="Profile" 
+                    className="w-9 h-9 sm:w-10 sm:h-10 rounded-full object-cover border-2 border-transparent hover:border-blue-200 shadow-sm transition-all" 
+                  />
+                ) : (
+                  <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-blue-100 text-[#001F3F] font-bold flex items-center justify-center shadow-sm border border-blue-200 text-sm">
+                    {userName ? userName.charAt(0).toUpperCase() : 'U'}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => onNavigate('settings')}
+                  className="px-2.5 py-1 rounded-full bg-white/10 text-white text-[11px] font-semibold border-0 cursor-pointer"
+                >
+                  {t('Mode Tamu', 'Guest')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onRequestAuth?.()}
+                  className="px-3 py-1.5 rounded-full bg-[#B9AB8C] text-[#0A192F] text-xs font-bold border-0 cursor-pointer"
+                >
+                  {t('Masuk', 'Sign In')}
+                </button>
+              </div>
+            )}
           </div>
           
           <main className="app-main w-full max-w-full overflow-x-hidden box-border">
@@ -560,7 +620,7 @@ export default function Layout({ children, activePage, onNavigate, pendingData, 
                       type="button"
                       onClick={() => {
                         setManualJenis("pengeluaran");
-                        setManualKategori("Kebutuhan Pokok");
+                        setManualKategori("Kebutuhan");
                       }}
                       className={`flex-1 py-3 sm:py-3.5 text-xs sm:text-sm font-bold transition-all duration-200 border-0 cursor-pointer rounded-l-xl rounded-r-none border-r border-[#CBD5E1] dark:border-slate-700 ${
                         manualJenis === "pengeluaran" 
@@ -574,7 +634,7 @@ export default function Layout({ children, activePage, onNavigate, pendingData, 
                       type="button"
                       onClick={() => {
                         setManualJenis("pemasukan");
-                        setManualKategori("Gaji & Upah");
+                        setManualKategori("Gaji");
                       }}
                       className={`flex-1 py-3 sm:py-3.5 text-xs sm:text-sm font-bold transition-all duration-200 border-0 cursor-pointer rounded-r-xl rounded-l-none ${
                         manualJenis === "pemasukan" 
@@ -615,21 +675,25 @@ export default function Layout({ children, activePage, onNavigate, pendingData, 
                         className={`min-w-0 min-h-[76px] overflow-hidden flex flex-col items-center justify-center gap-1 px-1.5 py-2 sm:p-3.5 rounded-xl sm:rounded-2xl border-2 transition-all duration-200 cursor-pointer group ${
                           manualKategori === kat.id 
                             ? "bg-[#112f58] border-[#112f58] text-white shadow-md scale-[1.02]" 
-                            : "bg-white dark:bg-slate-800 border-[#CBD5E1] dark:border-slate-600 text-[#0A192F] dark:text-white hover:bg-blue-50 hover:border-blue-400 hover:text-[#0A192F] dark:hover:bg-slate-700 dark:hover:border-sky-400 dark:hover:text-white"
+                            : "bg-white dark:bg-slate-800 border-[#CBD5E1] dark:border-slate-600 text-[#0A192F] dark:text-white hover:border-[#112F58] hover:bg-[#112F58]/5 hover:text-[#112F58] dark:hover:border-[#B9AB8C] dark:hover:bg-[#B9AB8C]/10 dark:hover:text-white"
                         }`}
                       >
-                        <span className="text-lg sm:text-2xl leading-none drop-shadow-sm">{kat.icon}</span>
+                        <CategoryIcon
+                          category={kat.id}
+                          type={manualJenis}
+                          strokeWidth={1.75}
+                          className={`w-5 h-5 shrink-0 transition-colors ${
+                            manualKategori === kat.id
+                              ? 'text-white'
+                              : 'text-[#112F58] dark:text-slate-200'
+                          }`}
+                        />
                         <span
-                          className={`w-full min-w-0 px-0.5 text-[9px] min-[375px]:text-[10px] sm:text-xs text-center font-bold leading-[1.15] whitespace-normal transition-colors ${
-                          manualKategori === kat.id ? 'text-white' : 'text-[#334155] dark:text-[#CBD5E1] group-hover:text-[#0A192F] dark:group-hover:text-white'
+                          className={`w-full min-w-0 px-0.5 text-[10px] sm:text-xs text-center font-bold leading-[1.2] whitespace-nowrap transition-colors ${
+                          manualKategori === kat.id ? 'text-white' : 'text-[#334155] dark:text-[#CBD5E1] group-hover:text-[#112F58] dark:group-hover:text-white'
                           }`}
                         >
-                          {kat.id === 'Kebutuhan Pokok' ? (
-                            <>
-                              <span className="block whitespace-nowrap">Kebutuhan</span>
-                              <span className="block whitespace-nowrap">Pokok</span>
-                            </>
-                          ) : kat.id}
+                          {kat.id}
                         </span>
                       </button>
                     ))}

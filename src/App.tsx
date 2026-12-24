@@ -23,24 +23,39 @@ import {
   loadLocalMonthlyResetSettings,
   checkMonthlyResetAuto,
 } from './utils/monthlyCycle';
+import {
+  isGuestModeActive,
+  setGuestModeActive,
+  loadGuestTransactions,
+  saveGuestTransactions,
+  loadGuestWalletsData,
+} from './utils/guestStorage';
 import ResetPassword from './components/ResetPassword';
 
 import Analysis from './components/Analysis';
 import InstallPrompt from './components/InstallPrompt';
 import { AuthCallback } from './components/AuthCallback';
+import { FloatingAiAdvisor } from './components/FloatingAiAdvisor';
 import { useAutoNotifications } from './hooks/useAutoNotifications';
+import {
+  SAVED_ACCOUNTS_KEY,
+  SavedAccount,
+  upsertSavedAccount,
+} from './utils/savedAccounts';
 
 type Page = 'landing' | 'auth' | 'dashboard' | 'scanner' | 'history' | 'wishlist' | 'settings' | 'smart-budget' | 'analisa' | 'callback';
 
 export default function App() {
   const [currentPage, setCurrentPage] = useState<Page>('landing');
   const [user, setUser] = useState<any>(null);
+  const [isGuestMode, setIsGuestMode] = useState<boolean>(() => isGuestModeActive());
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [resetToken, setResetToken] = useState<string | null>(null);
   const [isAuthLoading, setIsAuthLoading] = useState(true);
   const [isAuthReady, setIsAuthReady] = useState(false);
   const [isDemoLoading, setIsDemoLoading] = useState(false);
   const [isTransactionsLoading, setIsTransactionsLoading] = useState(true);
+  const isLoggedIn = Boolean(user?.email && !isGuestMode);
   
   // Logic Gate Data Simulation
   const [saldoDanaDarurat, setSaldoDanaDarurat] = useState(0);
@@ -240,6 +255,14 @@ export default function App() {
           expiresAt: Date.now() + (24 * 60 * 60 * 1000)
         };
         safeSet('mooduit_session', JSON.stringify(sessionData));
+        upsertSavedAccount({
+          id: backendUser.id || oauthEmail,
+          name: finalName,
+          email: oauthEmail,
+          avatarUrl: finalAvatar || '',
+          dob: backendUser.dob ? String(backendUser.dob) : undefined,
+          authProvider: backendUser.authProvider || 'google',
+        });
 
         setUser(unifiedUser);
         setCurrentPage('dashboard');
@@ -273,6 +296,17 @@ export default function App() {
       window.history.replaceState({}, document.title, url.pathname + url.search);
       return;
     } else if (authenticatedUser) {
+      setGuestModeActive(false);
+      setIsGuestMode(false);
+      const lastPage = localStorage.getItem('mooduit_current_page');
+      if (lastPage && ['dashboard', 'scanner', 'history', 'wishlist', 'settings', 'smart-budget', 'analisa'].includes(lastPage)) {
+        setCurrentPage(lastPage as Page);
+      } else {
+        setCurrentPage('dashboard');
+        localStorage.setItem('mooduit_current_page', 'dashboard');
+      }
+    } else if (isGuestModeActive()) {
+      setIsGuestMode(true);
       const lastPage = localStorage.getItem('mooduit_current_page');
       if (lastPage && ['dashboard', 'scanner', 'history', 'wishlist', 'settings', 'smart-budget', 'analisa'].includes(lastPage)) {
         setCurrentPage(lastPage as Page);
@@ -298,7 +332,11 @@ export default function App() {
 
   const refreshTransactions = useCallback(async () => {
     if (!user?.email) {
-      setTransactions([]);
+      if (isGuestMode) {
+        setTransactions(loadGuestTransactions());
+      } else {
+        setTransactions([]);
+      }
       setIsTransactionsLoading(false);
       return;
     }
@@ -314,16 +352,20 @@ export default function App() {
     } catch (e) {
       console.error("DB refresh error:", e);
     }
-  }, [user?.email]);
+  }, [user?.email, isGuestMode]);
 
   const refreshWallets = useCallback(async () => {
     if (!user?.email) {
-      setWalletsData({ wallets: [], transfers: [], pockets: [], pocketMovements: [] });
+      if (isGuestMode) {
+        setWalletsData(loadGuestWalletsData());
+      } else {
+        setWalletsData({ wallets: [], transfers: [], pockets: [], pocketMovements: [] });
+      }
       return;
     }
     const data = await fetchWalletsData(user.email);
     setWalletsData(data);
-  }, [user?.email]);
+  }, [user?.email, isGuestMode]);
 
   useEffect(() => {
     const handleWalletsUpdated = () => {
@@ -333,10 +375,23 @@ export default function App() {
     return () => window.removeEventListener('walletsUpdated', handleWalletsUpdated);
   }, [refreshWallets]);
 
+  // Persist guest transactions automatically when in Guest Mode
+  useEffect(() => {
+    if (isGuestMode && !user?.email) {
+      saveGuestTransactions(transactions);
+    }
+  }, [isGuestMode, user?.email, transactions]);
+
   useEffect(() => {
     async function initDB() {
       if (!user?.email) {
-        setTransactions([]);
+        if (isGuestMode) {
+          setTransactions(loadGuestTransactions());
+          setWalletsData(loadGuestWalletsData());
+        } else {
+          setTransactions([]);
+          setWalletsData({ wallets: [], transfers: [], pockets: [], pocketMovements: [] });
+        }
         setMonthlyResetSettings({ ...DEFAULT_MONTHLY_RESET_SETTINGS });
         setIsTransactionsLoading(false);
         return;
@@ -411,6 +466,19 @@ export default function App() {
     return () => window.removeEventListener('profileUpdated', handleProfileUpdated);
   }, []);
 
+  // Ensure the active signed-in account is always recorded in mooduit_saved_accounts
+  useEffect(() => {
+    if (!user?.email || isGuestMode) return;
+    upsertSavedAccount({
+      id: user.id || user.email,
+      name: user.name || localStorage.getItem('userName') || user.email.split('@')[0],
+      email: user.email,
+      avatarUrl: user.picture || user.avatar || localStorage.getItem('userAvatar') || '',
+      dob: user.dob || localStorage.getItem('userDob') || '',
+      authProvider: user.authProvider || localStorage.getItem('authProvider') || 'local',
+    });
+  }, [user?.email, user?.name, user?.picture, user?.avatar, user?.dob, isGuestMode]);
+
   useAutoNotifications({
     userEmail: user?.email,
     userName: user?.name,
@@ -437,6 +505,8 @@ export default function App() {
       avatar: finalAvatar
     };
 
+    setGuestModeActive(false);
+    setIsGuestMode(false);
     setUser(normalizedUser);
 
     const safeSet = (k: string, v: string) => {
@@ -459,8 +529,99 @@ export default function App() {
     if (userEmail) {
       safeSet(`avatar_${userEmail}`, finalAvatar);
     }
+    upsertSavedAccount({
+      id: normalizedUser.id || normalizedUser.email,
+      name: normalizedUser.name,
+      email: normalizedUser.email,
+      avatarUrl: finalAvatar,
+      dob: normalizedUser.dob ? String(normalizedUser.dob) : '',
+      authProvider: normalizedUser.authProvider || 'local',
+    });
     setCurrentPage('dashboard');
     safeSet('mooduit_current_page', 'dashboard');
+  };
+
+  const handleSwitchAccount = (account: SavedAccount) => {
+    const savedAvatar = account.avatarUrl || localStorage.getItem(`avatar_${account.email}`) || 'https://api.dicebear.com/7.x/avataaars/svg?seed=Arul';
+    const nextUser = {
+      id: account.id,
+      name: account.name,
+      email: account.email,
+      picture: savedAvatar,
+      avatar: savedAvatar,
+      dob: account.dob || '',
+      authProvider: account.authProvider || 'local',
+    };
+
+    const safeSet = (k: string, v: string) => {
+      try { localStorage.setItem(k, v); } catch {}
+    };
+
+    setGuestModeActive(false);
+    setIsGuestMode(false);
+    setIsTransactionsLoading(true);
+    setUser(nextUser);
+
+    safeSet('mooduit_session', JSON.stringify({
+      user: nextUser,
+      expiresAt: Date.now() + (24 * 60 * 60 * 1000),
+    }));
+    safeSet('mooduit_user', JSON.stringify(nextUser));
+    safeSet('userId', String(account.id || ''));
+    safeSet('userName', account.name);
+    safeSet('userEmail', account.email);
+    safeSet('userAvatar', savedAvatar);
+    safeSet(`avatar_${account.email}`, savedAvatar);
+    safeSet('authProvider', account.authProvider || 'local');
+    if (account.dob) {
+      safeSet('userDob', String(account.dob));
+    } else {
+      try { localStorage.removeItem('userDob'); } catch {}
+    }
+
+    upsertSavedAccount({
+      id: account.id,
+      name: account.name,
+      email: account.email,
+      avatarUrl: savedAvatar,
+      dob: account.dob,
+      authProvider: account.authProvider,
+    });
+
+    window.dispatchEvent(new Event('avatarChanged'));
+    window.dispatchEvent(new CustomEvent('profileUpdated', {
+      detail: { name: account.name, picture: savedAvatar, dob: account.dob || '' },
+    }));
+    window.dispatchEvent(new Event('walletsUpdated'));
+    window.dispatchEvent(new Event('budgetsUpdated'));
+
+    setCurrentPage('dashboard');
+    safeSet('mooduit_current_page', 'dashboard');
+
+    const isEn = localStorage.getItem('language') === 'en';
+    toast.success(
+      isEn
+        ? `Switched to ${account.name}`
+        : `Berhasil beralih ke akun ${account.name}`
+    );
+  };
+
+  const handleGuestMode = () => {
+    setGuestModeActive(true);
+    setIsGuestMode(true);
+    setUser(null);
+    setTransactions(loadGuestTransactions());
+    setWalletsData(loadGuestWalletsData());
+    setCurrentPage('dashboard');
+    try {
+      localStorage.setItem('mooduit_current_page', 'dashboard');
+    } catch {}
+    const isEn = localStorage.getItem('language') === 'en';
+    toast.success(
+      isEn
+        ? 'Entered Guest Mode. Data is saved locally on this device.'
+        : 'Masuk dalam Mode Tamu. Data tersimpan lokal di perangkat ini.'
+    );
   };
 
   const handleDemoLogin = async () => {
@@ -491,9 +652,10 @@ export default function App() {
   };
 
   const handleLogout = () => {
-    // Simpan preferensi tema, bahasa, serta per-user avatar agar tidak terhapus
+    // Simpan preferensi tema, bahasa, daftar akun perangkat, serta per-user avatar agar tidak terhapus
     const savedTheme = localStorage.getItem('theme');
     const savedLanguage = localStorage.getItem('language');
+    const savedAccountsRaw = localStorage.getItem(SAVED_ACCOUNTS_KEY);
     
     // Backup per-user avatars (avatar_${email})
     const savedAvatars: Record<string, string> = {};
@@ -517,21 +679,24 @@ export default function App() {
     // Bersihkan seluruh data sesi
     localStorage.clear();
     
-    // Kembalikan preferensi tema, bahasa, dan avatar per-user
+    // Kembalikan preferensi tema, bahasa, riwayat akun perangkat, dan avatar per-user
     if (savedTheme) localStorage.setItem('theme', savedTheme);
     if (savedLanguage) localStorage.setItem('language', savedLanguage);
+    if (savedAccountsRaw) localStorage.setItem(SAVED_ACCOUNTS_KEY, savedAccountsRaw);
     Object.keys(savedAvatars).forEach(k => {
       localStorage.setItem(k, savedAvatars[k]);
     });
 
-    // Hapus status user di state React
+    // Hapus status user & mode tamu di state React
+    setGuestModeActive(false);
+    setIsGuestMode(false);
     setUser(null);
 
     // Redirect ke Landing Page
     setCurrentPage('landing');
   };
 
-  // Auth guard effect untuk mengunci halaman dashboard/fitur jika tidak login & alihkan user terautentikasi ke dashboard
+  // Auth guard effect untuk mengunci halaman dashboard/fitur jika tidak login & bukan Mode Tamu
   useEffect(() => {
     if (isAuthLoading || currentPage === 'callback') return;
 
@@ -554,6 +719,7 @@ export default function App() {
       localStorage.getItem('mooduit_user') ||
       localStorage.getItem('userName')
     );
+    const canAccessApp = hasSession || isGuestMode;
 
     if (hasSession && isPublicPage) {
       setCurrentPage('dashboard');
@@ -564,14 +730,14 @@ export default function App() {
       return;
     }
 
-    if (!isPublicPage && !hasSession) {
+    if (!isPublicPage && !canAccessApp) {
       setCurrentPage('landing');
       localStorage.setItem('mooduit_current_page', 'landing');
       if (window.location.pathname !== '/') {
         window.history.replaceState({}, document.title, '/');
       }
     }
-  }, [currentPage, user, isAuthLoading]);
+  }, [currentPage, user, isGuestMode, isAuthLoading]);
 
   const handleNavigate = (page: string, data?: any) => {
     if (data) {
@@ -592,7 +758,8 @@ export default function App() {
             <Auth
               asModal
               onAuth={handleAuth}
-              onClose={() => setCurrentPage('landing')}
+              onGuestMode={handleGuestMode}
+              onClose={() => setCurrentPage(isGuestMode ? 'dashboard' : 'landing')}
               initialMode={authMode}
             />
           </>
@@ -618,6 +785,8 @@ export default function App() {
                   });
                 }
               }
+              setGuestModeActive(false);
+              setIsGuestMode(false);
               setCurrentPage('dashboard');
               localStorage.setItem('mooduit_current_page', 'dashboard');
               window.history.replaceState({}, document.title, '/dashboard');
@@ -639,10 +808,20 @@ export default function App() {
             pockets={walletsData.pockets}
             pocketMovements={walletsData.pocketMovements}
             onRefreshWallets={refreshWallets}
+            isLoggedIn={isLoggedIn}
+            onRequestAuth={() => handleStart('login')}
           />
         );
       case 'scanner':
-        return <Scanner onNavigate={handleNavigate} setTransactions={setTransactions} wallets={walletsData.wallets} />;
+        return (
+          <Scanner
+            onNavigate={handleNavigate}
+            setTransactions={setTransactions}
+            wallets={walletsData.wallets}
+            isLoggedIn={isLoggedIn}
+            onRequestAuth={() => handleStart('login')}
+          />
+        );
       case 'history':
         return <Transactions transactions={transactions} setTransactions={setTransactions} wallets={walletsData.wallets} />;
       case 'wishlist':
@@ -651,6 +830,9 @@ export default function App() {
         return (
           <Settings
             onLogout={handleLogout}
+            isLoggedIn={isLoggedIn}
+            onRequestAuth={() => handleStart('login')}
+            onSwitchAccount={handleSwitchAccount}
             monthlyResetSettings={monthlyResetSettings}
             onMonthlyResetChange={setMonthlyResetSettings}
           />
@@ -661,6 +843,8 @@ export default function App() {
             onNavigate={handleNavigate}
             transactions={transactions}
             monthlyResetSettings={monthlyResetSettings}
+            isLoggedIn={isLoggedIn}
+            onRequestAuth={() => handleStart('login')}
           />
         );
       case 'analisa':
@@ -668,11 +852,18 @@ export default function App() {
           <Analysis
             transactions={transactions}
             monthlyResetSettings={monthlyResetSettings}
+            isLoggedIn={isLoggedIn}
+            onRequestAuth={() => handleStart('login')}
             onOpenAiChat={(prompt) => {
-              try {
-                sessionStorage.setItem('mooduit_pending_chat_prompt', prompt);
-              } catch {}
-              handleNavigate('dashboard');
+              if (!isLoggedIn) {
+                handleStart('login');
+                return;
+              }
+              window.dispatchEvent(
+                new CustomEvent('mooduit:openAiChat', {
+                  detail: { prompt, autoSend: true },
+                })
+              );
             }}
           />
         );
@@ -691,6 +882,8 @@ export default function App() {
             pockets={walletsData.pockets}
             pocketMovements={walletsData.pocketMovements}
             onRefreshWallets={refreshWallets}
+            isLoggedIn={isLoggedIn}
+            onRequestAuth={() => handleStart('login')}
           />
         );
     }
@@ -745,6 +938,8 @@ export default function App() {
             transactions={transactions}
             setTransactions={setTransactions}
             wallets={walletsData.wallets}
+            isLoggedIn={isLoggedIn}
+            onRequestAuth={() => handleStart('login')}
           >
             <motion.div
               key={currentPage}
@@ -768,6 +963,15 @@ export default function App() {
           </motion.div>
         )}
       </AnimatePresence>
+      {(needsLayout || currentPage === 'scanner') && (
+        <FloatingAiAdvisor
+          isLoggedIn={isLoggedIn}
+          onRequestAuth={() => handleStart('login')}
+          setTransactions={setTransactions}
+          onRefreshTransactions={refreshTransactions}
+          onRefreshWallets={refreshWallets}
+        />
+      )}
     </div>
   );
 }

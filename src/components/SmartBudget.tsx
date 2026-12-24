@@ -49,6 +49,8 @@ interface SmartBudgetProps {
   onNavigate?: (page: string) => void;
   transactions?: any[];
   monthlyResetSettings?: MonthlyResetSettings | null;
+  isLoggedIn?: boolean;
+  onRequestAuth?: () => void;
 }
 
 interface SimulationResult {
@@ -80,6 +82,8 @@ export default function SmartBudget({
   onNavigate,
   transactions = [],
   monthlyResetSettings,
+  isLoggedIn = true,
+  onRequestAuth,
 }: SmartBudgetProps) {
   const { language, theme } = useThemeLanguage();
   const darkMode = theme === 'dark';
@@ -411,6 +415,11 @@ export default function SmartBudget({
 
   // Run AI Simulation (Gemini with smart local fallback)
   const handleRunAiSimulation = async () => {
+    if (!isLoggedIn) {
+      toast.error(isEn ? 'Sign in to use AI simulation.' : 'Khusus Akun Terdaftar. Silakan masuk terlebih dahulu.');
+      onRequestAuth?.();
+      return;
+    }
     if (effectiveIncome <= 0) {
       toast.error(
         isEn
@@ -527,7 +536,7 @@ export default function SmartBudget({
   const trackerItems = [
     {
       key: 'needs',
-      title: isEn ? `Needs (${displayNeedsPct}%)` : `Kebutuhan Pokok (${displayNeedsPct}%)`,
+      title: isEn ? `Needs (${displayNeedsPct}%)` : `Kebutuhan (${displayNeedsPct}%)`,
       desc: isEn ? 'Rent, bills, groceries, essential transport' : 'Kos, tagihan, sembako, transportasi wajib',
       spent: buckets.spendingNeeds,
       limit: limitNeeds,
@@ -579,8 +588,8 @@ export default function SmartBudget({
               </h1>
               <p className="text-[#334155] dark:text-[#CBD5E1] font-medium text-xs sm:text-sm mb-0">
                 {isEn
-                  ? 'Live cycle budget tracking, safe daily allowance, and AI custom simulation.'
-                  : 'Pelacakan budget real-time, jatah aman harian, dan simulasi AI kustom.'}
+                  ? 'Set your monthly budget limits and track your safe daily allowance.'
+                  : 'Atur batas anggaran bulanan dan pantau jatah aman harianmu.'}
               </p>
             </div>
           </div>
@@ -651,17 +660,10 @@ export default function SmartBudget({
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+              <div className="mb-1.5">
                 <label className="text-xs font-bold text-[#0A192F] dark:text-white mb-0">
-                  {isEn ? 'Income / Salary (Rp)' : 'Pendapatan / Gaji Bulanan (Rp)'}
+                  {isEn ? 'Monthly Income (Rp)' : 'Pendapatan Bulanan (Rp)'}
                 </label>
-                <button
-                  type="button"
-                  onClick={handleUseCurrentIncome}
-                  className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-[#112F58]/10 hover:bg-[#112F58]/20 text-[#112F58] dark:bg-[#B9AB8C]/20 dark:hover:bg-[#B9AB8C]/30 dark:text-[#F5EEDB] border border-[#112F58]/20 dark:border-[#B9AB8C]/40 cursor-pointer transition-colors whitespace-nowrap"
-                >
-                  {isEn ? 'Use This Month Income' : 'Gunakan Pemasukan Bulan Ini'}
-                </button>
               </div>
 
               <div className="flex items-center border border-[#CBD5E1] dark:border-slate-600 rounded-xl overflow-hidden bg-slate-50 dark:bg-[#0F172A] focus-within:border-[#112F58] dark:focus-within:border-[#B9AB8C]">
@@ -721,7 +723,7 @@ export default function SmartBudget({
                 <div className="flex items-center gap-2">
                   <CalendarClock size={18} className="text-[#B9AB8C] shrink-0" />
                   <span className="text-xs font-extrabold uppercase tracking-wider text-[#E2E8F0]">
-                    {isEn ? 'Safe Allowance Today' : 'Jatah Aman Hari Ini'}
+                    {isEn ? 'Safe Daily Allowance' : 'Jatah Aman Harian'}
                   </span>
                 </div>
                 <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-white/15 text-[#F5EEDB] whitespace-nowrap">
@@ -844,7 +846,7 @@ export default function SmartBudget({
               <div className="flex flex-wrap items-center justify-between gap-2 mb-4 pb-3 border-b border-[#CBD5E1] dark:border-slate-700">
                 <div>
                   <h2 className="font-extrabold text-[#0A192F] dark:text-white text-lg sm:text-xl mb-0.5">
-                    {isEn ? 'Live Budget Tracker' : 'Pelacak Anggaran Real-Time'}
+                    {isEn ? 'Budget Realization' : 'Realisasi Anggaran'}
                   </h2>
                   <p className="text-xs sm:text-sm text-[#334155] dark:text-[#CBD5E1] font-medium mb-0">
                     {isEn
@@ -1085,18 +1087,9 @@ export default function SmartBudget({
 
               {/* Income Base quick editor if empty */}
               <div className="mb-4">
-                <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
-                  <label className="text-xs font-bold text-[#0A192F] dark:text-white mb-0">
-                    {isEn ? 'Simulation Income Base (Rp)' : 'Basis Pendapatan Simulasi (Rp)'}
-                  </label>
-                  <button
-                    type="button"
-                    onClick={handleUseCurrentIncome}
-                    className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-[#112F58]/10 hover:bg-[#112F58]/20 text-[#112F58] dark:bg-[#B9AB8C]/20 dark:text-[#F5EEDB] border border-[#112F58]/20 dark:border-[#B9AB8C]/40 cursor-pointer"
-                  >
-                    {isEn ? 'Use This Month Income' : 'Gunakan Pemasukan Bulan Ini'}
-                  </button>
-                </div>
+                <label className="text-xs font-bold text-[#0A192F] dark:text-white block mb-1.5">
+                  {isEn ? 'Monthly Income (Rp)' : 'Pendapatan Bulanan (Rp)'}
+                </label>
                 <div className="flex items-center border border-[#CBD5E1] dark:border-slate-600 rounded-xl overflow-hidden bg-slate-50 dark:bg-[#0F172A]">
                   <span className="px-3 py-2 bg-slate-100 dark:bg-slate-800 border-r border-[#CBD5E1] dark:border-slate-600 font-bold text-xs text-[#0A192F] dark:text-white whitespace-nowrap shrink-0">
                     Rp
@@ -1135,11 +1128,16 @@ export default function SmartBudget({
 
               <button
                 type="button"
-                disabled={isSimulating}
+                disabled={isSimulating || !isLoggedIn}
                 onClick={handleRunAiSimulation}
-                className="w-full py-3 rounded-xl bg-[#112F58] hover:bg-[#0c2240] text-white font-bold text-sm border-0 cursor-pointer shadow-md inline-flex items-center justify-center gap-2 transition-all disabled:opacity-60"
+                className="w-full py-3 rounded-xl bg-[#112F58] hover:bg-[#0c2240] text-white font-bold text-sm border-0 cursor-pointer shadow-md inline-flex items-center justify-center gap-2 transition-all disabled:opacity-60 disabled:cursor-not-allowed"
               >
-                {isSimulating ? (
+                {!isLoggedIn ? (
+                  <>
+                    <Wand2 size={17} />
+                    <span>{isEn ? 'Registered Accounts Only' : 'Khusus Akun Terdaftar'}</span>
+                  </>
+                ) : isSimulating ? (
                   <>
                     <Loader2 size={17} className="animate-spin" />
                     <span>{isEn ? 'Simulating with AI...' : 'AI Sedang Mensimulasikan...'}</span>
@@ -1156,8 +1154,8 @@ export default function SmartBudget({
 
           {/* Right: AI Recommendation Result & Apply Button */}
           <div className="lg:col-span-5 flex flex-col gap-4">
-            <div className="bg-white dark:bg-slate-800 border border-[#CBD5E1] dark:border-slate-700 rounded-2xl p-4 sm:p-5 shadow-sm flex flex-col h-full">
-              <div className="flex items-center justify-between gap-2 mb-3 pb-3 border-b border-[#CBD5E1] dark:border-slate-700">
+            <div className="bg-white dark:bg-slate-800 border border-[#CBD5E1] dark:border-slate-700 rounded-2xl p-4 sm:p-5 shadow-sm h-fit space-y-4">
+              <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#CBD5E1] dark:border-slate-700">
                 <div className="flex items-center gap-2">
                   <Sparkles size={19} className="text-[#112F58] dark:text-[#B9AB8C]" />
                   <h3 className="font-extrabold text-[#0A192F] dark:text-white text-base sm:text-lg mb-0">
@@ -1172,7 +1170,7 @@ export default function SmartBudget({
               </div>
 
               {/* Visual Stacked Bar */}
-              <div className="mb-4">
+              <div>
                 <div className="flex w-full h-3.5 rounded-full overflow-hidden gap-0.5 mb-2">
                   <div
                     className="h-full transition-all duration-300"
@@ -1219,7 +1217,7 @@ export default function SmartBudget({
               </div>
 
               {/* Rationale Box */}
-              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-[#0F172A] border border-[#CBD5E1] dark:border-slate-700 mb-4">
+              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-[#0F172A] border border-[#CBD5E1] dark:border-slate-700">
                 <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#112F58] dark:text-[#B9AB8C] mb-1">
                   {isEn ? 'AI Rationale' : 'Alasan Rekomendasi'}
                 </div>
@@ -1233,7 +1231,7 @@ export default function SmartBudget({
               </div>
 
               {/* Dream Target Estimation */}
-              <div className="p-3.5 rounded-xl bg-[#B9AB8C]/15 dark:bg-[#B9AB8C]/10 border border-[#B9AB8C]/40 mb-5">
+              <div className="p-3.5 rounded-xl bg-[#B9AB8C]/15 dark:bg-[#B9AB8C]/10 border border-[#B9AB8C]/40">
                 <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#0A192F] dark:text-[#F5EEDB] mb-1">
                   {isEn ? 'Dream Target Estimate' : 'Estimasi Target Impian'}
                 </div>
@@ -1244,7 +1242,7 @@ export default function SmartBudget({
                     <p className="text-xs sm:text-sm text-[#0A192F] dark:text-slate-100 font-medium mb-0 leading-relaxed">
                       <span className="font-extrabold">{primaryWishlistItem.name}</span> ({formatIDR(targetPrice)}):{' '}
                       {est > 0 ? (
-                        <span className="font-extrabold text-[#047857] dark:text-[#34D399]">
+                        <span className="font-extrabold text-[#112F58] dark:text-[#B9AB8C]">
                           ~{est} {isEn ? 'month(s)' : 'bulan'}
                         </span>
                       ) : (
@@ -1262,12 +1260,12 @@ export default function SmartBudget({
               </div>
 
               {/* Apply to Active Budget CTA */}
-              <div className="mt-auto flex flex-col gap-2">
+              <div className="flex flex-col gap-2 pt-1">
                 <button
                   type="button"
                   disabled={isApplyingCustom}
                   onClick={handleApplyCustomBudget}
-                  className="w-full py-3 rounded-xl bg-[#047857] hover:bg-[#065f46] text-white font-bold text-sm border-0 cursor-pointer shadow-md inline-flex items-center justify-center gap-2 transition-all disabled:opacity-60"
+                  className="w-full py-3 rounded-xl bg-[#112F58] hover:bg-[#0A192F] text-white font-bold text-sm border-0 cursor-pointer shadow-md inline-flex items-center justify-center gap-2 transition-all disabled:opacity-60"
                 >
                   <CheckCircle2 size={17} />
                   <span>

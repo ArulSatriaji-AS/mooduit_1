@@ -14,11 +14,12 @@ interface AuthProps {
   onClose?: () => void;
   initialMode?: 'login' | 'register';
   onDemoLogin?: () => Promise<void> | void;
+  onGuestMode?: () => void;
   isDemoLoading?: boolean;
   asModal?: boolean;
 }
 
-export default function Auth({ onAuth, onClose, initialMode = 'login', onDemoLogin, isDemoLoading = false, asModal = false }: AuthProps) {
+export default function Auth({ onAuth, onClose, initialMode = 'login', onDemoLogin, onGuestMode, isDemoLoading = false, asModal = false }: AuthProps) {
   const [isLogin, setIsLogin] = useState(initialMode === 'login');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -501,7 +502,7 @@ export default function Auth({ onAuth, onClose, initialMode = 'login', onDemoLog
 
               {/* Tanggal Lahir (DOB) */}
               <div className="mb-3 animate-fade-in">
-                <label className="auth-input-label">{t("Tanggal Lahir 🎂", "Date of Birth 🎂")}</label>
+                <label className="auth-input-label">{t("Tanggal Lahir", "Date of Birth")}</label>
                 <div className="auth-input-group">
                   <span className="auth-input-addon">
                     <Calendar size={18} className="text-[#334155] dark:text-[#CBD5E1]" />
@@ -634,6 +635,18 @@ export default function Auth({ onAuth, onClose, initialMode = 'login', onDemoLog
                 <span>{t("Masuk sebagai Akun Demo", "Sign In as Demo Account")}</span>
               </>
             )}
+          </button>
+        )}
+
+        {onGuestMode && (
+          <button
+            type="button"
+            onClick={onGuestMode}
+            disabled={isSubmitting || isGoogleLoading || isDemoLoading}
+            className="w-full mt-3 py-3 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-[#0A192F] dark:text-white font-semibold flex items-center justify-center gap-2 transition-colors border border-[#CBD5E1] dark:border-slate-600 cursor-pointer disabled:cursor-not-allowed"
+          >
+            <User size={18} strokeWidth={1.75} className="flex-shrink-0" />
+            <span>{t("Masuk Tanpa Login (Mode Tamu)", "Continue Without Login (Guest Mode)")}</span>
           </button>
         )}
 

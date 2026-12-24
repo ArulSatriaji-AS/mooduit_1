@@ -21,6 +21,9 @@ import {
   Lightbulb,
   AlertTriangle,
   Info,
+  ShieldCheck,
+  Compass,
+  Landmark,
 } from 'lucide-react';
 import { useThemeLanguage } from '../context/ThemeLanguageContext';
 import { MonthlyResetSettings } from '../utils/monthlyCycle';
@@ -45,12 +48,16 @@ interface AnalysisProps {
   transactions?: any[];
   monthlyResetSettings?: MonthlyResetSettings | null;
   onOpenAiChat?: (contextPrompt: string) => void;
+  isLoggedIn?: boolean;
+  onRequestAuth?: () => void;
 }
 
 export default function Analysis({
   transactions: propsTransactions,
   monthlyResetSettings,
   onOpenAiChat,
+  isLoggedIn = true,
+  onRequestAuth,
 }: AnalysisProps = {}) {
   const { t, language, theme } = useThemeLanguage();
   const darkMode = theme === 'dark';
@@ -157,6 +164,7 @@ export default function Analysis({
   const remainingDays = useMemo(() => getRemainingDaysInCycle(monthlyResetSettings), [monthlyResetSettings]);
 
   const categoryStyles: Record<string, { color: string; bg: string }> = {
+    Kebutuhan: { color: '#4F76B8', bg: '#EAF0F8' },
     'Kebutuhan Pokok': { color: '#4F76B8', bg: '#EAF0F8' },
     Transportasi: { color: '#886E41', bg: '#886E4115' },
     Hiburan: { color: '#C21C34', bg: '#C21C3415' },
@@ -321,6 +329,11 @@ export default function Analysis({
 
   // Manual Refresh AI Insights button handler
   const handleRefreshAiInsights = async () => {
+    if (!isLoggedIn) {
+      toast.error(isEn ? 'Sign in to refresh AI analysis.' : 'Khusus Akun Terdaftar. Silakan masuk terlebih dahulu.');
+      onRequestAuth?.();
+      return;
+    }
     setIsRefreshingAi(true);
     setIsAiAdviceExpanded(true);
     try {
@@ -397,13 +410,13 @@ export default function Analysis({
       onOpenAiChat(prompt);
     } else {
       try {
-        sessionStorage.setItem('mooduit_pending_chat_prompt', prompt);
-        window.dispatchEvent(new CustomEvent('mooduit:openAiChat', { detail: { prompt } }));
+        window.dispatchEvent(new CustomEvent('mooduit:openAiChat', { detail: { prompt, autoSend: true } }));
       } catch {}
     }
   };
 
   const labelTranslations: Record<string, string> = {
+    Kebutuhan: t('Kebutuhan', 'Needs'),
     'Kebutuhan Pokok': t('Kebutuhan Pokok', 'Needs'),
     Transportasi: t('Transportasi', 'Transportation'),
     Hiburan: t('Hiburan', 'Entertainment'),
@@ -565,8 +578,8 @@ export default function Analysis({
             >
               <div className="flex items-center gap-2 min-w-0">
                 <Sparkles size={19} className="text-[#112F58] dark:text-[#B9AB8C] shrink-0" />
-                <h2 className="font-bold text-base sm:text-lg m-0 leading-tight text-[#0A192F] dark:text-white truncate">
-                  {isEn ? 'AI Advisor Suggestion' : 'Saran AI Advisor'}
+                <h2 className="text-base sm:text-lg font-bold whitespace-nowrap m-0 leading-tight text-[#0A192F] dark:text-white">
+                  AI Advisor
                 </h2>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
@@ -626,13 +639,15 @@ export default function Analysis({
                 <div className="flex flex-col sm:flex-row lg:flex-col gap-2 pt-1">
                   <button
                     type="button"
-                    disabled={isRefreshingAi}
+                    disabled={isRefreshingAi || !isLoggedIn}
                     onClick={handleRefreshAiInsights}
-                    className="w-full py-2.5 px-3 rounded-xl bg-white dark:bg-slate-900 border border-[#112F58] dark:border-[#B9AB8C] text-[#112F58] dark:text-[#B9AB8C] hover:bg-[#112F58] hover:text-white dark:hover:bg-[#B9AB8C] dark:hover:text-[#0A192F] font-bold text-xs cursor-pointer transition-colors inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
+                    className="w-full py-2.5 px-3 rounded-xl bg-white dark:bg-slate-800 text-[#112F58] dark:text-slate-100 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 hover:text-[#112F58] dark:hover:bg-slate-700 dark:hover:text-white active:bg-slate-200 font-bold text-xs cursor-pointer transition-colors inline-flex items-center justify-center gap-1.5 disabled:opacity-60 disabled:cursor-not-allowed"
                   >
                     <RefreshCw size={14} className={isRefreshingAi ? 'animate-spin' : ''} />
                     <span>
-                      {isRefreshingAi
+                      {!isLoggedIn
+                        ? (isEn ? 'Registered Accounts Only' : 'Khusus Akun Terdaftar')
+                        : isRefreshingAi
                         ? (isEn ? 'Refreshing...' : 'Menganalisa...')
                         : (isEn ? 'Refresh AI Analysis' : 'Refresh Analisa AI')}
                     </span>
@@ -776,9 +791,14 @@ export default function Analysis({
                   {/* Kartu 1: Kebutuhan */}
                   <div className="w-[85%] sm:w-auto shrink-0 snap-center p-4 bg-slate-50 dark:bg-[#0F172A] border border-[#CBD5E1] dark:border-slate-700 rounded-2xl flex flex-col justify-between">
                     <div>
-                      <span className="text-xs sm:text-sm font-extrabold block mb-1 text-[#0A192F] dark:text-sky-300">
-                        {isEn ? `NEEDS (${needsPct}%)` : `KEBUTUHAN (${needsPct}%)`}
-                      </span>
+                      <div className="flex items-center gap-2.5 mb-1.5">
+                        <span className="w-7 h-7 rounded-lg bg-[#112F58]/10 dark:bg-sky-500/20 text-[#112F58] dark:text-sky-300 inline-flex items-center justify-center shrink-0">
+                          <ShieldCheck size={15} strokeWidth={1.85} />
+                        </span>
+                        <span className="text-xs sm:text-sm font-extrabold block text-[#0A192F] dark:text-sky-300">
+                          {isEn ? `NEEDS (${needsPct}%)` : `KEBUTUHAN (${needsPct}%)`}
+                        </span>
+                      </div>
                       <p className="text-xs text-[#334155] dark:text-[#CBD5E1] font-medium leading-relaxed mb-3">
                         {t('Pokok, Transport, Kesehatan, Pendidikan, Tagihan', 'Groceries, Transport, Health, Education, Bills')}
                       </p>
@@ -824,9 +844,14 @@ export default function Analysis({
                   {/* Kartu 2: Keinginan */}
                   <div className="w-[85%] sm:w-auto shrink-0 snap-center p-4 bg-amber-50/70 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 rounded-2xl flex flex-col justify-between">
                     <div>
-                      <span className="text-xs sm:text-sm font-extrabold text-amber-900 dark:text-amber-300 block mb-1">
-                        {isEn ? `WANTS (${wantsPct}%)` : `KEINGINAN (${wantsPct}%)`}
-                      </span>
+                      <div className="flex items-center gap-2.5 mb-1.5">
+                        <span className="w-7 h-7 rounded-lg bg-amber-200/70 dark:bg-amber-900/60 text-amber-900 dark:text-amber-300 inline-flex items-center justify-center shrink-0">
+                          <Compass size={15} strokeWidth={1.85} />
+                        </span>
+                        <span className="text-xs sm:text-sm font-extrabold text-amber-900 dark:text-amber-300 block">
+                          {isEn ? `WANTS (${wantsPct}%)` : `KEINGINAN (${wantsPct}%)`}
+                        </span>
+                      </div>
                       <p className="text-xs text-[#334155] dark:text-[#CBD5E1] font-medium leading-relaxed mb-3">
                         {t('Makan jajan, Hiburan, Belanja, Gaya hidup', 'Dining out, Entertainment, Shopping, Lifestyle')}
                       </p>
@@ -872,9 +897,14 @@ export default function Analysis({
                   {/* Kartu 3: Tabungan */}
                   <div className="w-[85%] sm:w-auto shrink-0 snap-center p-4 bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-300 dark:border-emerald-800 rounded-2xl flex flex-col justify-between">
                     <div>
-                      <span className="text-xs sm:text-sm font-extrabold text-[#047857] dark:text-[#34D399] block mb-1">
-                        {isEn ? `SAVINGS (${savingsPct}%)` : `TABUNGAN (${savingsPct}%)`}
-                      </span>
+                      <div className="flex items-center gap-2.5 mb-1.5">
+                        <span className="w-7 h-7 rounded-lg bg-emerald-200/70 dark:bg-emerald-900/60 text-[#047857] dark:text-[#34D399] inline-flex items-center justify-center shrink-0">
+                          <Landmark size={15} strokeWidth={1.85} />
+                        </span>
+                        <span className="text-xs sm:text-sm font-extrabold text-[#047857] dark:text-[#34D399] block">
+                          {isEn ? `SAVINGS (${savingsPct}%)` : `TABUNGAN (${savingsPct}%)`}
+                        </span>
+                      </div>
                       <p className="text-xs text-[#334155] dark:text-[#CBD5E1] font-medium leading-relaxed mb-3">
                         {t('Dana Darurat, Investasi, Tabungan Impian', 'Emergency Funds, Investments, Goals')}
                       </p>

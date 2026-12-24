@@ -8,7 +8,6 @@ import {
   X,
   AlertCircle,
   Download,
-  Printer,
   Calendar,
   Filter
 } from 'lucide-react';
@@ -17,6 +16,7 @@ import { updateTransactionDB, deleteTransactionDB, fetchAllTransactions } from '
 import { getDeviceLocalDate } from '../utils/monthlyCycle';
 import { Wallet, fetchWalletsData, dispatchWalletsUpdated } from '../utils/wallets';
 import { DebtItem, fetchDebtsAPI, loadLocalDebts } from '../utils/debts';
+import { CategoryIcon, EXPENSE_CATEGORIES, INCOME_CATEGORIES } from './CategoryIcon';
 
 interface TransactionsProps {
   transactions?: any[];
@@ -73,26 +73,8 @@ export default function Transactions({ transactions: propsTransactions, setTrans
     return () => window.removeEventListener('walletsUpdated', loadW);
   }, [propWallets]);
 
-  const kategoriPengeluaran = [
-    { id: "Kebutuhan Pokok", icon: "🛒" },
-    { id: "Transportasi", icon: "🚗" },
-    { id: "Hiburan", icon: "🎬" },
-    { id: "Makan & Minum", icon: "🍜" },
-    { id: "Kesehatan", icon: "💊" },
-    { id: "Pendidikan", icon: "📚" },
-    { id: "Tagihan", icon: "📄" },
-    { id: "Belanja", icon: "👕" },
-    { id: "Lainnya", icon: "📦" }
-  ];
-
-  const kategoriPemasukan = [
-    { id: "Gaji & Upah", icon: "💰" },
-    { id: "Bonus & THR", icon: "🎉" },
-    { id: "Hasil Usaha", icon: "🏪" },
-    { id: "Investasi", icon: "📈" },
-    { id: "Pemberian", icon: "🎁" },
-    { id: "Lainnya", icon: "📦" }
-  ];
+  const kategoriPengeluaran = EXPENSE_CATEGORIES;
+  const kategoriPemasukan = INCOME_CATEGORIES;
 
   const kategoriAktif = editJenis === "pengeluaran" ? kategoriPengeluaran : kategoriPemasukan;
 
@@ -152,13 +134,28 @@ export default function Transactions({ transactions: propsTransactions, setTrans
     return Array.from(months).sort().reverse(); 
   }, [transactions]);
 
+  const normalizeIncomeCategory = (cat?: string): string => {
+    const raw = String(cat || '').trim().toLowerCase();
+    if (!raw || raw === 'gaji' || raw.includes('gaji') || raw.includes('upah') || raw.includes('salary')) {
+      return 'Gaji';
+    }
+    if (raw === 'usaha' || raw.includes('usaha') || raw.includes('investasi') || raw.includes('invest') || raw.includes('business')) {
+      return 'Usaha';
+    }
+    if (raw === 'bonus' || raw.includes('bonus') || raw.includes('thr') || raw.includes('pemberian') || raw.includes('hadiah') || raw.includes('lainnya') || raw.includes('other')) {
+      return 'Bonus';
+    }
+    return 'Bonus';
+  };
+
   const handleOpenEdit = (t: any) => {
     setTransaksiDiedit(t);
     setEditNominal(Number(t.nominal).toLocaleString('id-ID'));
     setEditCatatan(t.catatan || '');
-    setEditKategori(t.kategori || '');
+    const jenis = t.jenis || 'pengeluaran';
+    setEditJenis(jenis);
+    setEditKategori(jenis === 'pemasukan' ? normalizeIncomeCategory(t.kategori) : (t.kategori || 'Kebutuhan'));
     setEditTanggal(t.tanggal || getDeviceLocalDate());
-    setEditJenis(t.jenis || 'pengeluaran');
     setEditWalletId(t.wallet_id || '');
     setIsEditModalOpen(true);
     setMenuTerbuka(null);
@@ -181,7 +178,7 @@ export default function Transactions({ transactions: propsTransactions, setTrans
       tanggal: editTanggal,
       jenis: editJenis,
       wallet_id: editWalletId || null,
-      icon: kategoriAktif.find(k => k.id === editKategori)?.icon || "🧾"
+      icon: editKategori
     };
 
     const updated = transactions.map(t => t.id === transaksiDiedit.id ? updatedPayload : t);
@@ -304,6 +301,12 @@ export default function Transactions({ transactions: propsTransactions, setTrans
       if (!matchesJenis) return false;
     }
 
+    if (reqJenis === 'pemasukan') {
+      const normalizedTxCat = normalizeIncomeCategory(catLower).toLowerCase();
+      const targetNorm = targetCategory.toLowerCase().trim();
+      return normalizedTxCat === targetNorm || catLower === targetNorm || catLower.includes(targetNorm);
+    }
+
     return catLower === targetCategory.toLowerCase().trim() || catLower.includes(targetCategory.toLowerCase().trim());
   });
 
@@ -342,235 +345,141 @@ export default function Transactions({ transactions: propsTransactions, setTrans
     }
   };
 
-  const handleDownloadCSV = async () => {
+  const handleDownloadExcel = async () => {
     const debtsList = await getDebtsForExport();
     if (filteredTransactions.length === 0 && debtsList.length === 0) {
       toast.error(t("Tidak ada data untuk diunduh.", "No data available to download."));
       return;
     }
     const isId = language === 'id';
-    const csvRows: string[] = [];
+    const userName = localStorage.getItem('userName') || (isId ? 'Pengguna MOODUIT' : 'MOODUIT User');
+    const periodLabel = filterBulan === 'semua' ? (isId ? 'Semua Waktu' : 'All Time') : getMonthName(filterBulan);
+    const exportedAt = new Date().toLocaleString(isId ? 'id-ID' : 'en-US');
+    const netCash = totalPemasukan - totalPengeluaran;
 
-    csvRows.push(isId ? "=== LAPORAN TRANSAKSI MOODUIT ===" : "=== MOODUIT TRANSACTION REPORT ===");
-    csvRows.push(
-      [
-        isId ? "Tanggal" : "Date",
-        isId ? "Deskripsi" : "Description",
-        isId ? "Kategori" : "Category",
-        isId ? "Dompet" : "Wallet",
-        isId ? "Tipe" : "Type",
-        isId ? "Nominal (Rp)" : "Nominal (Rp)"
-      ].map(csvEscape).join(",")
-    );
+    const txRowsHtml = filteredTransactions.length > 0
+      ? filteredTransactions.map((tx, idx) => {
+          const isInc = tx.jenis === 'pemasukan';
+          const nom = Number(String(tx.nominal).replace(/\D/g, "")) || 0;
+          const walletObj = tx.wallet_id ? availableWallets.find(aw => String(aw.id) === String(tx.wallet_id)) : null;
+          const walletName = walletObj?.name || (isId ? 'Kas Umum' : 'General Cash');
+          const rowBg = idx % 2 === 1 ? '#F8FAFC' : '#FFFFFF';
+          const typeColor = isInc ? '#047857' : '#B91C1C';
+          return `
+            <tr style="background:${rowBg};">
+              <td style="border:1px solid #CBD5E1;padding:7px 8px;text-align:center;">${idx + 1}</td>
+              <td style="border:1px solid #CBD5E1;padding:7px 10px;white-space:nowrap;">${escapeHtml(formatTanggalIndo(tx.tanggal))}</td>
+              <td style="border:1px solid #CBD5E1;padding:7px 10px;">${escapeHtml(tx.catatan || tx.kategori || 'Transaksi')}</td>
+              <td style="border:1px solid #CBD5E1;padding:7px 10px;">${escapeHtml(tx.kategori || '-')}</td>
+              <td style="border:1px solid #CBD5E1;padding:7px 10px;">${escapeHtml(walletName)}</td>
+              <td style="border:1px solid #CBD5E1;padding:7px 10px;text-align:center;font-weight:700;color:${typeColor};">${isInc ? (isId ? 'Pemasukan' : 'Income') : (isId ? 'Pengeluaran' : 'Expense')}</td>
+              <td style="border:1px solid #CBD5E1;padding:7px 10px;text-align:right;font-weight:700;color:${typeColor};mso-number-format:'&quot;Rp &quot;#,##0';">${nom}</td>
+            </tr>
+          `;
+        }).join('')
+      : `<tr><td colspan="7" style="border:1px solid #CBD5E1;padding:14px;text-align:center;color:#64748B;">${isId ? 'Tidak ada transaksi pada periode ini.' : 'No transactions in this period.'}</td></tr>`;
 
-    filteredTransactions.forEach(tx => {
-      const deskripsi = tx.catatan || tx.kategori || "Transaksi";
-      const tipe = tx.jenis === 'pemasukan' ? (isId ? 'Pemasukan' : 'Income') : (isId ? 'Pengeluaran' : 'Expense');
-      const walletObj = tx.wallet_id ? availableWallets.find(aw => String(aw.id) === String(tx.wallet_id)) : null;
-      const walletName = walletObj?.name || (isId ? 'Kas Umum' : 'General Cash');
-      csvRows.push(
-        [
-          formatTanggalIndo(tx.tanggal),
-          deskripsi,
-          tx.kategori || "",
-          walletName,
-          tipe,
-          Number(String(tx.nominal).replace(/\D/g, "")) || 0
-        ].map(csvEscape).join(",")
-      );
-    });
+    const debtRowsHtml = debtsList.length > 0
+      ? `
+        <tr><td colspan="7" style="height:18px;border:none;"></td></tr>
+        <tr>
+          <td colspan="7" style="font-size:12pt;font-weight:800;color:#112F58;padding:6px 0;border:none;">
+            ${isId ? 'CATATAN UTANG / KEWAJIBAN' : 'DEBT / LIABILITY RECORDS'}
+          </td>
+        </tr>
+        <tr style="background:#112F58;color:#FFFFFF;font-weight:700;">
+          <th style="border:1px solid #112F58;padding:8px;color:#FFFFFF;">No</th>
+          <th colspan="2" style="border:1px solid #112F58;padding:8px;color:#FFFFFF;">${isId ? 'Nama / Pihak' : 'Name / Party'}</th>
+          <th style="border:1px solid #112F58;padding:8px;color:#FFFFFF;">${isId ? 'Total Awal' : 'Initial Total'}</th>
+          <th style="border:1px solid #112F58;padding:8px;color:#FFFFFF;">${isId ? 'Sisa Utang' : 'Remaining'}</th>
+          <th style="border:1px solid #112F58;padding:8px;color:#FFFFFF;">${isId ? 'Jatuh Tempo' : 'Due Date'}</th>
+          <th style="border:1px solid #112F58;padding:8px;color:#FFFFFF;">${isId ? 'Catatan' : 'Note'}</th>
+        </tr>
+        ${debtsList.map((d, idx) => `
+          <tr style="background:${idx % 2 === 1 ? '#F8FAFC' : '#FFFFFF'};">
+            <td style="border:1px solid #CBD5E1;padding:7px 8px;text-align:center;">${idx + 1}</td>
+            <td colspan="2" style="border:1px solid #CBD5E1;padding:7px 10px;">${escapeHtml(d.name)}</td>
+            <td style="border:1px solid #CBD5E1;padding:7px 10px;text-align:right;mso-number-format:'&quot;Rp &quot;#,##0';">${Number(d.total_amount) || 0}</td>
+            <td style="border:1px solid #CBD5E1;padding:7px 10px;text-align:right;color:#B91C1C;font-weight:700;mso-number-format:'&quot;Rp &quot;#,##0';">${Number(d.remaining_amount) || 0}</td>
+            <td style="border:1px solid #CBD5E1;padding:7px 10px;text-align:center;">${escapeHtml(d.due_date || '-')}</td>
+            <td style="border:1px solid #CBD5E1;padding:7px 10px;">${escapeHtml(d.note || '-')}</td>
+          </tr>
+        `).join('')}
+      `
+      : '';
 
-    csvRows.push("");
-    csvRows.push(csvEscape(isId ? `Total Pemasukan: ${totalPemasukan}` : `Total Income: ${totalPemasukan}`));
-    csvRows.push(csvEscape(isId ? `Total Pengeluaran: ${totalPengeluaran}` : `Total Expense: ${totalPengeluaran}`));
-    csvRows.push(csvEscape(isId ? `Selisih Periode: ${totalPemasukan - totalPengeluaran}` : `Net Period: ${totalPemasukan - totalPengeluaran}`));
+    const htmlExcel = `<!doctype html>
+<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
+<head>
+  <meta charset="utf-8" />
+  <!--[if gte mso 9]><xml><x:ExcelWorkbook><x:ExcelWorksheets><x:ExcelWorksheet><x:Name>Laporan MOODUIT</x:Name><x:WorksheetOptions><x:DisplayGridlines/></x:WorksheetOptions></x:ExcelWorksheet></x:ExcelWorksheets></x:ExcelWorkbook></xml><![endif]-->
+  <style>
+    body { font-family: Calibri, Arial, sans-serif; color: #0A192F; }
+    table { border-collapse: collapse; width: 100%; }
+  </style>
+</head>
+<body>
+  <table>
+    <colgroup>
+      <col style="width:48px;" />
+      <col style="width:120px;" />
+      <col style="width:240px;" />
+      <col style="width:130px;" />
+      <col style="width:140px;" />
+      <col style="width:110px;" />
+      <col style="width:140px;" />
+    </colgroup>
+    <tr>
+      <td colspan="7" style="background:#112F58;color:#FFFFFF;font-size:15pt;font-weight:800;padding:12px 14px;border:1px solid #112F58;">
+        MOODUIT — ${escapeHtml(isId ? 'LAPORAN KEUANGAN & TRANSAKSI' : 'FINANCIAL & TRANSACTION REPORT')}
+      </td>
+    </tr>
+    <tr>
+      <td colspan="7" style="background:#F1F5F9;color:#334155;font-size:10pt;padding:8px 14px;border:1px solid #CBD5E1;">
+        <strong>${escapeHtml(isId ? 'Pengguna' : 'User')}:</strong> ${escapeHtml(userName)} &nbsp;|&nbsp;
+        <strong>${escapeHtml(isId ? 'Periode' : 'Period')}:</strong> ${escapeHtml(periodLabel)} &nbsp;|&nbsp;
+        <strong>${escapeHtml(isId ? 'Diekspor' : 'Exported')}:</strong> ${escapeHtml(exportedAt)}
+      </td>
+    </tr>
+    <tr><td colspan="7" style="height:10px;border:none;"></td></tr>
+    <tr style="background:#112F58;color:#FFFFFF;font-weight:700;">
+      <th style="border:1px solid #112F58;padding:9px 8px;color:#FFFFFF;text-align:center;">No</th>
+      <th style="border:1px solid #112F58;padding:9px 10px;color:#FFFFFF;text-align:left;">${isId ? 'Tanggal' : 'Date'}</th>
+      <th style="border:1px solid #112F58;padding:9px 10px;color:#FFFFFF;text-align:left;">${isId ? 'Keterangan' : 'Description'}</th>
+      <th style="border:1px solid #112F58;padding:9px 10px;color:#FFFFFF;text-align:left;">${isId ? 'Kategori' : 'Category'}</th>
+      <th style="border:1px solid #112F58;padding:9px 10px;color:#FFFFFF;text-align:left;">${isId ? 'Sumber/Tujuan' : 'Source/Destination'}</th>
+      <th style="border:1px solid #112F58;padding:9px 10px;color:#FFFFFF;text-align:center;">${isId ? 'Jenis' : 'Type'}</th>
+      <th style="border:1px solid #112F58;padding:9px 10px;color:#FFFFFF;text-align:right;">${isId ? 'Nominal' : 'Amount'}</th>
+    </tr>
+    ${txRowsHtml}
+    <tr><td colspan="7" style="height:10px;border:none;"></td></tr>
+    <tr style="background:#ECFDF5;">
+      <td colspan="6" style="border:1px solid #CBD5E1;padding:8px 10px;text-align:right;font-weight:700;color:#047857;">${isId ? 'Total Pemasukan' : 'Total Income'}</td>
+      <td style="border:1px solid #CBD5E1;padding:8px 10px;text-align:right;font-weight:800;color:#047857;mso-number-format:'&quot;Rp &quot;#,##0';">${totalPemasukan}</td>
+    </tr>
+    <tr style="background:#FEF2F2;">
+      <td colspan="6" style="border:1px solid #CBD5E1;padding:8px 10px;text-align:right;font-weight:700;color:#B91C1C;">${isId ? 'Total Pengeluaran' : 'Total Expense'}</td>
+      <td style="border:1px solid #CBD5E1;padding:8px 10px;text-align:right;font-weight:800;color:#B91C1C;mso-number-format:'&quot;Rp &quot;#,##0';">${totalPengeluaran}</td>
+    </tr>
+    <tr style="background:#112F58;color:#FFFFFF;">
+      <td colspan="6" style="border:1px solid #112F58;padding:9px 10px;text-align:right;font-weight:800;color:#FFFFFF;">${isId ? 'Selisih Kas' : 'Net Cash Flow'}</td>
+      <td style="border:1px solid #112F58;padding:9px 10px;text-align:right;font-weight:800;color:#FFFFFF;mso-number-format:'&quot;Rp &quot;#,##0';">${netCash}</td>
+    </tr>
+    ${debtRowsHtml}
+  </table>
+</body>
+</html>`;
 
-    csvRows.push("");
-    csvRows.push(isId ? "=== CATATAN UTANG / KEWAJIBAN ===" : "=== DEBT / LIABILITY RECORDS ===");
-    csvRows.push(
-      [
-        isId ? "Nama Utang / Pihak" : "Debt Name",
-        isId ? "Total Awal (Rp)" : "Initial Total (Rp)",
-        isId ? "Sisa Utang (Rp)" : "Remaining (Rp)",
-        isId ? "Jatuh Tempo" : "Due Date",
-        isId ? "Catatan" : "Note"
-      ].map(csvEscape).join(",")
-    );
-
-    let totalSisa = 0;
-    debtsList.forEach(d => {
-      const rem = Number(d.remaining_amount) || 0;
-      totalSisa += rem;
-      csvRows.push(
-        [
-          d.name,
-          Number(d.total_amount) || 0,
-          rem,
-          d.due_date || '-',
-          d.note || '-'
-        ].map(csvEscape).join(",")
-      );
-    });
-    csvRows.push(csvEscape(isId ? `Total Sisa Utang: ${totalSisa}` : `Total Remaining Debt: ${totalSisa}`));
-
-    const blob = new Blob(["\uFEFF" + csvRows.join("\n")], { type: 'text/csv;charset=utf-8;' });
+    const blob = new Blob(["\uFEFF" + htmlExcel], { type: 'application/vnd.ms-excel;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.setAttribute("href", url);
-    link.setAttribute("download", `mooduit-buku-kas-${filterBulan}.csv`);
+    link.setAttribute("download", `mooduit-laporan-${filterBulan}.xls`);
     document.body.appendChild(link);
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    toast.success(t("Laporan CSV berhasil diunduh.", "CSV report downloaded."));
-  };
-
-  const handlePrintReport = async () => {
-    const debtsList = await getDebtsForExport();
-    if (filteredTransactions.length === 0 && debtsList.length === 0) {
-      toast.error(t("Tidak ada data untuk dicetak.", "No data available to print."));
-      return;
-    }
-    const isId = language === 'id';
-    const userName = localStorage.getItem('userName') || 'Pengguna MOODUIT';
-    const periodLabel = getMonthName(filterBulan);
-    const printedAt = new Date().toLocaleString(isId ? 'id-ID' : 'en-US');
-    const totalSisaUtang = debtsList.reduce((acc, d) => acc + (Number(d.remaining_amount) || 0), 0);
-
-    const txRowsHtml = filteredTransactions.length > 0
-      ? filteredTransactions.map(tx => {
-          const isInc = tx.jenis === 'pemasukan';
-          const nom = Number(String(tx.nominal).replace(/\D/g, "")) || 0;
-          const walletObj = tx.wallet_id ? availableWallets.find(aw => String(aw.id) === String(tx.wallet_id)) : null;
-          return `
-            <tr>
-              <td>${escapeHtml(formatTanggalIndo(tx.tanggal))}</td>
-              <td>${escapeHtml(tx.catatan || tx.kategori || 'Transaksi')}</td>
-              <td>${escapeHtml(tx.kategori || '-')}</td>
-              <td>${escapeHtml(walletObj?.name || (isId ? 'Kas Umum' : 'General Cash'))}</td>
-              <td class="${isInc ? 'inc' : 'exp'}">${isInc ? (isId ? 'Masuk' : 'Income') : (isId ? 'Keluar' : 'Expense')}</td>
-              <td class="num ${isInc ? 'inc' : 'exp'}">${isInc ? '+' : '-'}${escapeHtml(totalFormat(nom))}</td>
-            </tr>
-          `;
-        }).join('')
-      : `<tr><td colspan="6" style="text-align:center;color:#64748b;padding:16px;">${isId ? 'Tidak ada transaksi pada periode ini.' : 'No transactions in this period.'}</td></tr>`;
-
-    const debtRowsHtml = debtsList.length > 0
-      ? debtsList.map(d => `
-          <tr>
-            <td>${escapeHtml(d.name)}</td>
-            <td class="num">${escapeHtml(totalFormat(Number(d.total_amount) || 0))}</td>
-            <td class="num exp">${escapeHtml(totalFormat(Number(d.remaining_amount) || 0))}</td>
-            <td>${escapeHtml(d.due_date || '-')}</td>
-            <td>${escapeHtml(d.note || '-')}</td>
-          </tr>
-        `).join('')
-      : `<tr><td colspan="5" style="text-align:center;color:#64748b;padding:16px;">${isId ? 'Tidak ada catatan utang aktif.' : 'No active debt records.'}</td></tr>`;
-
-    const html = `<!doctype html>
-<html lang="${isId ? 'id' : 'en'}">
-<head>
-  <meta charset="utf-8" />
-  <title>MOODUIT - ${escapeHtml(isId ? 'Buku Kas & Utang' : 'Cash Ledger & Debts')}</title>
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #0A192F; margin: 28px; font-size: 12px; }
-    .header { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #112F58; padding-bottom: 12px; margin-bottom: 18px; }
-    .brand { font-size: 20px; font-weight: 800; color: #112F58; letter-spacing: 0.04em; }
-    .meta { text-align: right; color: #334155; font-size: 11px; line-height: 1.5; }
-    .summary { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 20px; }
-    .box { border: 1px solid #cbd5e1; border-radius: 10px; padding: 10px 12px; background: #f8fafc; }
-    .box-label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.04em; color: #475569; font-weight: 700; }
-    .box-val { font-size: 14px; font-weight: 800; margin-top: 4px; }
-    h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; color: #112F58; margin: 18px 0 8px; }
-    table { width: 100%; border-collapse: collapse; margin-bottom: 16px; }
-    th, td { border: 1px solid #cbd5e1; padding: 7px 9px; text-align: left; }
-    th { background: #112F58; color: #fff; font-size: 11px; }
-    .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-    .inc { color: #047857; font-weight: 700; }
-    .exp { color: #be123c; font-weight: 700; }
-    .footer { margin-top: 24px; font-size: 10px; color: #64748b; text-align: center; border-top: 1px solid #e2e8f0; padding-top: 10px; }
-    @media print { body { margin: 12mm; } }
-  </style>
-</head>
-<body>
-  <div class="header">
-    <div>
-      <div class="brand">MOODUIT</div>
-      <div style="font-weight:700;color:#334155;margin-top:2px;">${escapeHtml(isId ? 'Laporan Buku Kas & Catatan Utang' : 'Cash Ledger & Debt Report')}</div>
-    </div>
-    <div class="meta">
-      <div><strong>${escapeHtml(userName)}</strong></div>
-      <div>${escapeHtml(isId ? 'Periode' : 'Period')}: ${escapeHtml(periodLabel)}</div>
-      <div>${escapeHtml(isId ? 'Dicetak' : 'Printed')}: ${escapeHtml(printedAt)}</div>
-    </div>
-  </div>
-  <div class="summary">
-    <div class="box"><div class="box-label">${isId ? 'Pemasukan' : 'Income'}</div><div class="box-val inc">${escapeHtml(totalFormat(totalPemasukan))}</div></div>
-    <div class="box"><div class="box-label">${isId ? 'Pengeluaran' : 'Expense'}</div><div class="box-val exp">${escapeHtml(totalFormat(totalPengeluaran))}</div></div>
-    <div class="box"><div class="box-label">${isId ? 'Selisih Bersih' : 'Net Flow'}</div><div class="box-val">${escapeHtml(totalFormat(totalPemasukan - totalPengeluaran))}</div></div>
-    <div class="box"><div class="box-label">${isId ? 'Sisa Utang' : 'Remaining Debt'}</div><div class="box-val exp">${escapeHtml(totalFormat(totalSisaUtang))}</div></div>
-  </div>
-  <h2>${isId ? 'Rincian Transaksi' : 'Transaction Details'}</h2>
-  <table>
-    <thead>
-      <tr>
-        <th>${isId ? 'Tanggal' : 'Date'}</th>
-        <th>${isId ? 'Deskripsi' : 'Description'}</th>
-        <th>${isId ? 'Kategori' : 'Category'}</th>
-        <th>${isId ? 'Dompet' : 'Wallet'}</th>
-        <th>${isId ? 'Tipe' : 'Type'}</th>
-        <th class="num">${isId ? 'Nominal' : 'Amount'}</th>
-      </tr>
-    </thead>
-    <tbody>${txRowsHtml}</tbody>
-  </table>
-  <h2>${isId ? 'Catatan Utang / Kewajiban' : 'Debt / Liability Records'}</h2>
-  <table>
-    <thead>
-      <tr>
-        <th>${isId ? 'Nama / Pihak' : 'Name / Party'}</th>
-        <th class="num">${isId ? 'Total Awal' : 'Initial Total'}</th>
-        <th class="num">${isId ? 'Sisa Utang' : 'Remaining'}</th>
-        <th>${isId ? 'Jatuh Tempo' : 'Due Date'}</th>
-        <th>${isId ? 'Catatan' : 'Note'}</th>
-      </tr>
-    </thead>
-    <tbody>${debtRowsHtml}</tbody>
-  </table>
-  <div class="footer">MOODUIT • ${escapeHtml(isId ? 'Dicetak otomatis dari aplikasi' : 'Generated from MOODUIT')}</div>
-</body>
-</html>`;
-
-    const existing = document.getElementById('mooduit-print-iframe');
-    if (existing) existing.remove();
-
-    const iframe = document.createElement('iframe');
-    iframe.id = 'mooduit-print-iframe';
-    iframe.style.position = 'fixed';
-    iframe.style.right = '0';
-    iframe.style.bottom = '0';
-    iframe.style.width = '0';
-    iframe.style.height = '0';
-    iframe.style.border = '0';
-    document.body.appendChild(iframe);
-
-    const doc = iframe.contentDocument || iframe.contentWindow?.document;
-    if (!doc) {
-      iframe.remove();
-      toast.error(t("Gagal menyiapkan tampilan cetak.", "Failed to prepare print preview."));
-      return;
-    }
-    doc.open();
-    doc.write(html);
-    doc.close();
-    setTimeout(() => {
-      try {
-        iframe.contentWindow?.focus();
-        iframe.contentWindow?.print();
-      } finally {
-        setTimeout(() => iframe.remove(), 2000);
-      }
-    }, 250);
+    toast.success(t("Laporan Excel berhasil diunduh.", "Excel report downloaded."));
   };
 
   return (
@@ -580,8 +489,6 @@ export default function Transactions({ transactions: propsTransactions, setTrans
           .riwayat-kunci-mati { width: 100% !important; max-width: 100vw !important; overflow-x: hidden !important; box-sizing: border-box !important; }
           @media (max-width: 768px) {
             .riwayat-teks-wrap { white-space: normal !important; word-wrap: break-word !important; width: 100% !important; display: block !important; }
-            .riwayat-search-container { flex-direction: column !important; width: 100% !important; }
-            .riwayat-search-container > * { width: 100% !important; }
           }
         `}
       </style>
@@ -593,29 +500,29 @@ export default function Transactions({ transactions: propsTransactions, setTrans
         </div>
       </div>
 
-      <div className="d-flex flex-column flex-sm-row gap-3 mb-2 riwayat-search-container">
-        
-        <div className="position-relative flex-grow-1">
-          <span className="position-absolute translate-middle-y text-[#334155] dark:text-[#CBD5E1]" style={{ top: '50%', left: '16px' }}>
-            <Search size={18} className="text-[#334155] dark:text-[#CBD5E1]" />
+      <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5 w-full mb-2">
+        <div className="relative flex-1 min-w-[200px]">
+          <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-[#334155] dark:text-[#CBD5E1] flex items-center">
+            <Search size={18} />
           </span>
           <input 
             type="text" 
             placeholder={t('Cari transaksi...', 'Search transactions...')}
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            className="w-full bg-white dark:bg-[#0F172A] text-[#0A192F] dark:text-white border border-[#CBD5E1] dark:border-slate-600 rounded-xl py-3 px-12 focus:border-[#112F58] dark:focus:border-sky-400 focus:outline-none transition-all placeholder-[#334155] dark:placeholder-[#CBD5E1] text-sm font-semibold shadow-sm"
+            className="w-full h-12 bg-white dark:bg-slate-800 text-[#0A192F] dark:text-white border border-slate-200 dark:border-slate-700 rounded-2xl pl-11 pr-4 focus:border-[#112F58] dark:focus:border-[#B9AB8C] focus:outline-none transition-all placeholder-[#64748B] dark:placeholder-slate-400 text-sm font-semibold shadow-sm"
           />
         </div>
         
-        <div className="history-filter-actions grid grid-cols-2 sm:flex sm:flex-wrap gap-2.5 w-full relative">
-          <div className="relative w-full sm:w-auto">
+        <div className="flex items-center gap-2.5 w-full sm:w-auto shrink-0 relative">
+          <div className="relative flex-1 sm:flex-none">
             <button
               type="button"
               onClick={() => setIsMonthDropdownOpen(!isMonthDropdownOpen)}
-              className="w-full sm:w-auto h-10 px-3.5 rounded-xl flex items-center justify-center gap-1.5 text-xs font-semibold whitespace-nowrap bg-white dark:bg-slate-800 text-[#112F58] dark:text-slate-100 border border-slate-200 dark:border-slate-700 shadow-sm cursor-pointer outline-none transition-colors hover:bg-slate-50 dark:hover:bg-slate-700"
+              className="w-full sm:w-auto h-12 px-5 rounded-2xl shrink-0 inline-flex items-center justify-center gap-2 text-sm font-semibold whitespace-nowrap bg-white dark:bg-slate-800 text-[#112F58] dark:text-slate-100 border border-slate-200 dark:border-slate-700 shadow-sm cursor-pointer outline-none transition-colors hover:border-[#112F58] hover:bg-slate-50 dark:hover:bg-slate-700"
+              style={{ borderRadius: '16px' }}
             >
-              <Calendar size={15} className="shrink-0 text-[#112F58] dark:text-slate-200" />
+              <Calendar size={16} className="shrink-0 text-[#112F58] dark:text-slate-200" />
               <span className="truncate">{getMonthName(filterBulan)}</span>
             </button>
 
@@ -661,29 +568,12 @@ export default function Transactions({ transactions: propsTransactions, setTrans
               }
               setIsFilterModalOpen(true); 
             }}
-            className="w-full sm:w-auto h-10 px-3.5 rounded-xl flex items-center justify-center gap-1.5 text-xs font-semibold whitespace-nowrap bg-white dark:bg-slate-800 text-[#112F58] dark:text-slate-100 border border-slate-200 dark:border-slate-700 shadow-sm cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors"
+            className="flex-1 sm:flex-none h-12 px-5 rounded-2xl shrink-0 inline-flex items-center justify-center gap-2 text-sm font-semibold whitespace-nowrap bg-white dark:bg-slate-800 text-[#112F58] dark:text-slate-100 border border-slate-200 dark:border-slate-700 shadow-sm cursor-pointer transition-colors hover:border-[#112F58] hover:bg-slate-50 dark:hover:bg-slate-700"
+            style={{ borderRadius: '16px' }}
           >
-            <Filter size={15} className="shrink-0 text-[#112F58] dark:text-slate-200" />
+            <Filter size={16} className="shrink-0 text-[#112F58] dark:text-slate-200" />
             <span>{t('Filter', 'Filter')}</span>
             {filterJenis !== 'semua' && <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse ml-0.5 shrink-0"></span>}
-          </button>
-
-          <button
-            type="button"
-            onClick={handleDownloadCSV}
-            className="w-full sm:w-auto h-10 px-3.5 rounded-xl flex items-center justify-center gap-1.5 text-xs font-semibold whitespace-nowrap bg-white dark:bg-slate-800 text-[#112F58] dark:text-slate-100 border border-slate-200 dark:border-slate-700 shadow-sm cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors"
-          >
-            <Download size={15} className="shrink-0 text-[#112F58] dark:text-slate-200" />
-            <span>{t('Ekspor CSV', 'Export CSV')}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handlePrintReport}
-            className="w-full sm:w-auto h-10 px-3.5 rounded-xl flex items-center justify-center gap-1.5 text-xs font-semibold whitespace-nowrap bg-[#112F58] hover:bg-[#0c2240] dark:bg-[#B9AB8C] dark:hover:bg-[#a69878] text-white dark:text-[#0A192F] border-0 shadow-sm cursor-pointer transition-colors"
-          >
-            <Printer size={15} className="shrink-0" />
-            <span>{t('Cetak / PDF', 'Print / PDF')}</span>
           </button>
         </div>
       </div>
@@ -716,28 +606,34 @@ export default function Transactions({ transactions: propsTransactions, setTrans
                 <motion.div 
                   key={tx.id} 
                   onClick={() => platformNativeEditFunction(tx)}
-                  className="w-full bg-white dark:bg-slate-800 !rounded-[16px] p-4 shadow-sm border border-[#CBD5E1] dark:border-slate-700 flex flex-row items-center justify-between gap-2 sm:gap-3 box-border hover:bg-slate-50 dark:hover:bg-slate-700/60 transition-all duration-300 cursor-pointer group"
+                  className="w-full bg-white dark:bg-slate-800 rounded-2xl p-4 shadow-sm border border-[#CBD5E1] dark:border-slate-700 flex items-center justify-between gap-3.5 box-border hover:bg-slate-50 dark:hover:bg-slate-700/60 transition-all duration-200 cursor-pointer group"
                   initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(i * 0.05, 0.2) }}
                 >
-                  <div className="transaction-card-main flex-1 min-w-0 pointer-events-none">
-                    <div className="transaction-card-copy min-w-0">
-                      <h4 className="transaction-card-title font-bold text-[#0A192F] dark:text-white m-0 transition-colors">{(tx.catatan || tx.kategori)}</h4>
-                      <p className="transaction-card-meta text-[#334155] dark:text-[#CBD5E1] font-medium mt-0.5 mb-0">
-                        {formatTanggalIndo(tx.tanggal)} • {tx.kategori}
-                        {(() => {
-                          const w = tx.wallet_id ? availableWallets.find(aw => String(aw.id) === String(tx.wallet_id)) : null;
-                          return w ? ` • ${w.name}` : '';
-                        })()}
-                      </p>
-                    </div>
-                    <div className="transaction-card-value flex shrink-0">
-                      <span className={`transaction-card-amount font-bold ${isPemasukan ? 'text-[#047857] dark:text-[#34D399]' : 'text-[#B91C1C] dark:text-[#F87171]'}`}>
-                        {isPemasukan ? '+' : '-'}Rp{Number(tx.nominal || 0).toLocaleString('id-ID')}
-                      </span>
-                      <span className={`transaction-card-badge text-[9px] font-bold px-2 py-0.5 rounded-full ${isPemasukan ? 'bg-emerald-100 dark:bg-emerald-950/60 text-[#047857] dark:text-[#34D399]' : 'bg-red-100 dark:bg-red-950/60 text-[#B91C1C] dark:text-[#F87171]'}`}>
-                        {isPemasukan ? t('PEMASUKAN', 'INCOME') : t('PENGELUARAN', 'EXPENSE')}
-                      </span>
-                    </div>
+                  <div className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-slate-700/80 flex items-center justify-center shrink-0 pointer-events-none">
+                    <CategoryIcon
+                      category={tx.kategori}
+                      type={tx.jenis}
+                      strokeWidth={1.75}
+                      className="w-5 h-5 text-[#112F58] dark:text-slate-200"
+                    />
+                  </div>
+                  <div className="flex-1 min-w-0 pointer-events-none">
+                    <h4 className="font-bold text-sm text-[#0A192F] dark:text-white m-0 truncate transition-colors">{(tx.catatan || tx.kategori)}</h4>
+                    <p className="text-xs text-[#334155] dark:text-[#CBD5E1] font-medium mt-0.5 mb-0 truncate">
+                      {formatTanggalIndo(tx.tanggal)} • {tx.kategori}
+                      {(() => {
+                        const w = tx.wallet_id ? availableWallets.find(aw => String(aw.id) === String(tx.wallet_id)) : null;
+                        return w ? ` • ${w.name}` : '';
+                      })()}
+                    </p>
+                  </div>
+                  <div className="flex flex-col items-end gap-1 text-right shrink-0 pointer-events-none">
+                    <span className={`text-sm font-bold tabular-nums whitespace-nowrap ${isPemasukan ? 'text-[#047857] dark:text-[#34D399]' : 'text-[#B91C1C] dark:text-[#F87171]'}`}>
+                      {isPemasukan ? '+' : '-'}Rp{Number(tx.nominal || 0).toLocaleString('id-ID')}
+                    </span>
+                    <span className={`text-[9px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap leading-tight ${isPemasukan ? 'bg-emerald-100 dark:bg-emerald-950/60 text-[#047857] dark:text-[#34D399]' : 'bg-red-100 dark:bg-red-950/60 text-[#B91C1C] dark:text-[#F87171]'}`}>
+                      {isPemasukan ? t('PEMASUKAN', 'INCOME') : t('PENGELUARAN', 'EXPENSE')}
+                    </span>
                   </div>
                   <button
                     type="button"
@@ -745,7 +641,7 @@ export default function Transactions({ transactions: propsTransactions, setTrans
                       e.stopPropagation();
                       platformNativeDeleteFunction(tx.id, e);
                     }}
-                    className="shrink-0 text-slate-400 hover:text-red-600 dark:text-slate-400 dark:hover:text-red-400 p-1.5 rounded-lg transition-colors border-0 bg-transparent flex items-center justify-center cursor-pointer pointer-events-auto"
+                    className="p-2 rounded-full text-slate-400 hover:bg-red-50 hover:text-red-600 dark:text-slate-400 dark:hover:bg-red-950/50 dark:hover:text-red-400 transition-colors border-0 bg-transparent flex items-center justify-center cursor-pointer pointer-events-auto shrink-0"
                     title={t('Hapus Transaksi', 'Delete Transaction')}
                     aria-label={t('Hapus Transaksi', 'Delete Transaction')}
                   >
@@ -758,23 +654,27 @@ export default function Transactions({ transactions: propsTransactions, setTrans
         </div>
       </div>
 
-      <div className="bg-[#112F58] text-white p-4.5 sm:p-5 rounded-3xl flex flex-col justify-between gap-3.5 shadow-lg border-0 mb-4">
-        <div>
-          <h6 className="mb-1 text-[#CBD5E1] text-xs font-bold tracking-wider uppercase">
+      <div className="bg-[#112F58] text-white rounded-2xl p-5 flex flex-col md:flex-row md:items-center md:justify-between gap-4 shadow-lg border-0 mb-4">
+        <div className="min-w-0">
+          <h6 className="mb-2 text-[#CBD5E1] text-[11px] font-bold tracking-wider uppercase">
             {filterBulan === 'semua' ? t('TOTAL KAS SEMUA WAKTU', 'TOTAL CASH ALL TIME') : `${t('TOTAL KAS', 'TOTAL CASH')} ${getMonthName(filterBulan).toUpperCase()}`}
           </h6>
-          <div className="grid grid-cols-2 gap-4 w-full mt-2">
+          <div className="flex flex-wrap items-center gap-6">
             <div>
-              <span className="text-[10px] md:text-xs text-[#CBD5E1] font-semibold truncate uppercase tracking-wider block leading-none">{t('PENGELUARAN', 'EXPENSES')}</span>
-              <span className="text-sm font-bold text-white truncate block mt-1">{totalFormat(totalPengeluaran)}</span>
+              <span className="text-[10px] text-[#CBD5E1] font-semibold uppercase tracking-wider block leading-none">{t('PENGELUARAN', 'EXPENSES')}</span>
+              <span className="text-base font-bold tabular-nums text-white block mt-1">{totalFormat(totalPengeluaran)}</span>
             </div>
             <div>
-              <span className="text-[10px] md:text-xs text-[#CBD5E1] font-semibold truncate uppercase tracking-wider block leading-none">{t('PEMASUKAN', 'INCOME')}</span>
-              <span className="text-sm font-bold text-white truncate block mt-1">{totalFormat(totalPemasukan)}</span>
+              <span className="text-[10px] text-[#CBD5E1] font-semibold uppercase tracking-wider block leading-none">{t('PEMASUKAN', 'INCOME')}</span>
+              <span className="text-base font-bold tabular-nums text-white block mt-1">{totalFormat(totalPemasukan)}</span>
             </div>
           </div>
         </div>
-        <button onClick={handleDownloadCSV} className="w-full mt-4 flex items-center justify-center gap-2 px-5 py-2.5 bg-white/15 hover:bg-white/25 text-white font-bold rounded-xl transition-all shadow-sm border border-white/25 cursor-pointer">
+        <button
+          type="button"
+          onClick={handleDownloadExcel}
+          className="bg-[#B9AB8C] hover:bg-[#a89979] text-[#0A192F] font-semibold text-sm px-5 py-3 rounded-xl inline-flex items-center justify-center gap-2 shrink-0 transition-colors border-0 cursor-pointer shadow-sm"
+        >
           <Download size={16} /> {t('Download Laporan', 'Download Report')}
         </button>
       </div>
@@ -818,7 +718,7 @@ export default function Transactions({ transactions: propsTransactions, setTrans
                       type="button"
                       onClick={() => {
                         setEditJenis("pengeluaran");
-                        setEditKategori("Kebutuhan Pokok");
+                        setEditKategori("Kebutuhan");
                       }}
                       className={`flex-1 py-3 sm:py-3.5 text-xs sm:text-sm font-bold transition-all duration-200 border-0 cursor-pointer rounded-l-xl rounded-r-none border-r border-[#CBD5E1] dark:border-slate-700 ${
                         editJenis === "pengeluaran" 
@@ -832,7 +732,7 @@ export default function Transactions({ transactions: propsTransactions, setTrans
                       type="button"
                       onClick={() => {
                         setEditJenis("pemasukan");
-                        setEditKategori("Gaji & Upah");
+                        setEditKategori("Gaji");
                       }}
                       className={`flex-1 py-3 sm:py-3.5 text-xs sm:text-sm font-bold transition-all duration-200 border-0 cursor-pointer rounded-r-xl rounded-l-none ${
                         editJenis === "pemasukan" 
@@ -880,15 +780,24 @@ export default function Transactions({ transactions: propsTransactions, setTrans
                         key={kat.id}
                         type="button"
                         onClick={() => setEditKategori(kat.id)}
-                        className={`flex flex-col items-center justify-center gap-1 sm:gap-2 p-2.5 sm:p-3.5 rounded-xl border transition-all duration-200 cursor-pointer group ${
+                        className={`flex flex-col items-center justify-center gap-1 sm:gap-2 p-2.5 sm:p-3.5 rounded-xl border-2 transition-all duration-150 cursor-pointer group ${
                           editKategori === kat.id 
                             ? "bg-[#112F58] border-[#112F58] text-white shadow-md" 
-                            : "bg-white dark:bg-slate-800 border-[#CBD5E1] dark:border-slate-600 text-[#0A192F] dark:text-white hover:bg-blue-50 hover:border-blue-400 hover:text-[#0A192F] dark:hover:bg-slate-700 dark:hover:border-sky-400 dark:hover:text-white"
+                            : "bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-[#0A192F] dark:text-white hover:!border-[#112F58] hover:bg-[#112F58]/5 dark:hover:!border-[#B9AB8C] dark:hover:bg-[#B9AB8C]/10"
                         }`}
                       >
-                        <span className="text-xl sm:text-2xl drop-shadow-sm">{kat.icon}</span>
+                        <CategoryIcon
+                          category={kat.id}
+                          type={editJenis}
+                          strokeWidth={1.75}
+                          className={`w-5 h-5 shrink-0 transition-colors ${
+                            editKategori === kat.id
+                              ? 'text-white'
+                              : 'text-[#112F58] dark:text-slate-200 group-hover:text-[#112F58] dark:group-hover:text-[#B9AB8C]'
+                          }`}
+                        />
                         <span className={`text-[9px] sm:text-[10px] text-center font-extrabold leading-tight break-words uppercase transition-colors ${
-                          editKategori === kat.id ? 'text-white' : 'text-[#334155] dark:text-[#CBD5E1] group-hover:text-[#0A192F] dark:group-hover:text-white'
+                          editKategori === kat.id ? 'text-white' : 'text-[#334155] dark:text-[#CBD5E1] group-hover:text-[#112F58] dark:group-hover:text-white'
                         }`}>
                           {kat.id}
                         </span>
@@ -1127,15 +1036,24 @@ export default function Transactions({ transactions: propsTransactions, setTrans
                         <button 
                           key={cat.id} 
                           onClick={() => setTempFilter(filterTab === 'pengeluaran' ? `exp:${cat.id}` : `inc:${cat.id}`)} 
-                          className={`flex flex-col items-center justify-center gap-1 sm:gap-2 p-2.5 sm:p-3.5 rounded-xl border transition-all duration-200 cursor-pointer group ${
+                          className={`flex flex-col items-center justify-center gap-1 sm:gap-2 p-2.5 sm:p-3.5 rounded-xl border transition-all duration-150 cursor-pointer group ${
                             isActive 
                               ? 'bg-[#112F58] border-[#112F58] text-white shadow-md scale-[1.02]' 
-                              : 'bg-white dark:bg-slate-800 border-[#CBD5E1] dark:border-slate-600 text-[#0A192F] dark:text-white hover:bg-blue-50 hover:border-blue-400 hover:text-[#0A192F] dark:hover:bg-slate-700 dark:hover:border-sky-400 dark:hover:text-white'
+                              : 'bg-white dark:bg-slate-800 border-[#CBD5E1] dark:border-slate-600 text-[#0A192F] dark:text-white hover:border-[#112F58] hover:bg-[#112F58]/5 dark:hover:border-[#B9AB8C] dark:hover:bg-[#B9AB8C]/10'
                           }`}
                         >
-                          <span className="text-xl sm:text-2xl drop-shadow-sm">{cat.icon}</span>
+                          <CategoryIcon
+                            category={cat.id}
+                            type={filterTab}
+                            strokeWidth={1.75}
+                            className={`w-5 h-5 shrink-0 transition-colors ${
+                              isActive
+                                ? 'text-white'
+                                : 'text-[#112F58] dark:text-slate-200 group-hover:text-[#112F58] dark:group-hover:text-[#B9AB8C]'
+                            }`}
+                          />
                           <span className={`text-[9px] sm:text-[10px] text-center font-extrabold leading-tight break-words uppercase transition-colors ${
-                            isActive ? 'text-white' : 'text-[#334155] dark:text-[#CBD5E1] group-hover:text-[#0A192F] dark:group-hover:text-white'
+                            isActive ? 'text-white' : 'text-[#334155] dark:text-[#CBD5E1] group-hover:text-[#112F58] dark:group-hover:text-white'
                           }`}>
                             {cat.id}
                           </span>

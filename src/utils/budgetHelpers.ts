@@ -1,8 +1,10 @@
 import { MonthlyResetSettings, filterTransactionsByCycle } from './monthlyCycle';
 
 export const NEEDS_CATEGORIES = [
+  'Kebutuhan',
   'Kebutuhan Pokok',
   'Transportasi',
+  'Makan & Minum',
   'Kesehatan',
   'Pendidikan',
   'Tagihan',

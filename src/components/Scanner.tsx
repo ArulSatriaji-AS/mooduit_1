@@ -1,20 +1,23 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Camera, Image as ImageIcon, Check, X, Loader2, Save, AlertCircle, RefreshCw, Sparkles } from 'lucide-react';
+import { Camera, Image as ImageIcon, Check, X, Loader2, Save, AlertCircle, RefreshCw, Sparkles, Lock, Keyboard } from 'lucide-react';
 import { insertTransaction } from '../utils/api';
 import { getDeviceLocalDate } from '../utils/monthlyCycle';
 import { Wallet, fetchWalletsData, matchWalletBySource, dispatchWalletsUpdated } from '../utils/wallets';
 import { callGeminiHybrid } from '../utils/geminiClient';
 import { toast } from 'react-hot-toast';
+import { EXPENSE_CATEGORIES } from './CategoryIcon';
 
 interface ScannerProps {
   onNavigate: (page: string, data?: any) => void;
   transactions?: any[];
   setTransactions?: React.Dispatch<React.SetStateAction<any[]>>;
   wallets?: Wallet[];
+  isLoggedIn?: boolean;
+  onRequestAuth?: () => void;
 }
 
-export default function Scanner({ onNavigate, transactions, setTransactions, wallets: propWallets }: ScannerProps) {
+export default function Scanner({ onNavigate, transactions, setTransactions, wallets: propWallets, isLoggedIn = true, onRequestAuth }: ScannerProps) {
   const [step, setStep] = useState<'capture' | 'loading' | 'result'>('capture');
   const [kameraError, setKameraError] = useState(false);
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('environment');
@@ -49,7 +52,7 @@ export default function Scanner({ onNavigate, transactions, setTransactions, wal
     kategori: 'Lainnya',
     nama: '',
     uangBayar: 0,
-    icon: '🧾',
+    icon: 'Lainnya',
     walletId: '',
     paymentSource: '',
     items: []
@@ -59,17 +62,7 @@ export default function Scanner({ onNavigate, transactions, setTransactions, wal
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [isCameraActive, setIsCameraActive] = useState(false);
 
-  const daftarKategori = [
-    { id: "Kebutuhan Pokok", icon: "🛒" },
-    { id: "Transportasi", icon: "🚗" },
-    { id: "Hiburan", icon: "🎬" },
-    { id: "Makan & Minum", icon: "🍜" },
-    { id: "Kesehatan", icon: "💊" },
-    { id: "Pendidikan", icon: "📚" },
-    { id: "Tagihan", icon: "📄" },
-    { id: "Belanja", icon: "👕" },
-    { id: "Lainnya", icon: "📦" }
-  ];
+  const daftarKategori = EXPENSE_CATEGORIES;
 
   useEffect(() => {
     let stream: MediaStream | null = null;
@@ -184,7 +177,7 @@ export default function Scanner({ onNavigate, transactions, setTransactions, wal
         const rawImage = await fileToBase64(file);
         const cleanBase64 = rawImage.replace(/^data:image\/(png|jpeg|jpg|webp);base64,/, "");
         const mimeType = file.type || "image/jpeg";
-        const prompt = `Ekstrak data struk belanja ini menjadi JSON valid saja tanpa markdown: {"merchantName":string,"totalAmount":number,"date":"YYYY-MM-DD","category":"Kebutuhan Pokok|Makan & Minum|Transportasi|Hiburan|Kesehatan|Pendidikan|Tagihan|Belanja|Lainnya","cashPaid":number,"paymentSource":string,"items":[{"namaItem":string,"harga":number}]}`;
+        const prompt = `Ekstrak data struk belanja ini menjadi JSON valid saja tanpa markdown: {"merchantName":string,"totalAmount":number,"date":"YYYY-MM-DD","category":"Kebutuhan|Hiburan|Belanja","cashPaid":number,"paymentSource":string,"items":[{"namaItem":string,"harga":number}]}`;
         const hybridRes = await callGeminiHybrid({
           contents: [
             { type: "image", mime_type: mimeType, data: cleanBase64 },
@@ -330,6 +323,48 @@ export default function Scanner({ onNavigate, transactions, setTransactions, wal
       }
     }
   };
+
+  if (!isLoggedIn) {
+    return (
+      <div className="container py-6 min-vh-80 d-flex flex-column align-items-center justify-content-center">
+        <div className="w-full max-w-md bg-white dark:bg-slate-800 border border-[#CBD5E1] dark:border-slate-700 rounded-3xl p-6 sm:p-8 shadow-lg text-center">
+          <div className="w-14 h-14 mx-auto mb-4 rounded-2xl bg-[#112F58]/10 dark:bg-[#B9AB8C]/15 text-[#112F58] dark:text-[#B9AB8C] flex items-center justify-center">
+            <Lock size={26} strokeWidth={1.75} />
+          </div>
+          <h3 className="text-lg sm:text-xl font-extrabold text-[#0A192F] dark:text-white mb-2">
+            Scan Struk AI Terkunci
+          </h3>
+          <p className="text-sm text-[#334155] dark:text-[#CBD5E1] font-medium mb-6 leading-relaxed">
+            Login untuk menggunakan Scan Struk AI
+          </p>
+          <div className="flex flex-col gap-2.5">
+            <button
+              type="button"
+              onClick={() => onRequestAuth?.()}
+              className="w-full py-3 rounded-xl bg-[#112F58] hover:bg-[#0c2240] text-white font-bold text-sm border-0 cursor-pointer transition-colors"
+            >
+              Masuk Sekarang
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                onNavigate('dashboard', {
+                  openManual: true,
+                  nominal: '',
+                  catatan: '',
+                  kategori: 'Kebutuhan',
+                })
+              }
+              className="w-full py-3 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-[#0A192F] dark:text-white font-bold text-sm border border-[#CBD5E1] dark:border-slate-600 cursor-pointer transition-colors inline-flex items-center justify-center gap-2"
+            >
+              <Keyboard size={16} strokeWidth={1.75} />
+              <span>Gunakan Input Manual</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="container py-4 min-vh-80 d-flex flex-column align-items-center justify-content-center">
@@ -529,11 +564,11 @@ export default function Scanner({ onNavigate, transactions, setTransactions, wal
                         value={hasilOcr.kategori}
                         onChange={(e) => {
                           const selectedKat = daftarKategori.find(k => k.id === e.target.value);
-                          setHasilOcr(prev => ({ ...prev, kategori: e.target.value, icon: selectedKat ? selectedKat.icon : "📦" }));
+                          setHasilOcr(prev => ({ ...prev, kategori: e.target.value, icon: selectedKat ? selectedKat.id : "Lainnya" }));
                         }}
                       >
                         {daftarKategori.map(kat => (
-                          <option key={kat.id} value={kat.id}>{kat.icon} {kat.id}</option>
+                          <option key={kat.id} value={kat.id}>{kat.id}</option>
                         ))}
                       </select>
                     </div>

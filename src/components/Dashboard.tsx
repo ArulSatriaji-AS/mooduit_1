@@ -30,7 +30,17 @@ import {
   ArrowLeftRight,
   ArrowDownLeft,
   Check,
+  Flame,
+  Lock,
+  Snowflake,
 } from "lucide-react";
+import { PocketIcon, POCKET_ICON_KEYS } from "./CategoryIcon";
+import {
+  loadGuestWalletsData,
+  saveGuestWalletsData,
+  loadGuestDebts,
+  saveGuestDebts,
+} from "../utils/guestStorage";
 import { useThemeLanguage } from "../context/ThemeLanguageContext";
 import {
   fetchUserStreak,
@@ -54,7 +64,6 @@ import {
   PocketMovement,
   WalletPresetKey,
   WALLET_GRADIENT_PRESETS,
-  POCKET_ICON_OPTIONS,
   GradientDirection,
   SOLID_COLOR_PALETTE,
   GRADIENT_STYLE_OPTIONS,
@@ -249,62 +258,122 @@ const AnimatedMessageText: React.FC<AnimatedMessageTextProps> = ({
   );
 };
 
-const SNOWFLAKES_CONFIG = [
-  { left: "8%", size: "text-[11px]", duration: "7.2s", delay: "-1.4s", glyph: "❄" },
-  { left: "21%", size: "text-[8px]", duration: "8.8s", delay: "-4.1s", glyph: "•" },
-  { left: "36%", size: "text-[10px]", duration: "6.6s", delay: "-2.7s", glyph: "❄" },
-  { left: "52%", size: "text-[7px]", duration: "9.6s", delay: "-6.0s", glyph: "•" },
-  { left: "67%", size: "text-[12px]", duration: "7.8s", delay: "-0.8s", glyph: "❄" },
-  { left: "81%", size: "text-[8px]", duration: "9.1s", delay: "-3.5s", glyph: "•" },
-  { left: "92%", size: "text-[10px]", duration: "8.1s", delay: "-5.2s", glyph: "❄" },
-] as const;
+interface SnowParticleConfig {
+  left: string;
+  duration: string;
+  delay: string;
+  kind: "flake" | "dot";
+  sizePx?: number;
+  variant: "primary" | "secondary" | "accent";
+  darkOpacityClass: string;
+  lightOpacityClass: string;
+}
+
+const SNOWFLAKES_CONFIG: readonly SnowParticleConfig[] = [
+  { left: "6%", duration: "6.4s", delay: "-1.2s", kind: "flake", sizePx: 14, variant: "primary", darkOpacityClass: "opacity-65", lightOpacityClass: "opacity-50" },
+  { left: "16%", duration: "8.2s", delay: "-4.6s", kind: "dot", variant: "secondary", darkOpacityClass: "opacity-50", lightOpacityClass: "opacity-40" },
+  { left: "27%", duration: "5.8s", delay: "-2.3s", kind: "flake", sizePx: 11, variant: "secondary", darkOpacityClass: "opacity-55", lightOpacityClass: "opacity-45" },
+  { left: "40%", duration: "7.6s", delay: "-5.1s", kind: "dot", variant: "accent", darkOpacityClass: "opacity-45", lightOpacityClass: "opacity-40" },
+  { left: "53%", duration: "6.9s", delay: "-0.7s", kind: "flake", sizePx: 16, variant: "primary", darkOpacityClass: "opacity-70", lightOpacityClass: "opacity-55" },
+  { left: "65%", duration: "8.7s", delay: "-3.9s", kind: "dot", variant: "primary", darkOpacityClass: "opacity-50", lightOpacityClass: "opacity-35" },
+  { left: "75%", duration: "5.4s", delay: "-1.9s", kind: "flake", sizePx: 10, variant: "secondary", darkOpacityClass: "opacity-60", lightOpacityClass: "opacity-45" },
+  { left: "86%", duration: "7.9s", delay: "-6.2s", kind: "dot", variant: "secondary", darkOpacityClass: "opacity-45", lightOpacityClass: "opacity-40" },
+  { left: "93%", duration: "6.2s", delay: "-2.9s", kind: "flake", sizePx: 13, variant: "primary", darkOpacityClass: "opacity-60", lightOpacityClass: "opacity-50" },
+];
 
 const ChristmasCardEffect: React.FC<{ tone?: "dark-bg" | "light-bg" | "auto" }> = ({
   tone = "auto",
 }) => {
-  const snowColorClass =
+  const frostGradientClass =
     tone === "dark-bg"
-      ? "text-white/40"
+      ? "bg-gradient-to-b from-white/15 to-transparent"
       : tone === "light-bg"
-      ? "text-[#64748B]/35"
-      : "text-[#94A3B8]/40 dark:text-white/35";
+      ? "bg-gradient-to-b from-sky-100/60 to-transparent"
+      : "bg-gradient-to-b from-sky-100/60 to-transparent dark:from-white/15 dark:to-transparent";
+
+  const getFlakeColorClass = (p: SnowParticleConfig) => {
+    if (tone === "dark-bg") {
+      const color =
+        p.variant === "secondary"
+          ? "text-sky-200"
+          : "text-white";
+      return `${color} ${p.darkOpacityClass} drop-shadow-[0_0_4px_rgba(255,255,255,0.45)]`;
+    }
+    if (tone === "light-bg") {
+      const color =
+        p.variant === "accent"
+          ? "text-[#B9AB8C]"
+          : p.variant === "secondary"
+          ? "text-blue-300"
+          : "text-sky-400";
+      return `${color} ${p.lightOpacityClass}`;
+    }
+    const color =
+      p.variant === "accent"
+        ? "text-[#B9AB8C] dark:text-sky-200"
+        : p.variant === "secondary"
+        ? "text-blue-300 dark:text-sky-200"
+        : "text-sky-400 dark:text-white";
+    const darkOpacity = p.darkOpacityClass.replace("opacity-", "dark:opacity-");
+    return `${color} ${p.lightOpacityClass} ${darkOpacity} dark:drop-shadow-[0_0_4px_rgba(255,255,255,0.45)]`;
+  };
+
+  const getDotColorClass = (p: SnowParticleConfig) => {
+    if (tone === "dark-bg") {
+      const bg = p.variant === "secondary" ? "bg-sky-200" : "bg-white";
+      return `${bg} ${p.darkOpacityClass} drop-shadow-[0_0_4px_rgba(255,255,255,0.45)]`;
+    }
+    if (tone === "light-bg") {
+      const bg =
+        p.variant === "accent"
+          ? "bg-[#B9AB8C]"
+          : p.variant === "secondary"
+          ? "bg-blue-300"
+          : "bg-sky-400";
+      return `${bg} ${p.lightOpacityClass}`;
+    }
+    const bg =
+      p.variant === "accent"
+        ? "bg-[#B9AB8C] dark:bg-sky-200"
+        : p.variant === "secondary"
+        ? "bg-blue-300 dark:bg-sky-200"
+        : "bg-sky-400 dark:bg-white";
+    const darkOpacity = p.darkOpacityClass.replace("opacity-", "dark:opacity-");
+    return `${bg} ${p.lightOpacityClass} ${darkOpacity} dark:drop-shadow-[0_0_4px_rgba(255,255,255,0.45)]`;
+  };
 
   return (
     <div
       aria-hidden="true"
       className="pointer-events-none select-none overflow-hidden rounded-[inherit] absolute inset-0 z-0"
     >
+      {/* Subtle top frost glow */}
+      <div className={`absolute inset-x-0 top-0 h-14 ${frostGradientClass}`} />
+
+      {/* Natural snowfall particles */}
       {SNOWFLAKES_CONFIG.map((flake, idx) => (
         <span
           key={idx}
-          className={`mooduit-snowflake absolute -top-4 leading-none ${flake.size} ${snowColorClass}`}
+          className="christmas-snowfall-particle absolute -top-5 flex items-center justify-center pointer-events-none select-none"
           style={{
             left: flake.left,
             animationDuration: flake.duration,
             animationDelay: flake.delay,
           }}
         >
-          {flake.glyph}
+          {flake.kind === "flake" ? (
+            <Snowflake
+              size={flake.sizePx ?? 12}
+              strokeWidth={1.75}
+              className={getFlakeColorClass(flake)}
+            />
+          ) : (
+            <span
+              className={`block w-1.5 h-1.5 rounded-full ${getDotColorClass(flake)}`}
+            />
+          )}
         </span>
       ))}
-      <span
-        className="absolute top-2.5 right-10 text-[11px] leading-none text-[#B9AB8C] opacity-45 animate-pulse"
-        style={{ animationDuration: "2.8s" }}
-      >
-        ✦
-      </span>
-      <span
-        className="absolute bottom-3 right-3.5 text-[13px] leading-none text-[#B9AB8C] opacity-40 animate-pulse"
-        style={{ animationDuration: "3.4s", animationDelay: "0.9s" }}
-      >
-        ✦
-      </span>
-      <span
-        className="absolute top-3 left-2.5 text-[9px] leading-none text-[#B9AB8C] opacity-35 animate-pulse"
-        style={{ animationDuration: "4.1s", animationDelay: "1.6s" }}
-      >
-        ✦
-      </span>
     </div>
   );
 };
@@ -322,6 +391,8 @@ interface DashboardProps {
   pockets?: FuturePocket[];
   pocketMovements?: PocketMovement[];
   onRefreshWallets?: () => Promise<void> | void;
+  isLoggedIn?: boolean;
+  onRequestAuth?: () => void;
 }
 
 const getDreamTargetName = (target: any) => String(target?.nama || target?.name || "").trim();
@@ -424,6 +495,8 @@ export default function Dashboard({
   pockets: propsPockets,
   pocketMovements: propsPocketMovements,
   onRefreshWallets,
+  isLoggedIn = true,
+  onRequestAuth,
 }: DashboardProps) {
   const { t, language, theme } = useThemeLanguage();
   const darkMode = theme === "dark";
@@ -438,6 +511,10 @@ export default function Dashboard({
   const [isWalletsLoading, setIsWalletsLoading] = React.useState(false);
 
   const loadWalletsLocal = React.useCallback(async () => {
+    if (!isLoggedIn) {
+      setLocalWalletsData(loadGuestWalletsData());
+      return;
+    }
     const email = localStorage.getItem("userEmail") || "";
     if (!email) {
       setLocalWalletsData({ wallets: [], transfers: [], pockets: [], pocketMovements: [] });
@@ -451,7 +528,7 @@ export default function Dashboard({
     } finally {
       setIsWalletsLoading(false);
     }
-  }, []);
+  }, [isLoggedIn]);
 
   React.useEffect(() => {
     if (!propsWallets) {
@@ -497,7 +574,7 @@ export default function Dashboard({
   const [isPocketModalOpen, setIsPocketModalOpen] = React.useState(false);
   const [editingPocket, setEditingPocket] = React.useState<FuturePocket | null>(null);
   const [pocketFormName, setPocketFormName] = React.useState("");
-  const [pocketFormIcon, setPocketFormIcon] = React.useState("🏦");
+  const [pocketFormIcon, setPocketFormIcon] = React.useState("Landmark");
   const [pocketFormBalance, setPocketFormBalance] = React.useState("");
   const [isSavingPocket, setIsSavingPocket] = React.useState(false);
 
@@ -610,20 +687,65 @@ export default function Dashboard({
 
   const handleSaveWallet = async (e: React.FormEvent) => {
     e.preventDefault();
-    const userEmail = localStorage.getItem("userEmail") || "";
-    if (!userEmail) return toast.error(t("Silakan login terlebih dahulu.", "Please login first."));
     const cleanName = walletFormName.trim();
     if (!cleanName) return toast.error(t("Nama dompet / sumber dana wajib diisi.", "Wallet / funding source name is required."));
     const inputNominal = Number(walletFormBalance.replace(/\D/g, "")) || 0;
 
     // Hitung balik initial_balance = inputNominal - netTransactions agar saldo live selalu 100% sesuai input user
-    // Dompet baru berdiri sendiri dan tidak menelan transaksi umum (unassignedNetBalance)
     let initialBalanceToSave = inputNominal;
     if (editingWallet) {
       const currentLive = getWalletLiveBalance(editingWallet);
       const netTransactions = currentLive - (Number(editingWallet.initial_balance) || 0);
       initialBalanceToSave = inputNominal - netTransactions;
     }
+
+    if (!isLoggedIn) {
+      const guestData = loadGuestWalletsData();
+      if (editingWallet) {
+        const nextWallets = guestData.wallets.map((w) =>
+          String(w.id) === String(editingWallet.id)
+            ? { ...w, name: cleanName, color_preset: walletFormPreset, initial_balance: initialBalanceToSave }
+            : w
+        );
+        saveGuestWalletsData({ ...guestData, wallets: nextWallets });
+        setLocalWalletsData({ ...guestData, wallets: nextWallets });
+        toast.success(t("Dompet diperbarui!", "Wallet updated!"));
+      } else {
+        const newWallet: WalletItem = {
+          id: `guest_wallet_${Date.now()}`,
+          user_email: "guest",
+          name: cleanName,
+          icon: "",
+          color_preset: walletFormPreset,
+          initial_balance: initialBalanceToSave,
+          current_balance: initialBalanceToSave,
+          created_at: new Date().toISOString(),
+        };
+        const nextData = { ...guestData, wallets: [...guestData.wallets, newWallet] };
+        saveGuestWalletsData(nextData);
+        setLocalWalletsData(nextData);
+        if (inputNominal > 0 && setTransactions) {
+          const initTx = {
+            id: `tx_winit_${Date.now()}`,
+            nominal: inputNominal,
+            jenis: "pemasukan",
+            kategori: "Saldo Awal Dompet",
+            catatan: `Tambah Dompet Aktif: ${cleanName}`,
+            tanggal: getDeviceLocalDate(),
+            wallet_id: newWallet.id,
+            is_wallet_init: true,
+          };
+          setTransactions((prev) => [initTx, ...prev]);
+        }
+        toast.success(t("Dompet baru ditambahkan!", "Wallet added!"));
+      }
+      if (onRefreshWallets) await onRefreshWallets();
+      setIsWalletModalOpen(false);
+      return;
+    }
+
+    const userEmail = localStorage.getItem("userEmail") || "";
+    if (!userEmail) return toast.error(t("Silakan login terlebih dahulu.", "Please login first."));
 
     setIsSavingWallet(true);
     try {
@@ -673,6 +795,19 @@ export default function Dashboard({
 
   const handleDeleteWallet = async () => {
     if (!editingWallet) return;
+    if (!isLoggedIn) {
+      const guestData = loadGuestWalletsData();
+      const nextData = {
+        ...guestData,
+        wallets: guestData.wallets.filter((w) => String(w.id) !== String(editingWallet.id)),
+      };
+      saveGuestWalletsData(nextData);
+      setLocalWalletsData(nextData);
+      if (onRefreshWallets) await onRefreshWallets();
+      toast.success(t("Dompet dihapus.", "Wallet deleted."));
+      setIsWalletModalOpen(false);
+      return;
+    }
     const userEmail = localStorage.getItem("userEmail") || "";
     if (!userEmail) return;
     setIsSavingWallet(true);
@@ -820,7 +955,7 @@ export default function Dashboard({
   const openAddPocketModal = () => {
     setEditingPocket(null);
     setPocketFormName("");
-    setPocketFormIcon("💎");
+    setPocketFormIcon("PiggyBank");
     setPocketFormBalance("");
     setIsPocketModalOpen(true);
   };
@@ -828,18 +963,50 @@ export default function Dashboard({
   const openEditPocketModal = (pocket: FuturePocket) => {
     setEditingPocket(pocket);
     setPocketFormName(pocket.name);
-    setPocketFormIcon(pocket.icon || "🏦");
+    setPocketFormIcon(pocket.icon || "Landmark");
     setPocketFormBalance(pocket.balance ? Number(pocket.balance).toLocaleString("id-ID") : "");
     setIsPocketModalOpen(true);
   };
 
   const handleSavePocket = async (e: React.FormEvent) => {
     e.preventDefault();
-    const userEmail = localStorage.getItem("userEmail") || "";
-    if (!userEmail) return;
     const cleanName = pocketFormName.trim();
     if (!cleanName) return toast.error(t("Nama kantong wajib diisi.", "Pocket name is required."));
     const parsedBal = Number(pocketFormBalance.replace(/\D/g, "")) || 0;
+
+    if (!isLoggedIn) {
+      const guestData = loadGuestWalletsData();
+      if (editingPocket) {
+        const nextPockets = guestData.pockets.map((p) =>
+          String(p.id) === String(editingPocket.id)
+            ? { ...p, name: cleanName, icon: pocketFormIcon, balance: parsedBal }
+            : p
+        );
+        const nextData = { ...guestData, pockets: nextPockets };
+        saveGuestWalletsData(nextData);
+        setLocalWalletsData(nextData);
+        toast.success(t("Kantong diperbarui!", "Pocket updated!"));
+      } else {
+        const newPocket: FuturePocket = {
+          id: `guest_pocket_${Date.now()}`,
+          user_email: "guest",
+          name: cleanName,
+          icon: pocketFormIcon,
+          balance: parsedBal,
+          created_at: new Date().toISOString(),
+        };
+        const nextData = { ...guestData, pockets: [...guestData.pockets, newPocket] };
+        saveGuestWalletsData(nextData);
+        setLocalWalletsData(nextData);
+        toast.success(t("Kantong baru dibuat!", "Pocket created!"));
+      }
+      if (onRefreshWallets) await onRefreshWallets();
+      setIsPocketModalOpen(false);
+      return;
+    }
+
+    const userEmail = localStorage.getItem("userEmail") || "";
+    if (!userEmail) return;
 
     setIsSavingPocket(true);
     try {
@@ -859,9 +1026,23 @@ export default function Dashboard({
 
   const handleDeletePocket = async () => {
     if (!editingPocket) return;
+    const targetPocketId = editingPocket.id;
+    if (!isLoggedIn) {
+      const guestData = loadGuestWalletsData();
+      const nextData = {
+        ...guestData,
+        pockets: guestData.pockets.filter((p) => String(p.id) !== String(targetPocketId)),
+        pocketMovements: guestData.pocketMovements.filter((m) => String(m.pocket_id) !== String(targetPocketId)),
+      };
+      saveGuestWalletsData(nextData);
+      setLocalWalletsData(nextData);
+      if (onRefreshWallets) await onRefreshWallets();
+      toast.success(t("Kantong dihapus.", "Pocket deleted."));
+      setIsPocketModalOpen(false);
+      return;
+    }
     const userEmail = localStorage.getItem("userEmail") || "";
     if (!userEmail) return;
-    const targetPocketId = editingPocket.id;
     setIsSavingPocket(true);
     try {
       const res = await deletePocketAPI(targetPocketId, userEmail);
@@ -893,8 +1074,6 @@ export default function Dashboard({
   const handleSavePocketMove = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!pocketMoveModal.pocket) return;
-    const userEmail = localStorage.getItem("userEmail") || "";
-    if (!userEmail) return;
     const amt = Number(pocketMoveAmount.replace(/\D/g, "")) || 0;
     if (amt <= 0) return toast.error(t("Masukkan nominal yang valid.", "Enter a valid amount."));
     if (pocketMoveModal.direction === "out" && amt > pocketMoveModal.pocket.balance) {
@@ -919,6 +1098,44 @@ export default function Dashboard({
         }
       }
     }
+
+    if (!isLoggedIn) {
+      const guestData = loadGuestWalletsData();
+      const targetId = String(pocketMoveModal.pocket.id);
+      const nextPockets = guestData.pockets.map((p) => {
+        if (String(p.id) !== targetId) return p;
+        const delta = pocketMoveModal.direction === "in" ? amt : -amt;
+        return { ...p, balance: Math.max(0, (Number(p.balance) || 0) + delta) };
+      });
+      const newMovement: PocketMovement = {
+        id: `guest_pm_${Date.now()}`,
+        user_email: "guest",
+        pocket_id: targetId,
+        wallet_id: pocketMoveWalletId || null,
+        direction: pocketMoveModal.direction,
+        amount: amt,
+        note: pocketMoveNote.trim() || undefined,
+        created_at: new Date().toISOString(),
+      };
+      const nextData = {
+        ...guestData,
+        pockets: nextPockets,
+        pocketMovements: [newMovement, ...guestData.pocketMovements],
+      };
+      saveGuestWalletsData(nextData);
+      setLocalWalletsData(nextData);
+      if (onRefreshWallets) await onRefreshWallets();
+      toast.success(
+        pocketMoveModal.direction === "in"
+          ? t(`Berhasil alokasi Rp ${amt.toLocaleString("id-ID")} ke ${pocketMoveModal.pocket.name}`, "Allocated successfully")
+          : t(`Berhasil tarik Rp ${amt.toLocaleString("id-ID")} dari ${pocketMoveModal.pocket.name}`, "Withdrawn successfully")
+      );
+      setPocketMoveModal({ open: false, pocket: null, direction: "in" });
+      return;
+    }
+
+    const userEmail = localStorage.getItem("userEmail") || "";
+    if (!userEmail) return;
 
     setIsSavingPocketMove(true);
     try {
@@ -1286,8 +1503,8 @@ export default function Dashboard({
   React.useEffect(() => {
     if (isChatOpen && messages.length === 0) {
       const welcome = language === "id"
-        ? `Halo ${userName}! 👋 Aku Asisten AI MOODUIT. Kamu bisa tanya kondisi keuangan, minta edit/hapus catatan, atau langsung catat beberapa transaksi sekaligus (misal: 'Beli kopi 25rb & bensin 30rb tadi siang')! 🎙️`
-        : `Hello ${userName}! 👋 I'm MOODUIT AI Advisor. Ask about your finances, edit/delete entries, or log multiple transactions at once (e.g., 'Coffee 25k and gas 30k today')! 🎙️`;
+        ? `Halo ${userName}! Aku Asisten AI MOODUIT. Kamu bisa tanya kondisi keuangan, minta edit/hapus catatan, atau langsung catat beberapa transaksi sekaligus (misal: 'Beli kopi 25rb & bensin 30rb tadi siang')!`
+        : `Hello ${userName}! I'm MOODUIT AI Advisor. Ask about your finances, edit/delete entries, or log multiple transactions at once (e.g., 'Coffee 25k and gas 30k today')!`;
       setMessages([{ text: welcome, isAi: true }]);
     }
   }, [isChatOpen, messages.length, language, userName]);
@@ -1520,6 +1737,10 @@ export default function Dashboard({
   const [isQuickInputSubmitting, setIsQuickInputSubmitting] = React.useState(false);
 
   const loadDebtsLocal = React.useCallback(async () => {
+    if (!isLoggedIn) {
+      setDebts(loadGuestDebts());
+      return;
+    }
     const email = localStorage.getItem("userEmail") || "";
     if (!email) return;
     try {
@@ -1528,7 +1749,7 @@ export default function Dashboard({
     } catch {
       // keep cached list if offline
     }
-  }, []);
+  }, [isLoggedIn]);
 
   React.useEffect(() => {
     loadDebtsLocal();
@@ -1556,8 +1777,6 @@ export default function Dashboard({
 
   const handleSaveDebt = async (e: React.FormEvent) => {
     e.preventDefault();
-    const userEmail = localStorage.getItem("userEmail") || "";
-    if (!userEmail) return toast.error(t("Silakan login terlebih dahulu.", "Please login first."));
     const cleanName = debtFormName.trim();
     const totalAmt = Number(debtFormAmount.replace(/\D/g, "")) || 0;
     const remAmt = editingDebt
@@ -1565,6 +1784,45 @@ export default function Dashboard({
       : totalAmt;
     if (!cleanName) return toast.error(t("Nama pemberi/keperluan utang wajib diisi.", "Debt name is required."));
     if (totalAmt <= 0) return toast.error(t("Nominal utang harus lebih dari 0.", "Debt amount must be greater than 0."));
+
+    if (!isLoggedIn) {
+      const current = loadGuestDebts();
+      const nextList: DebtItem[] = editingDebt
+        ? current.map((d: DebtItem) =>
+            d.id === editingDebt.id
+              ? {
+                  ...d,
+                  name: cleanName,
+                  total_amount: totalAmt,
+                  remaining_amount: Math.min(remAmt, totalAmt > 0 ? totalAmt : remAmt),
+                  note: debtFormNote.trim(),
+                  due_date: debtFormDueDate.trim(),
+                }
+              : d
+          )
+        : [
+            {
+              id: `guest_debt_${Date.now()}`,
+              user_email: "guest",
+              name: cleanName,
+              total_amount: totalAmt,
+              remaining_amount: totalAmt,
+              note: debtFormNote.trim(),
+              due_date: debtFormDueDate.trim(),
+              status: "active",
+              created_at: new Date().toISOString(),
+            } as DebtItem,
+            ...current,
+          ];
+      saveGuestDebts(nextList);
+      setDebts(nextList);
+      toast.success(editingDebt ? t("Catatan utang diperbarui.", "Debt updated.") : t("Catatan utang ditambahkan.", "Debt added."));
+      setIsDebtModalOpen(false);
+      return;
+    }
+
+    const userEmail = localStorage.getItem("userEmail") || "";
+    if (!userEmail) return toast.error(t("Silakan login terlebih dahulu.", "Please login first."));
 
     setIsSavingDebt(true);
     try {
@@ -1599,6 +1857,14 @@ export default function Dashboard({
 
   const handleDeleteDebt = async () => {
     if (!editingDebt) return;
+    if (!isLoggedIn) {
+      const nextList = loadGuestDebts().filter((d: DebtItem) => d.id !== editingDebt.id);
+      saveGuestDebts(nextList);
+      setDebts(nextList);
+      toast.success(t("Catatan utang dihapus.", "Debt deleted."));
+      setIsDebtModalOpen(false);
+      return;
+    }
     const userEmail = localStorage.getItem("userEmail") || "";
     if (!userEmail) return;
     setIsSavingDebt(true);
@@ -1626,10 +1892,33 @@ export default function Dashboard({
   const handlePayDebt = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!payDebtModal.debt) return;
-    const userEmail = localStorage.getItem("userEmail") || "";
-    if (!userEmail) return;
     const amt = Number(payDebtAmount.replace(/\D/g, "")) || 0;
     if (amt <= 0) return toast.error(t("Masukkan nominal cicilan yang valid.", "Enter a valid payment amount."));
+
+    if (!isLoggedIn) {
+      const nextList = loadGuestDebts().map((d: DebtItem) => {
+        if (d.id !== payDebtModal.debt!.id) return d;
+        const nextRem = Math.max(0, (Number(d.remaining_amount) || 0) - amt);
+        return {
+          ...d,
+          remaining_amount: nextRem,
+          status: nextRem === 0 ? "paid" : "active",
+        };
+      });
+      saveGuestDebts(nextList);
+      setDebts(nextList);
+      toast.success(
+        t(
+          `Cicilan Rp ${amt.toLocaleString("id-ID")} berhasil dicatat!`,
+          `Payment of Rp ${amt.toLocaleString("id-ID")} recorded!`,
+        ),
+      );
+      setPayDebtModal({ open: false, debt: null });
+      return;
+    }
+
+    const userEmail = localStorage.getItem("userEmail") || "";
+    if (!userEmail) return;
 
     setIsPayingDebt(true);
     try {
@@ -1721,23 +2010,21 @@ export default function Dashboard({
         : [];
 
       if (qpApprovals.length > 0 || qpBulk.length > 0) {
-        setIsChatOpen(true);
-        setMessages((prev) => [
-          ...prev,
-          { text, isAi: false },
-          {
-            text:
-              String(data?.reply || data?.text || "").trim() ||
-              t(
-                "Siap diterapkan. Silakan periksa rincian di bawah, lalu pilih **Iya** untuk menyimpan atau **Tidak** untuk membatalkan.",
-                "Ready to apply. Please review below and tap **Iya** to save or **Tidak** to cancel.",
-              ),
-            isAi: true,
-            isNew: true,
-            pendingApprovals: qpApprovals,
-            pendingBulkActions: qpBulk,
-          },
-        ]);
+        window.dispatchEvent(
+          new CustomEvent("mooduit:pushAiApproval", {
+            detail: {
+              userText: text,
+              aiText:
+                String(data?.reply || data?.text || "").trim() ||
+                t(
+                  "Siap diterapkan. Silakan periksa rincian di bawah, lalu pilih **Iya** untuk menyimpan atau **Tidak** untuk membatalkan.",
+                  "Ready to apply. Please review below and tap **Iya** to save or **Tidak** to cancel.",
+                ),
+              pendingApprovals: qpApprovals,
+              pendingBulkActions: qpBulk,
+            },
+          }),
+        );
         toast(t("Perlu persetujuanmu di panel AI Advisor.", "Waiting for your approval in AI Advisor."));
         return;
       }
@@ -3415,6 +3702,11 @@ export default function Dashboard({
   };
 
   const handleSendMessage = async () => {
+    if (!isLoggedIn) {
+      toast.error(t("Akses AI hanya tersedia untuk pengguna yang sudah masuk akun.", "AI access is only available for signed-in users."));
+      onRequestAuth?.();
+      return;
+    }
     if (!chatInput.trim() || isTyping) return;
 
     const wasVoiceInput = isVoiceInteraction;
@@ -3740,13 +4032,17 @@ export default function Dashboard({
       <header className="mb-4">
         <div className="d-flex align-items-center flex-wrap gap-3 mb-1">
           <h1 className="fw-800 text-[#0A192F] dark:text-white text-2xl sm:text-3xl mb-0">
-            {t(`${currentGreeting.id}, ${userName}! 👋`, `${currentGreeting.en}, ${userName}! 👋`)}
+            {t(`${currentGreeting.id}, ${userName}!`, `${currentGreeting.en}, ${userName}!`)}
           </h1>
           <div className="streak-badge-container flex items-center gap-2">
             <div 
               className={`streak-badge ${streakActive && streakCount > 0 ? 'streak-badge-menyala' : 'streak-badge-padam'}`}
             >
-              <span className="streak-badge-fire">🔥</span>
+              <Flame
+                size={15}
+                strokeWidth={2}
+                className={streakActive && streakCount > 0 ? "text-orange-500 fill-orange-500/20" : "text-slate-400"}
+              />
               <span className="streak-badge-text text-xs sm:text-sm">
                 {streakCount}
               </span>
@@ -3762,9 +4058,9 @@ export default function Dashboard({
               onClick={() => setShowBirthdayModal(true)}
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-gradient-to-r from-pink-600 via-purple-600 to-indigo-600 text-white font-black text-xs sm:text-sm shadow-md shadow-pink-500/25 border-0 cursor-pointer hover:scale-105 active:scale-95 transition-all"
               style={{ borderRadius: '9999px' }}
-              title={t("Kado Ulang Tahun Kamu! 🎉 Klik untuk membuka modal kado", "Your Birthday Gift! 🎉 Click to open surprise modal")}
+              title={t("Kado Ulang Tahun Kamu! Klik untuk membuka modal kado", "Your Birthday Gift! Click to open surprise modal")}
             >
-              <span className="text-sm select-none">🎁</span>
+              <Gift size={14} strokeWidth={1.75} className="shrink-0" />
               <span className="tracking-wide uppercase text-xs font-black">{t("Kado Ulang Tahun", "Birthday Gift")}</span>
             </motion.button>
           )}
@@ -3773,7 +4069,7 @@ export default function Dashboard({
           <div className="h-5 w-48 bg-slate-200 dark:bg-slate-700 animate-pulse rounded my-1" />
         ) : totalSaldo <= 50000 ? (
           <p className="mb-0 text-amber-800 dark:text-amber-300 font-semibold flex items-center gap-1.5 text-sm sm:text-base">
-            <span>⚠️</span>
+            <AlertTriangle size={16} strokeWidth={1.75} className="shrink-0" />
             <span>
               {t(
                 "Waduh, dompetmu lagi kritis nih. Yuk rem pengeluaran!",
@@ -4196,7 +4492,8 @@ export default function Dashboard({
         <div className="card-mooduit h-100 shadow-sm p-4 d-flex flex-column bg-white dark:bg-slate-800 border border-[#CBD5E1] dark:border-slate-700 rounded-2xl">
           <div className="d-flex justify-content-between align-items-center mb-4 gap-2">
             <h2 className="fw-800 text-[#0A192F] dark:text-white whitespace-nowrap truncate m-0 d-flex align-items-center gap-1.5" style={{ fontSize: '16px' }}>
-              🎯 {t("Target Impian", "Dream Target")}
+              <Target size={18} strokeWidth={1.75} className="text-[#112F58] dark:text-[#B9AB8C] shrink-0" />
+              <span>{t("Target Impian", "Dream Target")}</span>
             </h2>
             <button
               onClick={() => setIsTargetModalOpen(true)}
@@ -4410,7 +4707,13 @@ export default function Dashboard({
                       <ChristmasCardEffect tone="auto" />
                       <div className="relative z-10 flex justify-between items-center gap-2 mb-2">
                         <div className="flex items-center gap-2 min-w-0">
-                          <span className="text-lg sm:text-xl leading-none shrink-0">{pocket.icon}</span>
+                          <div className="w-8 h-8 rounded-lg bg-[#112F58]/10 dark:bg-[#B9AB8C]/15 flex items-center justify-center shrink-0">
+                            <PocketIcon
+                              name={pocket.icon}
+                              strokeWidth={1.75}
+                              className="w-4 h-4 text-[#112F58] dark:text-[#B9AB8C]"
+                            />
+                          </div>
                           <span className="font-bold text-[#0A192F] dark:text-white text-sm sm:text-base truncate">
                             {pocket.name}
                           </span>
@@ -4623,689 +4926,6 @@ export default function Dashboard({
           </div>
         )}
       </section>
-
-      {/* Floating AI Widget & Chat Window */}
-      <AnimatePresence>
-        {isChatOpen && (
-          <motion.div
-            initial={isMobile ? { y: "100%" } : { opacity: 0, scale: 0.9, y: 50 }}
-            animate={{ y: 0, opacity: 1, scale: 1 }}
-            exit={isMobile ? { y: "100%" } : { opacity: 0, scale: 0.9, y: 50 }}
-            transition={{ type: "spring", damping: 25, stiffness: 220 }}
-            style={
-              isMobile
-                ? undefined
-                : {
-                    width: `${chatBox.width}px`,
-                    height: `${chatBox.height}px`,
-                    minWidth: "420px",
-                    minHeight: "580px",
-                    maxWidth: "92vw",
-                    maxHeight: "88vh",
-                    left: `${chatBox.x}px`,
-                    top: `${chatBox.y}px`,
-                  }
-            }
-            className="fixed inset-0 md:inset-auto w-full md:w-auto h-[100dvh] md:h-auto max-h-[100dvh] md:max-h-none flex flex-col overflow-hidden bg-white dark:bg-slate-900 md:rounded-3xl shadow-2xl md:border border-[#CBD5E1] dark:border-slate-700 z-[99999]"
-          >
-            {/* 8 invisible resize handles (desktop md: and above, 6px thin edges) */}
-            <div data-no-drag="true" onPointerDown={startChatResize("n")} className="hidden md:block absolute -top-[3px] left-3 right-3 h-[6px] cursor-n-resize touch-none z-20" />
-            <div data-no-drag="true" onPointerDown={startChatResize("s")} className="hidden md:block absolute -bottom-[3px] left-3 right-3 h-[6px] cursor-s-resize touch-none z-20" />
-            <div data-no-drag="true" onPointerDown={startChatResize("w")} className="hidden md:block absolute top-3 bottom-3 -left-[3px] w-[6px] cursor-w-resize touch-none z-20" />
-            <div data-no-drag="true" onPointerDown={startChatResize("e")} className="hidden md:block absolute top-3 bottom-3 -right-[3px] w-[6px] cursor-e-resize touch-none z-20" />
-            <div data-no-drag="true" onPointerDown={startChatResize("nw")} className="hidden md:block absolute -top-[3px] -left-[3px] w-3.5 h-3.5 cursor-nw-resize touch-none z-30" />
-            <div data-no-drag="true" onPointerDown={startChatResize("ne")} className="hidden md:block absolute -top-[3px] -right-[3px] w-3.5 h-3.5 cursor-ne-resize touch-none z-30" />
-            <div data-no-drag="true" onPointerDown={startChatResize("sw")} className="hidden md:block absolute -bottom-[3px] -left-[3px] w-3.5 h-3.5 cursor-sw-resize touch-none z-30" />
-            <div data-no-drag="true" onPointerDown={startChatResize("se")} className="hidden md:block absolute -bottom-[3px] -right-[3px] w-3.5 h-3.5 cursor-se-resize touch-none z-30" />
-
-            {/* INNER LOCKED FLEX CONTAINER (non-edge frame drag supported) */}
-            <div
-              onPointerDown={startChatDrag}
-              className="flex flex-col w-full h-full overflow-hidden md:rounded-3xl"
-            >
-            {/* HEADER CHAT */}
-            <div
-              onPointerDown={startChatDrag}
-              className="bg-[#112F58] p-4 flex justify-between items-center text-white shrink-0 mooduit-chat-header md:cursor-grab md:active:cursor-grabbing md:select-none"
-            >
-              <div className="flex items-center gap-2 shrink-0">
-                <h3 className="font-bold flex items-center gap-2 mb-0 text-base sm:text-lg text-white whitespace-nowrap">
-                  <Sparkles size={20} className="text-[#B9AB8C] shrink-0" />
-                  <span className="whitespace-nowrap">MOODUIT AI Advisor</span>
-                </h3>
-              </div>
-              <button 
-                type="button"
-                aria-label={t("Tutup chat AI", "Close AI chat")}
-                onClick={() => {
-                  if ("speechSynthesis" in window) {
-                    window.speechSynthesis.cancel();
-                  }
-                  setIsChatOpen(false);
-                }} 
-                className="w-8 h-8 p-0 bg-transparent border-0 text-slate-200 dark:text-slate-300 rounded-full transition-all duration-200 hover:scale-105 active:scale-95 hover:bg-red-50 hover:text-red-600 active:bg-red-100 active:text-red-700 dark:hover:bg-red-950/60 dark:hover:text-red-400 cursor-pointer flex items-center justify-center shrink-0 mooduit-chat-close"
-                style={{ borderRadius: "9999px" }}
-              >
-                <X size={18} strokeWidth={2.2} />
-              </button>
-            </div>
-
-            {/* AREA OBROLAN */}
-            <div 
-              ref={chatScrollRef}
-              data-no-drag="true"
-              className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain p-3.5 flex flex-col space-y-3 bg-slate-100 dark:bg-slate-950 cursor-auto select-text"
-            >
-              {messages.map((msg, i) => (
-                <motion.div
-                  key={i}
-                  initial={{ opacity: 0, x: msg.isAi ? -10 : 10 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  className={
-                    msg.isAi
-                      ? "mr-auto w-full max-w-[92%] min-w-0 shrink-0 h-auto max-h-none overflow-visible box-border bg-white border border-slate-200 p-3.5 shadow-sm text-[#0F172A] dark:bg-slate-800 dark:border-slate-700 dark:text-slate-100 break-words"
-                      : "ml-auto max-w-[82%] min-w-0 shrink-0 h-auto max-h-none overflow-visible box-border bg-[#112F58] border border-[#112F58] px-3.5 py-2.5 shadow-sm text-white text-sm leading-relaxed break-words"
-                  }
-                  style={{
-                    borderRadius: msg.isAi ? "4px 16px 16px 16px" : "16px 4px 16px 16px",
-                  }}
-                >
-                  {msg.isAi && (
-                    <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 mb-1.5 pb-1.5 border-b border-slate-100 dark:border-slate-700/70">
-                      <span className="inline-flex items-center gap-1 font-semibold text-[#112F58] dark:text-[#B9AB8C]">
-                        <span>✨</span>
-                        <span>MOODUIT AI</span>
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => speakMessage(msg.text, i)}
-                        className={`p-0 border-0 bg-transparent inline-flex items-center gap-1 cursor-pointer text-[11px] font-medium transition-colors ${
-                          speakingMsgIndex === i
-                            ? "text-[#112F58] dark:text-[#B9AB8C] font-semibold"
-                            : "text-slate-500 hover:text-[#112F58] dark:text-slate-400 dark:hover:text-[#B9AB8C]"
-                        }`}
-                        title={speakingMsgIndex === i ? t("Hentikan Suara", "Stop Voice") : t("Dengarkan Suara AI", "Listen to AI Voice")}
-                        style={{ outline: "none" }}
-                      >
-                        {speakingMsgIndex === i ? <VolumeX size={13} /> : <Volume2 size={13} />}
-                        <span>
-                          {speakingMsgIndex === i ? t("Stop", "Stop") : t("Dengarkan", "Listen")}
-                        </span>
-                      </button>
-                    </div>
-                  )}
-
-                  <AnimatedMessageText
-                    text={msg.text}
-                    isAi={msg.isAi}
-                    animate={Boolean(msg.isAi && msg.isNew)}
-                    renderMarkdown={renderMarkdown}
-                    onTick={() => {
-                      if (chatScrollRef.current) {
-                        chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
-                      }
-                    }}
-                    onComplete={() => {
-                      setMessages((prev) =>
-                        prev.map((m, mi) => (mi === i && m.isNew ? { ...m, isNew: false } : m)),
-                      );
-                    }}
-                  />
-
-                  {/* KARTU HASIL AKSI AI (SERAGAM NAVY/BEIGE + UNDO) */}
-                  {msg.executedActions && msg.executedActions.length > 0 && (
-                    <div className="flex flex-col">
-                      {msg.executedActions.map((act, actIdx) => {
-                        let cardKey = `act_${actIdx}`;
-                        let badgeText = t("Selesai", "Done");
-                        let titleText = t("Aksi Selesai", "Action Completed");
-                        let detailText = "";
-                        let subDetailText = "";
-                        let canUndo = false;
-
-                        if (act.action === "transfer" && act.transfer) {
-                          const tr = act.transfer;
-                          cardKey = `${tr.id || actIdx}_${actIdx}`;
-                          badgeText = act.undone ? t("Dibatalkan", "Undone") : t("Transfer", "Transfer");
-                          titleText = act.undone ? t("Transfer Dibatalkan", "Transfer Undone") : t("Transfer Antar-Dompet", "Wallet Transfer");
-                          detailText = `Rp ${Number(tr.amount || 0).toLocaleString("id-ID")}`;
-                          subDetailText = `${tr.from_wallet_name} → ${tr.to_wallet_name}`;
-                          canUndo = !act.undone;
-                        } else if (act.action === "pocket_move" && act.movement) {
-                          const mv = act.movement;
-                          const isOut = mv.direction === "out";
-                          cardKey = `${mv.id || actIdx}_${actIdx}`;
-                          badgeText = act.undone ? t("Dibatalkan", "Undone") : t("Kantong", "Pocket");
-                          titleText = act.undone
-                            ? t("Mutasi Kantong Dibatalkan", "Pocket Move Undone")
-                            : isOut
-                            ? t("Tarik dari Kantong", "Withdrawn from Pocket")
-                            : t("Alokasi ke Kantong", "Allocated to Pocket");
-                          detailText = `Rp ${Number(mv.amount || 0).toLocaleString("id-ID")} • ${mv.pocket_icon} ${mv.pocket_name}`;
-                          if (mv.wallet_name) subDetailText = isOut ? `→ ${mv.wallet_name}` : `← ${mv.wallet_name}`;
-                          canUndo = !act.undone;
-                        } else if (act.action === "pocket_create" && act.pocket) {
-                          const pk = act.pocket;
-                          cardKey = `${pk.id || actIdx}_${actIdx}`;
-                          badgeText = act.undone ? t("Dibatalkan", "Undone") : t("Kantong Baru", "New Pocket");
-                          titleText = act.undone ? t("Kantong Dibatalkan", "Pocket Undone") : t("Kantong Masa Depan Dibuat", "Future Pocket Created");
-                          detailText = `${pk.icon} ${pk.name}`;
-                          canUndo = !act.undone;
-                        } else if ((act.action === "pocket_edit" || act.action === "pocket_delete") && act.pocket) {
-                          const pk = act.pocket;
-                          const isDel = act.action === "pocket_delete";
-                          cardKey = `${pk.id || actIdx}_${actIdx}`;
-                          badgeText = act.undone ? t("Dibatalkan", "Undone") : isDel ? t("Dihapus", "Deleted") : t("Diperbarui", "Updated");
-                          titleText = act.undone
-                            ? t("Dibatalkan (Undo)", "Undone")
-                            : act.label || (isDel ? t("Kantong Dihapus", "Pocket Deleted") : t("Kantong Diperbarui", "Pocket Updated"));
-                          detailText = `${pk.icon} ${pk.name}`;
-                          canUndo = !act.undone && Boolean(isDel || act.previousData);
-                        } else if ((act.action === "wallet_create" || act.action === "wallet_edit" || act.action === "wallet_delete") && act.wallet) {
-                          const wl = act.wallet;
-                          const isDel = act.action === "wallet_delete";
-                          const isCreate = act.action === "wallet_create";
-                          cardKey = `${wl.id || actIdx}_${actIdx}`;
-                          badgeText = act.undone ? t("Dibatalkan", "Undone") : isDel ? t("Dihapus", "Deleted") : isCreate ? t("Dompet Baru", "New Wallet") : t("Diperbarui", "Updated");
-                          titleText = act.undone
-                            ? t("Dibatalkan (Undo)", "Undone")
-                            : act.label || (isDel ? t("Dompet Dihapus", "Wallet Deleted") : isCreate ? t("Dompet Baru Dibuat", "New Wallet Created") : t("Dompet Diperbarui", "Wallet Updated"));
-                          detailText = `${wl.name} • Rp ${Number(wl.current_balance ?? wl.initial_balance ?? 0).toLocaleString("id-ID")}`;
-                          canUndo = !act.undone && Boolean(isCreate || isDel || act.previousData);
-                        } else if (act.action === "target_update" || act.action === "budget_update") {
-                          cardKey = `${act.action}_${actIdx}`;
-                          badgeText = act.action === "budget_update" ? t("Budget", "Budget") : t("Target", "Target");
-                          titleText =
-                            act.label ||
-                            (act.action === "budget_update"
-                              ? t("Smart Budget Diperbarui", "Smart Budget Updated")
-                              : t("Target Impian Diperbarui", "Dream Target Updated"));
-                          if (act.target?.price) {
-                            detailText = `${act.target.name} • Rp ${Number(act.target.price).toLocaleString("id-ID")}`;
-                          } else if (act.budget?.total_income !== undefined) {
-                            detailText = `${t("Anggaran", "Budget")}: Rp ${Number(act.budget.total_income || 0).toLocaleString("id-ID")}`;
-                          }
-                        } else if ((act.action === "debt_create" || act.action === "debt_pay" || act.action === "debt_delete") && act.debt) {
-                          const dbItem = act.debt;
-                          cardKey = `${dbItem.id || actIdx}_${actIdx}`;
-                          if (act.action === "debt_create") {
-                            badgeText = t("Utang Baru", "New Debt");
-                            titleText = t("Catatan Utang Ditambahkan", "Debt Recorded");
-                            detailText = `${dbItem.name} • -Rp ${Number(dbItem.remaining_amount || dbItem.total_amount || 0).toLocaleString("id-ID")}`;
-                          } else if (act.action === "debt_pay") {
-                            badgeText = t("Cicilan", "Payment");
-                            titleText = t("Cicilan Utang Dicatat", "Debt Payment Logged");
-                            detailText = `${dbItem.name} • Rp ${Number(act.paid || 0).toLocaleString("id-ID")}`;
-                            subDetailText = `${t("Sisa utang", "Remaining")}: Rp ${Number(dbItem.remaining_amount || 0).toLocaleString("id-ID")}${act.wallet_name ? ` • ${act.wallet_name}` : ""}`;
-                          } else {
-                            badgeText = t("Dihapus", "Deleted");
-                            titleText = t("Catatan Utang Dihapus", "Debt Deleted");
-                            detailText = String(dbItem.name || "");
-                          }
-                        } else if (act.transaction) {
-                          const tx = act.transaction;
-                          const isIncome = tx?.jenis === "pemasukan";
-                          cardKey = `${tx?.id || actIdx}_${actIdx}`;
-                          badgeText = act.undone ? t("Dibatalkan", "Undone") : act.action === "edit" ? t("Diubah", "Edited") : t("Tercatat", "Recorded");
-                          titleText = act.undone
-                            ? t("Dibatalkan (Undo)", "Undone")
-                            : act.action === "edit"
-                            ? t("Transaksi Diperbarui", "Transaction Updated")
-                            : t("Transaksi Tercatat", "Transaction Recorded");
-                          detailText = `${isIncome ? "+" : "-"} Rp ${Number(tx?.nominal || 0).toLocaleString("id-ID")} • ${tx?.kategori}`;
-                          subDetailText = `${tx?.catatan || ""} (${tx?.tanggal || ""})${tx?.wallet_name ? ` • ${tx.wallet_name}` : ""}`.trim();
-                          canUndo = !act.undone;
-                        } else {
-                          return null;
-                        }
-
-                        return (
-                          <div
-                            key={cardKey}
-                            className={`bg-slate-50 border border-slate-200 border-l-4 shrink-0 h-auto max-h-none overflow-visible break-words ${
-                              act.undone
-                                ? "border-l-slate-400 dark:border-l-slate-500 opacity-80"
-                                : "border-l-[#112F58] dark:border-l-[#B9AB8C]"
-                            } p-3 mt-2.5 dark:bg-slate-900/80 dark:border-slate-700 font-sans`}
-                            style={{ borderRadius: "12px" }}
-                          >
-                            <div className="flex items-start justify-between gap-2">
-                              <div className="min-w-0 flex-1">
-                                <span className="inline-block bg-[#112F58] dark:bg-[#B9AB8C] text-white dark:text-[#0A192F] text-[10px] font-semibold px-2 py-0.5 rounded-full">
-                                  {badgeText}
-                                </span>
-                                <div className="text-xs font-semibold text-[#112F58] dark:text-white leading-snug mt-1 break-words">
-                                  {titleText}
-                                </div>
-                                {detailText && (
-                                  <div className={`text-xs text-slate-600 dark:text-slate-300 mt-0.5 tabular-nums font-medium break-words ${act.undone ? "line-through" : ""}`}>
-                                    {detailText}
-                                  </div>
-                                )}
-                                {subDetailText && (
-                                  <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 break-words">
-                                    {subDetailText}
-                                  </div>
-                                )}
-                              </div>
-                              {canUndo && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleUndoExecutedAction(i, actIdx)}
-                                  disabled={act.isUndoing}
-                                  className="bg-[#B9AB8C] hover:bg-[#A69776] text-[#0A192F] text-xs font-semibold px-2.5 py-1 rounded-lg border-0 cursor-pointer inline-flex items-center gap-1 shrink-0 transition-colors"
-                                  style={{ borderRadius: "8px" }}
-                                >
-                                  <RotateCcw size={12} />
-                                  {act.isUndoing ? t("Proses...", "Undoing...") : "Undo"}
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {/* KARTU KONFIRMASI HAPUS TRANSAKSI (SERAGAM NAVY/BEIGE) */}
-                  {msg.pendingDeletes && msg.pendingDeletes.length > 0 && (
-                    <div className="flex flex-col">
-                      {msg.pendingDeletes.map((delItem, delIdx) => {
-                        const tx = delItem.transaction;
-                        const isIncome = tx?.jenis === "pemasukan";
-                        const isConfirmed = delItem.status === "confirmed";
-                        const isCancelled = delItem.status === "cancelled";
-                        return (
-                          <div
-                            key={`${tx?.id || delIdx}_${delIdx}`}
-                            className={`bg-slate-50 border border-slate-200 border-l-4 shrink-0 h-auto max-h-none overflow-visible break-words ${
-                              isConfirmed
-                                ? "border-l-[#112F58] dark:border-l-[#B9AB8C]"
-                                : isCancelled
-                                ? "border-l-slate-400 dark:border-l-slate-500 opacity-80"
-                                : "border-l-[#B9AB8C] dark:border-l-[#B9AB8C]"
-                            } p-3 mt-2.5 dark:bg-slate-900/80 dark:border-slate-700 font-sans`}
-                            style={{ borderRadius: "12px" }}
-                          >
-                            <div className="flex items-start justify-between gap-2">
-                              <div className="min-w-0 flex-1">
-                                <span className="inline-block bg-[#112F58] dark:bg-[#B9AB8C] text-white dark:text-[#0A192F] text-[10px] font-semibold px-2 py-0.5 rounded-full">
-                                  {isConfirmed
-                                    ? t("Selesai", "Done")
-                                    : isCancelled
-                                    ? t("Dibatalkan", "Cancelled")
-                                    : t("Konfirmasi", "Confirm")}
-                                </span>
-                                <div className="text-xs font-semibold text-[#112F58] dark:text-white mt-1 leading-snug break-words">
-                                  {isConfirmed
-                                    ? t("Transaksi Dihapus", "Transaction Deleted")
-                                    : isCancelled
-                                    ? t("Penghapusan Dibatalkan", "Deletion Cancelled")
-                                    : t("Konfirmasi Hapus Transaksi?", "Confirm Delete Transaction?")}
-                                </div>
-                                <div className="text-xs text-slate-600 dark:text-slate-300 mt-0.5 tabular-nums font-medium break-words">
-                                  {tx?.catatan || tx?.kategori} • {isIncome ? "+" : "-"} Rp {Number(tx?.nominal || 0).toLocaleString("id-ID")}
-                                </div>
-                                <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 break-words">
-                                  {tx?.kategori} • {tx?.tanggal}
-                                </div>
-                              </div>
-                            </div>
-
-                            {delItem.status === "pending" && (
-                              <div className="grid grid-cols-2 gap-2 w-full mt-3">
-                                <button
-                                  type="button"
-                                  disabled={delItem.isProcessing}
-                                  onClick={() => handleConfirmDeleteAction(i, delIdx, true)}
-                                  className="w-full min-w-0 text-xs font-semibold py-2 px-2.5 bg-[#112F58] hover:bg-[#0A192F] text-white border-0 cursor-pointer disabled:opacity-60 transition-colors break-words"
-                                  style={{ borderRadius: "8px" }}
-                                >
-                                  {delItem.isProcessing
-                                    ? t("Menghapus...", "Deleting...")
-                                    : t("Ya, Hapus", "Yes, Delete")}
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={delItem.isProcessing}
-                                  onClick={() => handleConfirmDeleteAction(i, delIdx, false)}
-                                  className="w-full min-w-0 text-xs font-semibold py-2 px-2.5 bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:border-slate-600 dark:text-slate-200 cursor-pointer disabled:opacity-60 transition-colors break-words"
-                                  style={{ borderRadius: "8px" }}
-                                >
-                                  {t("Batal", "Cancel")}
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {/* KARTU PERSETUJUAN PERUBAHAN AI (APPROVAL GATE: SETUJUI / BATAL + UNDO) */}
-                  {msg.pendingApprovals && msg.pendingApprovals.length > 0 && (
-                    <div className="flex flex-col">
-                      {msg.pendingApprovals.map((appr, apprIdx) => {
-                        if (appr.status === "approved") {
-                          return (
-                            <div
-                              key={`${appr.id}_${apprIdx}`}
-                              className={`bg-slate-50 border border-slate-200 border-l-4 shrink-0 h-auto max-h-none overflow-visible break-words ${
-                                appr.undone
-                                  ? "border-l-slate-400 dark:border-l-slate-500 opacity-80"
-                                  : "border-l-[#112F58] dark:border-l-[#B9AB8C]"
-                              } p-3 mt-2.5 dark:bg-slate-900/80 dark:border-slate-700 font-sans`}
-                              style={{ borderRadius: "12px" }}
-                            >
-                              <div className="flex items-start justify-between gap-2">
-                                <div className="min-w-0 flex-1">
-                                  <span className="inline-block bg-[#112F58] dark:bg-[#B9AB8C] text-white dark:text-[#0A192F] text-[10px] font-semibold px-2 py-0.5 rounded-full">
-                                    {appr.undone ? t("Dipulihkan", "Undone") : t("Berhasil Diterapkan", "Applied")}
-                                  </span>
-                                  <div className="text-xs font-semibold text-[#112F58] dark:text-white leading-snug mt-1 break-words">
-                                    {appr.title}
-                                  </div>
-                                  <div className={`text-xs text-slate-600 dark:text-slate-300 mt-0.5 break-words ${appr.undone ? "line-through" : ""}`}>
-                                    {appr.summary || appr.description}
-                                  </div>
-                                </div>
-                                {!appr.undone && appr.snapshotId && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleUndoApprovalAction(i, apprIdx)}
-                                    disabled={appr.isUndoing}
-                                    className="bg-[#B9AB8C] hover:bg-[#A69776] text-[#0A192F] text-xs font-semibold px-2.5 py-1 rounded-lg border-0 cursor-pointer inline-flex items-center gap-1 shrink-0 transition-colors"
-                                    style={{ borderRadius: "8px" }}
-                                  >
-                                    <RotateCcw size={12} />
-                                    {appr.isUndoing ? t("Memulihkan...", "Restoring...") : "Undo"}
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                          );
-                        }
-
-                        const isCancelled = appr.status === "cancelled";
-                        return (
-                          <div
-                            key={`${appr.id}_${apprIdx}`}
-                            className={`bg-slate-50 border border-slate-200 border-l-4 shrink-0 h-auto max-h-none overflow-visible break-words ${
-                              isCancelled
-                                ? "border-l-slate-400 dark:border-l-slate-500 opacity-80"
-                                : appr.isDestructive
-                                ? "border-l-red-500"
-                                : "border-l-[#B9AB8C]"
-                            } p-3 mt-2.5 dark:bg-slate-900/80 dark:border-slate-700 font-sans`}
-                            style={{ borderRadius: "12px" }}
-                          >
-                            <div className="min-w-0">
-                              <span className={`inline-block text-[10px] font-semibold px-2 py-0.5 rounded-full ${
-                                isCancelled
-                                  ? "bg-slate-300 text-slate-700 dark:bg-slate-700 dark:text-slate-200"
-                                  : appr.isDestructive
-                                  ? "bg-red-600 text-white"
-                                  : "bg-[#112F58] dark:bg-[#B9AB8C] text-white dark:text-[#0A192F]"
-                              }`}>
-                                {isCancelled
-                                  ? t("Dibatalkan", "Cancelled")
-                                  : t("Konfirmasi Aksi", "Confirm Action")}
-                              </span>
-                              <div className="text-xs font-semibold text-[#112F58] dark:text-white mt-1 leading-snug break-words">
-                                {appr.title}
-                              </div>
-                              <div className="text-xs text-slate-600 dark:text-slate-300 mt-0.5 break-words">
-                                {appr.description}
-                              </div>
-                              {appr.details && appr.details.length > 0 && (
-                                <div className="mt-2 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 divide-y divide-slate-100 dark:divide-slate-700">
-                                  {appr.details.map((d, di) => (
-                                    <div key={di} className="flex items-start justify-between gap-2 px-2.5 py-1.5 text-[11px]">
-                                      <span className="text-slate-500 dark:text-slate-400 shrink-0">{d.label}</span>
-                                      <span className="font-semibold text-[#0A192F] dark:text-white text-right break-words">{d.value}</span>
-                                    </div>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
-
-                            {appr.status === "pending" && (
-                              <div className="grid grid-cols-2 gap-2 w-full mt-3">
-                                <button
-                                  type="button"
-                                  disabled={appr.isProcessing}
-                                  onClick={() => handleConfirmApprovalAction(i, apprIdx, true)}
-                                  className="w-full min-w-0 text-xs font-semibold py-2 px-2.5 bg-[#112F58] hover:bg-[#0A192F] text-white border-0 cursor-pointer disabled:opacity-60 transition-colors break-words"
-                                  style={{ borderRadius: "8px" }}
-                                >
-                                  {appr.isProcessing ? t("Menyimpan...", "Saving...") : t("Iya", "Yes")}
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={appr.isProcessing}
-                                  onClick={() => handleConfirmApprovalAction(i, apprIdx, false)}
-                                  className="w-full min-w-0 text-xs font-semibold py-2 px-2.5 bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:border-slate-600 dark:text-slate-200 cursor-pointer disabled:opacity-60 transition-colors break-words"
-                                  style={{ borderRadius: "8px" }}
-                                >
-                                  {t("Tidak", "No")}
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {/* KARTU KONFIRMASI & HASIL RESET / HAPUS MASSAL (SERAGAM NAVY/BEIGE + UNDO) */}
-                  {msg.pendingBulkActions && msg.pendingBulkActions.length > 0 && (
-                    <div className="flex flex-col">
-                      {msg.pendingBulkActions.map((bulk, bulkIdx) => {
-                        if (bulk.status === "confirmed") {
-                          return (
-                            <div
-                              key={`${bulk.id || bulkIdx}_${bulkIdx}`}
-                              className={`bg-slate-50 border border-slate-200 border-l-4 shrink-0 h-auto max-h-none overflow-visible break-words ${
-                                bulk.undone
-                                  ? "border-l-slate-400 dark:border-l-slate-500 opacity-80"
-                                  : "border-l-[#112F58] dark:border-l-[#B9AB8C]"
-                              } p-3 mt-2.5 dark:bg-slate-900/80 dark:border-slate-700 font-sans`}
-                              style={{ borderRadius: "12px" }}
-                            >
-                              <div className="flex items-start justify-between gap-2">
-                                <div className="min-w-0 flex-1">
-                                  <span className="inline-block bg-[#112F58] dark:bg-[#B9AB8C] text-white dark:text-[#0A192F] text-[10px] font-semibold px-2 py-0.5 rounded-full">
-                                    {bulk.undone ? t("Dipulihkan", "Restored") : t("Selesai", "Completed")}
-                                  </span>
-                                  <div className="text-xs font-semibold text-[#112F58] dark:text-white leading-snug mt-1 break-words">
-                                    {bulk.undone
-                                      ? t("Data Berhasil Dipulihkan (Undo)", "Data Restored (Undo)")
-                                      : t("Reset & Hapus Massal Selesai", "Bulk Reset Completed")}
-                                  </div>
-                                  <div className={`text-xs text-slate-600 dark:text-slate-300 mt-0.5 break-words ${bulk.undone ? "line-through" : ""}`}>
-                                    {bulk.summary || bulk.description}
-                                  </div>
-                                </div>
-                                {!bulk.undone && bulk.snapshotId && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleUndoBulkAction(i, bulkIdx)}
-                                    disabled={bulk.isUndoing}
-                                    className="bg-[#B9AB8C] hover:bg-[#A69776] text-[#0A192F] text-xs font-semibold px-2.5 py-1 rounded-lg border-0 cursor-pointer inline-flex items-center gap-1 shrink-0 transition-colors"
-                                    style={{ borderRadius: "8px" }}
-                                  >
-                                    <RotateCcw size={12} />
-                                    {bulk.isUndoing ? t("Memulihkan...", "Restoring...") : "Undo"}
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                          );
-                        }
-
-                        const isCancelled = bulk.status === "cancelled";
-                        return (
-                          <div
-                            key={`${bulk.id || bulkIdx}_${bulkIdx}`}
-                            className={`bg-slate-50 border border-slate-200 border-l-4 shrink-0 h-auto max-h-none overflow-visible break-words ${
-                              isCancelled
-                                ? "border-l-slate-400 dark:border-l-slate-500 opacity-80"
-                                : "border-l-[#B9AB8C] dark:border-l-[#B9AB8C]"
-                            } p-3 mt-2.5 dark:bg-slate-900/80 dark:border-slate-700 font-sans`}
-                            style={{ borderRadius: "12px" }}
-                          >
-                            <div className="min-w-0">
-                              <span className="inline-block bg-[#112F58] dark:bg-[#B9AB8C] text-white dark:text-[#0A192F] text-[10px] font-semibold px-2 py-0.5 rounded-full">
-                                {isCancelled ? t("Dibatalkan", "Cancelled") : t("Persetujuan Perubahan", "Approval Required")}
-                              </span>
-                              <div className="text-xs font-semibold text-[#112F58] dark:text-white mt-1 leading-snug break-words">
-                                {isCancelled
-                                  ? t("Aksi Massal Dibatalkan", "Bulk Action Cancelled")
-                                  : bulk.title}
-                              </div>
-                              <div className="text-xs text-slate-600 dark:text-slate-300 mt-0.5 break-words">
-                                {bulk.description}
-                              </div>
-                            </div>
-
-                            {bulk.status === "pending" && (
-                              <div className="grid grid-cols-2 gap-2 w-full mt-3">
-                                <button
-                                  type="button"
-                                  disabled={bulk.isProcessing}
-                                  onClick={() => handleConfirmBulkAction(i, bulkIdx, true)}
-                                  className="w-full min-w-0 text-xs font-semibold py-2 px-2.5 bg-[#112F58] hover:bg-[#0A192F] text-white border-0 cursor-pointer disabled:opacity-60 transition-colors break-words"
-                                  style={{ borderRadius: "8px" }}
-                                >
-                                  {bulk.isProcessing
-                                    ? t("Memproses...", "Processing...")
-                                    : t("Iya", "Yes")}
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={bulk.isProcessing}
-                                  onClick={() => handleConfirmBulkAction(i, bulkIdx, false)}
-                                  className="w-full min-w-0 text-xs font-semibold py-2 px-2.5 bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:border-slate-600 dark:text-slate-200 cursor-pointer disabled:opacity-60 transition-colors break-words"
-                                  style={{ borderRadius: "8px" }}
-                                >
-                                  {t("Tidak", "No")}
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </motion.div>
-              ))}
-              {isTyping && (
-                <div
-                  className={`mr-auto shrink-0 h-auto max-h-none overflow-visible p-2.5 px-3.5 shadow-sm border ${darkMode ? "bg-slate-800 border-slate-700 text-white" : "bg-white border-slate-200 text-[#0A192F]"}`}
-                  style={{ borderRadius: "4px 16px 16px 16px" }}
-                >
-                  <div className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold">
-                    <Sparkles size={15} className="text-[#112F58] dark:text-[#B9AB8C] animate-pulse shrink-0" />
-                    <span>{t("Sedang memproses dengan AI Agent...", "Processing with AI Agent...")}</span>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* INPUT AREA */}
-            <div className={`p-3 border-t shrink-0 ${darkMode ? "bg-slate-900 border-slate-700" : "bg-white border-[#CBD5E1]"}`}>
-              {isListening && (
-                <div className="mb-2 px-3 py-1.5 rounded-xl bg-red-100 dark:bg-red-950 border border-[#B91C1C] dark:border-[#F87171] flex items-center gap-2 text-[#B91C1C] dark:text-[#F87171] text-xs sm:text-sm font-semibold">
-                  <div className="w-2.5 h-2.5 rounded-full bg-[#B91C1C] dark:bg-[#F87171] animate-ping shrink-0" />
-                  <span>{t("🎙️ Bicara sekarang... MOODUIT sedang mendengarkan", "🎙️ Speak now... MOODUIT is listening")}</span>
-                </div>
-              )}
-              <div className="flex items-center gap-2 mooduit-chat-input-wrapper bg-slate-100 dark:bg-[#0F172A] border border-[#CBD5E1] dark:border-slate-600 rounded-2xl px-3 py-2">
-                <textarea
-                  rows={2}
-                  value={chatInput}
-                  onChange={(e) => setChatInput(e.target.value)}
-                  onKeyDown={handleKeyDown}
-                  className="bg-transparent border-0 outline-none focus:ring-0 resize-none shadow-none p-0 pr-2 flex-1 min-w-0 text-[#0A192F] dark:text-white placeholder:text-[#334155] dark:placeholder:text-[#CBD5E1] text-sm sm:text-base font-medium leading-normal"
-                  placeholder={isListening ? t("Mendengarkan suara kamu...", "Listening to your voice...") : t("Catat, edit, hapus, atau tanya saldo...", "Log, edit, delete, or check balance...")}
-                  style={{
-                    minHeight: "44px",
-                    maxHeight: "120px",
-                    outline: "none",
-                    border: 0,
-                    boxShadow: "none",
-                    background: "transparent",
-                  }}
-                />
-                <button
-                  type="button"
-                  onClick={toggleListening}
-                  className={`p-2 rounded-full border-0 transition-all flex items-center justify-center shrink-0 cursor-pointer bg-transparent ${
-                    isListening
-                      ? "text-[#B91C1C] dark:text-[#F87171]"
-                      : "text-[#0A192F] dark:text-white"
-                  }`}
-                  title={isListening ? t("Hentikan Merekam", "Stop Recording") : t("Kirim Pesan Suara (Voice Note)", "Voice Input")}
-                  style={{ width: "38px", height: "38px" }}
-                >
-                  {isListening ? <MicOff size={18} /> : <Mic size={18} />}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSendMessage}
-                  disabled={!chatInput.trim() || isTyping}
-                  className={`p-2 rounded-xl border-0 transition-all flex items-center justify-center shrink-0 cursor-pointer ${
-                    chatInput.trim() && !isTyping
-                      ? "bg-[#112F58] text-white"
-                      : "bg-slate-200 dark:bg-slate-700 text-[#334155] dark:text-[#CBD5E1] cursor-not-allowed"
-                  }`}
-                  style={{ width: "38px", height: "38px" }}
-                  title={t("Kirim Pesan", "Send Message")}
-                >
-                  <Send size={18} />
-                </button>
-              </div>
-            </div>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* Floating AI Toggle Button */}
-      {!(isMobile && isChatOpen) && (
-        <div 
-          className="position-fixed end-0 m-4 d-flex flex-column align-items-end"
-          style={{
-            zIndex: 1050,
-            bottom: isMobile ? "85px" : "20px",
-            right: "20px",
-            transform: `translate(${pos.x}px, ${pos.y}px)`,
-            transition: isDragging.current ? "none" : "transform 0.15s ease-out",
-            touchAction: "none"
-          }}
-        >
-          <motion.button
-            className={`btn rounded-circle p-3 shadow-lg border border-white border-2 transition-all duration-200 floating-ai-btn ${
-              isChatOpen
-                ? "bg-white text-primary-mooduit"
-                : "bg-white text-[#112F58] hover:bg-gray-100"
-            }`}
-            whileHover={{ scale: 1.05 }}
-            whileTap={{ scale: 0.95 }}
-            onPointerDown={handlePointerDown}
-            onPointerMove={handlePointerMove}
-            onPointerUp={handlePointerUp}
-            style={{ touchAction: "none", cursor: isDragging.current ? "grabbing" : "grab" }}
-            title="Tanya AI Mooduit"
-          >
-            {isChatOpen ? (
-              <X size={28} />
-            ) : (
-              <Sparkles size={28} className="animate-pulse" />
-            )}
-          </motion.button>
-        </div>
-      )}
 
       {/* Edit Modal Target Impian */}
       <AnimatePresence>
@@ -5731,20 +5351,20 @@ export default function Dashboard({
                   transition={{ duration: 1.45, repeat: Infinity, ease: "easeInOut" }}
                 />
                 <motion.div
-                  className="position-relative text-6xl"
+                  className="position-relative flex items-center justify-center"
                   style={{ filter: "drop-shadow(0 8px 12px rgba(249,115,22,0.35))", transformOrigin: "50% 85%" }}
                   animate={{ y: [2, -7, 1, -4, 2], scale: [0.96, 1.08, 1, 1.05, 0.96], rotate: [-3, 3, -2, 2, -3] }}
                   transition={{ duration: 1.15, repeat: Infinity, ease: "easeInOut" }}
                 >
-                  🔥
+                  <Flame className="w-14 h-14 text-orange-500 fill-orange-500/25" strokeWidth={1.75} />
                 </motion.div>
               </div>
-              <h3 className="fw-800 text-[#0A192F] dark:text-white text-2xl mb-1">
+              <h3 className="fw-800 text-[#0A192F] dark:text-white text-2xl mb-1 inline-flex items-center justify-center gap-2">
                 {streakCount === 1
-                  ? t("Streak Dimulai! 🔥", "Streak Started! 🔥")
+                  ? t("Streak Dimulai!", "Streak Started!")
                   : streakIncreasedToday
-                  ? t("Streak Bertambah! 🔥", "Streak Increased! 🔥")
-                  : t("Streak Menyala! 🔥", "Streak is Glowing! 🔥")}
+                  ? t("Streak Bertambah!", "Streak Increased!")
+                  : t("Streak Menyala!", "Streak is Glowing!")}
               </h3>
               <div
                 className="inline-block px-4 py-1.5 font-extrabold rounded-full text-sm mb-3"
@@ -6526,19 +6146,20 @@ export default function Dashboard({
                 <label className="block text-xs font-bold uppercase text-[#334155] dark:text-[#CBD5E1] mb-1.5">
                   {t("Pilih Ikon", "Select Icon")}
                 </label>
-                <div className="grid grid-cols-6 gap-2">
-                  {POCKET_ICON_OPTIONS.map((ic) => (
+                <div className="grid grid-cols-5 gap-2">
+                  {POCKET_ICON_KEYS.map((ic) => (
                     <button
                       key={ic}
                       type="button"
                       onClick={() => setPocketFormIcon(ic)}
-                      className={`h-10 rounded-xl text-xl flex items-center justify-center border cursor-pointer transition-all ${
+                      aria-label={ic}
+                      className={`h-11 rounded-xl flex items-center justify-center border cursor-pointer transition-all ${
                         pocketFormIcon === ic
-                          ? "bg-[#112F58] border-[#112F58] scale-105"
-                          : "bg-slate-50 dark:bg-slate-800 border-[#CBD5E1] dark:border-slate-600"
+                          ? "bg-[#112F58] border-[#112F58] text-white scale-105 shadow-sm"
+                          : "bg-slate-50 dark:bg-slate-800 border-[#CBD5E1] dark:border-slate-600 text-[#112F58] dark:text-slate-200 hover:border-[#112F58]"
                       }`}
                     >
-                      {ic}
+                      <PocketIcon name={ic} className="w-5 h-5" strokeWidth={1.75} />
                     </button>
                   ))}
                 </div>
@@ -6581,10 +6202,13 @@ export default function Dashboard({
               className="w-full max-w-md bg-white dark:bg-slate-900 border border-[#CBD5E1] dark:border-slate-700 rounded-3xl p-5 shadow-2xl space-y-4"
             >
               <div className="flex items-center justify-between">
-                <h3 className="text-lg font-extrabold text-[#0A192F] dark:text-white mb-0">
-                  {pocketMoveModal.direction === "in"
-                    ? `${t("Alokasi ke", "Allocate to")} ${pocketMoveModal.pocket.icon} ${pocketMoveModal.pocket.name}`
-                    : `${t("Tarik dari", "Withdraw from")} ${pocketMoveModal.pocket.icon} ${pocketMoveModal.pocket.name}`}
+                <h3 className="text-lg font-extrabold text-[#0A192F] dark:text-white mb-0 inline-flex items-center gap-2">
+                  <PocketIcon name={pocketMoveModal.pocket.icon} className="w-5 h-5 text-[#112F58] dark:text-[#B9AB8C]" strokeWidth={1.75} />
+                  <span>
+                    {pocketMoveModal.direction === "in"
+                      ? `${t("Alokasi ke", "Allocate to")} ${pocketMoveModal.pocket.name}`
+                      : `${t("Tarik dari", "Withdraw from")} ${pocketMoveModal.pocket.name}`}
+                  </span>
                 </h3>
                 <button
                   type="button"

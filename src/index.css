@@ -1170,34 +1170,43 @@ canvas {
 }
 
 /* Subtle Christmas snowfall animation for Balance, Active Wallet & Future Pocket cards */
-@keyframes mooduitSnowfall {
+@keyframes christmasSnowfall {
   0% {
-    transform: translate3d(0, -14px, 0) rotate(0deg);
+    transform: translate3d(0, -16px, 0) rotate(0deg);
     opacity: 0;
   }
-  18% {
-    opacity: 0.42;
+  12% {
+    opacity: 1;
   }
-  82% {
-    opacity: 0.34;
+  35% {
+    transform: translate3d(10px, 52px, 0) rotate(65deg);
+    opacity: 1;
+  }
+  65% {
+    transform: translate3d(-8px, 108px, 0) rotate(130deg);
+    opacity: 1;
+  }
+  88% {
+    opacity: 1;
   }
   100% {
-    transform: translate3d(14px, 160px, 0) rotate(180deg);
+    transform: translate3d(8px, 168px, 0) rotate(200deg);
     opacity: 0;
   }
 }
 
-.mooduit-snowflake {
-  animation-name: mooduitSnowfall;
+.christmas-snowfall-particle {
+  animation-name: christmasSnowfall;
   animation-timing-function: linear;
   animation-iteration-count: infinite;
   will-change: transform, opacity;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .mooduit-snowflake {
+  .christmas-snowfall-particle {
     animation: none !important;
-    opacity: 0.18 !important;
+    opacity: 0.35 !important;
+    transform: translate3d(0, 28px, 0) !important;
   }
 }
 
