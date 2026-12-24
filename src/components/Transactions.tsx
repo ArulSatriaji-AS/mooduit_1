@@ -483,7 +483,7 @@ export default function Transactions({ transactions: propsTransactions, setTrans
   };
 
   return (
-    <div className="w-full max-w-full px-4 pt-5 sm:pt-6 md:pt-8 mx-auto box-border overflow-x-hidden flex flex-col gap-4 pb-24 relative riwayat-kunci-mati">
+    <div className="w-full max-w-full px-4 pt-5 sm:pt-6 md:pt-8 mx-auto box-border overflow-x-hidden flex flex-col gap-4 pb-28 md:pb-8 relative riwayat-kunci-mati">
       <style>
         {`
           .riwayat-kunci-mati { width: 100% !important; max-width: 100vw !important; overflow-x: hidden !important; box-sizing: border-box !important; }
@@ -500,8 +500,8 @@ export default function Transactions({ transactions: propsTransactions, setTrans
         </div>
       </div>
 
-      <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5 w-full mb-2">
-        <div className="relative flex-1 min-w-[200px]">
+      <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 w-full mb-2">
+        <div className="relative w-full sm:flex-1 min-w-0">
           <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-[#334155] dark:text-[#CBD5E1] flex items-center">
             <Search size={18} />
           </span>
@@ -510,16 +510,17 @@ export default function Transactions({ transactions: propsTransactions, setTrans
             placeholder={t('Cari transaksi...', 'Search transactions...')}
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            className="w-full h-12 bg-white dark:bg-slate-800 text-[#0A192F] dark:text-white border border-slate-200 dark:border-slate-700 rounded-2xl pl-11 pr-4 focus:border-[#112F58] dark:focus:border-[#B9AB8C] focus:outline-none transition-all placeholder-[#64748B] dark:placeholder-slate-400 text-sm font-semibold shadow-sm"
+            className="w-full h-11 bg-white dark:bg-slate-800 text-[#0A192F] dark:text-white border border-slate-200 dark:border-slate-700 rounded-2xl pl-11 pr-4 focus:border-[#112F58] dark:focus:border-[#B9AB8C] focus:outline-none transition-all placeholder-[#64748B] dark:placeholder-slate-400 text-sm font-semibold shadow-sm"
+            style={{ borderRadius: '16px' }}
           />
         </div>
         
-        <div className="flex items-center gap-2.5 w-full sm:w-auto shrink-0 relative">
-          <div className="relative flex-1 sm:flex-none">
+        <div className="grid grid-cols-2 sm:flex gap-2.5 shrink-0 w-full sm:w-auto relative">
+          <div className="relative min-w-0">
             <button
               type="button"
               onClick={() => setIsMonthDropdownOpen(!isMonthDropdownOpen)}
-              className="w-full sm:w-auto h-12 px-5 rounded-2xl shrink-0 inline-flex items-center justify-center gap-2 text-sm font-semibold whitespace-nowrap bg-white dark:bg-slate-800 text-[#112F58] dark:text-slate-100 border border-slate-200 dark:border-slate-700 shadow-sm cursor-pointer outline-none transition-colors hover:border-[#112F58] hover:bg-slate-50 dark:hover:bg-slate-700"
+              className="w-full sm:w-auto h-11 px-4 rounded-2xl shrink-0 inline-flex items-center justify-center gap-2 text-sm font-semibold whitespace-nowrap bg-white dark:bg-slate-800 text-[#112F58] dark:text-slate-100 border border-slate-200 dark:border-slate-700 shadow-sm cursor-pointer outline-none transition-colors hover:border-[#112F58] hover:bg-slate-50 dark:hover:bg-slate-700"
               style={{ borderRadius: '16px' }}
             >
               <Calendar size={16} className="shrink-0 text-[#112F58] dark:text-slate-200" />
@@ -534,7 +535,7 @@ export default function Transactions({ transactions: propsTransactions, setTrans
                     initial={{ opacity: 0, y: -10 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: -10 }}
-                    className="absolute top-full right-0 mt-2 w-full min-w-[160px] sm:min-w-[180px] bg-white dark:bg-slate-800 rounded-2xl shadow-xl border border-[#CBD5E1] dark:border-slate-700 z-[99999] overflow-hidden py-2"
+                    className="absolute top-full left-0 sm:left-auto sm:right-0 mt-2 w-full min-w-[160px] sm:min-w-[180px] bg-white dark:bg-slate-800 rounded-2xl shadow-xl border border-[#CBD5E1] dark:border-slate-700 z-[99999] overflow-hidden py-2"
                   >
                     <div
                       onClick={() => { setFilterBulan('semua'); setIsMonthDropdownOpen(false); }}
@@ -568,7 +569,7 @@ export default function Transactions({ transactions: propsTransactions, setTrans
               }
               setIsFilterModalOpen(true); 
             }}
-            className="flex-1 sm:flex-none h-12 px-5 rounded-2xl shrink-0 inline-flex items-center justify-center gap-2 text-sm font-semibold whitespace-nowrap bg-white dark:bg-slate-800 text-[#112F58] dark:text-slate-100 border border-slate-200 dark:border-slate-700 shadow-sm cursor-pointer transition-colors hover:border-[#112F58] hover:bg-slate-50 dark:hover:bg-slate-700"
+            className="w-full sm:w-auto h-11 px-4 rounded-2xl shrink-0 inline-flex items-center justify-center gap-2 text-sm font-semibold whitespace-nowrap bg-white dark:bg-slate-800 text-[#112F58] dark:text-slate-100 border border-slate-200 dark:border-slate-700 shadow-sm cursor-pointer transition-colors hover:border-[#112F58] hover:bg-slate-50 dark:hover:bg-slate-700"
             style={{ borderRadius: '16px' }}
           >
             <Filter size={16} className="shrink-0 text-[#112F58] dark:text-slate-200" />
@@ -606,10 +607,10 @@ export default function Transactions({ transactions: propsTransactions, setTrans
                 <motion.div 
                   key={tx.id} 
                   onClick={() => platformNativeEditFunction(tx)}
-                  className="w-full bg-white dark:bg-slate-800 rounded-2xl p-4 shadow-sm border border-[#CBD5E1] dark:border-slate-700 flex items-center justify-between gap-3.5 box-border hover:bg-slate-50 dark:hover:bg-slate-700/60 transition-all duration-200 cursor-pointer group"
+                  className="flex items-center gap-3 p-3.5 rounded-2xl w-full overflow-hidden bg-white dark:bg-slate-800 shadow-sm border border-[#CBD5E1] dark:border-slate-700 box-border hover:bg-slate-50 dark:hover:bg-slate-700/60 transition-all duration-200 cursor-pointer group"
                   initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(i * 0.05, 0.2) }}
                 >
-                  <div className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-slate-700/80 flex items-center justify-center shrink-0 pointer-events-none">
+                  <div className="w-10 h-10 rounded-xl shrink-0 flex items-center justify-center bg-slate-100 dark:bg-slate-700/80 pointer-events-none">
                     <CategoryIcon
                       category={tx.kategori}
                       type={tx.jenis}
@@ -618,8 +619,10 @@ export default function Transactions({ transactions: propsTransactions, setTrans
                     />
                   </div>
                   <div className="flex-1 min-w-0 pointer-events-none">
-                    <h4 className="font-bold text-sm text-[#0A192F] dark:text-white m-0 truncate transition-colors">{(tx.catatan || tx.kategori)}</h4>
-                    <p className="text-xs text-[#334155] dark:text-[#CBD5E1] font-medium mt-0.5 mb-0 truncate">
+                    <h4 className="text-sm font-semibold truncate block text-[#0A192F] dark:text-white m-0 leading-snug transition-colors">
+                      {(tx.catatan || tx.kategori)}
+                    </h4>
+                    <p className="text-xs text-slate-500 dark:text-[#CBD5E1] truncate block font-medium mt-0.5 mb-0 leading-snug">
                       {formatTanggalIndo(tx.tanggal)} • {tx.kategori}
                       {(() => {
                         const w = tx.wallet_id ? availableWallets.find(aw => String(aw.id) === String(tx.wallet_id)) : null;
@@ -627,26 +630,28 @@ export default function Transactions({ transactions: propsTransactions, setTrans
                       })()}
                     </p>
                   </div>
-                  <div className="flex flex-col items-end gap-1 text-right shrink-0 pointer-events-none">
-                    <span className={`text-sm font-bold tabular-nums whitespace-nowrap ${isPemasukan ? 'text-[#047857] dark:text-[#34D399]' : 'text-[#B91C1C] dark:text-[#F87171]'}`}>
-                      {isPemasukan ? '+' : '-'}Rp{Number(tx.nominal || 0).toLocaleString('id-ID')}
-                    </span>
-                    <span className={`text-[9px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap leading-tight ${isPemasukan ? 'bg-emerald-100 dark:bg-emerald-950/60 text-[#047857] dark:text-[#34D399]' : 'bg-red-100 dark:bg-red-950/60 text-[#B91C1C] dark:text-[#F87171]'}`}>
-                      {isPemasukan ? t('PEMASUKAN', 'INCOME') : t('PENGELUARAN', 'EXPENSE')}
-                    </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex flex-col items-end gap-0.5 text-right whitespace-nowrap pointer-events-none">
+                      <span className={`text-sm font-bold tabular-nums whitespace-nowrap ${isPemasukan ? 'text-[#047857] dark:text-[#34D399]' : 'text-[#B91C1C] dark:text-[#F87171]'}`}>
+                        {isPemasukan ? '+' : '-'}Rp{Number(tx.nominal || 0).toLocaleString('id-ID')}
+                      </span>
+                      <span className={`text-[9px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap leading-tight ${isPemasukan ? 'bg-emerald-100 dark:bg-emerald-950/60 text-[#047857] dark:text-[#34D399]' : 'bg-red-100 dark:bg-red-950/60 text-[#B91C1C] dark:text-[#F87171]'}`}>
+                        {isPemasukan ? t('PEMASUKAN', 'INCOME') : t('PENGELUARAN', 'EXPENSE')}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        platformNativeDeleteFunction(tx.id, e);
+                      }}
+                      className="p-2 rounded-full shrink-0 text-slate-400 hover:bg-red-50 hover:text-red-600 dark:text-slate-400 dark:hover:bg-red-950/50 dark:hover:text-red-400 transition-colors border-0 bg-transparent flex items-center justify-center cursor-pointer pointer-events-auto"
+                      title={t('Hapus Transaksi', 'Delete Transaction')}
+                      aria-label={t('Hapus Transaksi', 'Delete Transaction')}
+                    >
+                      <Trash2 size={16} />
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      platformNativeDeleteFunction(tx.id, e);
-                    }}
-                    className="p-2 rounded-full text-slate-400 hover:bg-red-50 hover:text-red-600 dark:text-slate-400 dark:hover:bg-red-950/50 dark:hover:text-red-400 transition-colors border-0 bg-transparent flex items-center justify-center cursor-pointer pointer-events-auto shrink-0"
-                    title={t('Hapus Transaksi', 'Delete Transaction')}
-                    aria-label={t('Hapus Transaksi', 'Delete Transaction')}
-                  >
-                    <Trash2 size={16} />
-                  </button>
                 </motion.div>
               );
             })

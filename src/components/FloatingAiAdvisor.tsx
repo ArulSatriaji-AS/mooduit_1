@@ -11,6 +11,8 @@ import {
   VolumeX,
   RotateCcw,
   Lock,
+  ImagePlus,
+  Loader2,
 } from "lucide-react";
 import { useThemeLanguage } from "../context/ThemeLanguageContext";
 import {
@@ -107,11 +109,90 @@ interface ChatMessage {
   text: string;
   isAi: boolean;
   isNew?: boolean;
+  imageDataUrl?: string;
   executedActions?: ExecutedActionItem[];
   pendingDeletes?: PendingDeleteItem[];
   pendingBulkActions?: PendingBulkActionItem[];
   pendingApprovals?: PendingApprovalItem[];
 }
+
+interface PendingChatImage {
+  dataUrl: string;
+  base64: string;
+  mimeType: string;
+  name?: string;
+}
+
+const compressImageFileToPayload = (file: File): Promise<PendingChatImage> =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Gagal membaca file gambar."));
+    reader.onload = () => {
+      const rawDataUrl = typeof reader.result === "string" ? reader.result : "";
+      if (!rawDataUrl) {
+        reject(new Error("Data gambar kosong."));
+        return;
+      }
+      const img = new Image();
+      img.onerror = () => {
+        const match = rawDataUrl.match(/^data:([^;]+);base64,(.+)$/s);
+        if (!match) {
+          reject(new Error("Format gambar tidak didukung."));
+          return;
+        }
+        resolve({
+          dataUrl: rawDataUrl,
+          mimeType: match[1] || file.type || "image/jpeg",
+          base64: match[2],
+          name: file.name,
+        });
+      };
+      img.onload = () => {
+        const maxSide = 1280;
+        let { width, height } = img;
+        if (width > maxSide || height > maxSide) {
+          const ratio = Math.min(maxSide / width, maxSide / height);
+          width = Math.max(1, Math.round(width * ratio));
+          height = Math.max(1, Math.round(height * ratio));
+        }
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          const match = rawDataUrl.match(/^data:([^;]+);base64,(.+)$/s);
+          if (!match) {
+            reject(new Error("Gagal memproses gambar."));
+            return;
+          }
+          resolve({
+            dataUrl: rawDataUrl,
+            mimeType: match[1] || file.type || "image/jpeg",
+            base64: match[2],
+            name: file.name,
+          });
+          return;
+        }
+        ctx.fillStyle = "#FFFFFF";
+        ctx.fillRect(0, 0, width, height);
+        ctx.drawImage(img, 0, 0, width, height);
+        const compressedUrl = canvas.toDataURL("image/jpeg", 0.82);
+        const match = compressedUrl.match(/^data:([^;]+);base64,(.+)$/s);
+        if (!match) {
+          reject(new Error("Gagal mengonversi gambar."));
+          return;
+        }
+        resolve({
+          dataUrl: compressedUrl,
+          mimeType: "image/jpeg",
+          base64: match[2],
+          name: file.name,
+        });
+      };
+      img.src = rawDataUrl;
+    };
+    reader.readAsDataURL(file);
+  });
 
 interface AnimatedMessageTextProps {
   text: string;
@@ -202,6 +283,9 @@ export const FloatingAiAdvisor: React.FC<FloatingAiAdvisorProps> = ({
   const [chatInput, setChatInput] = React.useState("");
   const [messages, setMessages] = React.useState<ChatMessage[]>([]);
   const [isTyping, setIsTyping] = React.useState(false);
+  const [loadingStageIndex, setLoadingStageIndex] = React.useState(0);
+  const [pendingImage, setPendingImage] = React.useState<PendingChatImage | null>(null);
+  const [isLastRequestWithImage, setIsLastRequestWithImage] = React.useState(false);
 
   const [isListening, setIsListening] = React.useState(false);
   const [speakingMsgIndex, setSpeakingMsgIndex] = React.useState<number | null>(null);
@@ -210,7 +294,9 @@ export const FloatingAiAdvisor: React.FC<FloatingAiAdvisorProps> = ({
 
   const chatScrollRef = React.useRef<HTMLDivElement>(null);
   const textareaRef = React.useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = React.useRef<HTMLInputElement>(null);
   const messagesRef = React.useRef<ChatMessage[]>([]);
+  const pendingImageRef = React.useRef<PendingChatImage | null>(null);
   const isTypingRef = React.useRef(false);
   const autoSendingRef = React.useRef(false);
   const isLoggedInRef = React.useRef(isLoggedIn);
@@ -220,7 +306,22 @@ export const FloatingAiAdvisor: React.FC<FloatingAiAdvisorProps> = ({
   }, [messages]);
 
   React.useEffect(() => {
+    pendingImageRef.current = pendingImage;
+  }, [pendingImage]);
+
+  React.useEffect(() => {
     isTypingRef.current = isTyping;
+    if (!isTyping) {
+      setLoadingStageIndex(0);
+      return;
+    }
+    setLoadingStageIndex(0);
+    const t1 = window.setTimeout(() => setLoadingStageIndex(1), 1300);
+    const t2 = window.setTimeout(() => setLoadingStageIndex(2), 3000);
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
   }, [isTyping]);
 
   React.useEffect(() => {
@@ -1343,23 +1444,42 @@ export const FloatingAiAdvisor: React.FC<FloatingAiAdvisorProps> = ({
       }
 
       const rawText = typeof explicitText === "string" ? explicitText : chatInput;
-      const userMessage = rawText.trim();
-      if (!userMessage || isTypingRef.current) return;
+      const queuedImage = typeof explicitText === "string" ? null : pendingImageRef.current;
+      const trimmedText = rawText.trim();
+      if ((!trimmedText && !queuedImage) || isTypingRef.current) return;
+
+      const userMessage =
+        trimmedText ||
+        t(
+          "Tolong analisa gambar ini dan siapkan pencatatannya.",
+          "Please analyze this image and prepare the matching record.",
+        );
 
       const wasVoiceInput = typeof explicitText !== "string" && isVoiceInteraction;
       setIsVoiceInteraction(false);
+      setIsLastRequestWithImage(Boolean(queuedImage));
 
       const baseMessages = messagesRef.current;
       const updatedMessages: ChatMessage[] = [
         ...baseMessages,
-        { text: userMessage, isAi: false },
+        {
+          text: userMessage,
+          isAi: false,
+          ...(queuedImage ? { imageDataUrl: queuedImage.dataUrl } : {}),
+        },
       ];
       messagesRef.current = updatedMessages;
       setMessages(updatedMessages);
       setChatInput("");
+      if (queuedImage) {
+        setPendingImage(null);
+        pendingImageRef.current = null;
+        if (fileInputRef.current) fileInputRef.current.value = "";
+      }
       if (textareaRef.current) {
         textareaRef.current.style.height = "auto";
       }
+      setLoadingStageIndex(0);
       setIsTyping(true);
       isTypingRef.current = true;
 
@@ -1391,6 +1511,18 @@ export const FloatingAiAdvisor: React.FC<FloatingAiAdvisorProps> = ({
             body: JSON.stringify({
               message: userMessage,
               messages: updatedMessages.map((m) => ({ text: m.text, isAi: m.isAi })),
+              ...(queuedImage
+                ? {
+                    image: {
+                      data: queuedImage.base64,
+                      mimeType: queuedImage.mimeType,
+                    },
+                    inlineData: {
+                      data: queuedImage.base64,
+                      mimeType: queuedImage.mimeType,
+                    },
+                  }
+                : {}),
               language,
               user_email,
               clientLocalDate: getDeviceLocalDate(),
@@ -1603,15 +1735,29 @@ export const FloatingAiAdvisor: React.FC<FloatingAiAdvisorProps> = ({
       } else {
         let hybridRecovered = false;
         try {
-          const hybridRes = await callGeminiHybrid({
-            contents: updatedMessages.map((m) => ({
+          const hybridContents = updatedMessages.map((m, idx) => {
+            const isLatestWithImg = Boolean(queuedImage && idx === updatedMessages.length - 1 && !m.isAi);
+            const contentBlocks: any[] = [];
+            if (isLatestWithImg && queuedImage) {
+              contentBlocks.push({
+                inlineData: {
+                  data: queuedImage.base64,
+                  mimeType: queuedImage.mimeType,
+                },
+              });
+            }
+            contentBlocks.push({ type: "text", text: String(m.text || "") });
+            return {
               type: m.isAi ? "model_output" : "user_input",
-              content: [{ type: "text", text: String(m.text || "") }],
-            })),
+              content: contentBlocks,
+            };
+          });
+          const hybridRes = await callGeminiHybrid({
+            contents: hybridContents,
             systemInstruction:
               language === "en"
-                ? "You are MOODUIT AI Advisor, a concise personal finance assistant. Answer directly in English without fabricating user transaction data."
-                : "Kamu adalah MOODUIT AI Advisor, asisten keuangan pribadi yang ringkas. Jawab langsung dalam Bahasa Indonesia tanpa mengarang data transaksi pengguna.",
+                ? "You are MOODUIT AI Advisor, a concise personal finance assistant. If an image (receipt, transfer proof, wallet balance, or debt note) is attached, read the nominal, type (income/expense), wallet name, date, and debt notes accurately without fabricating data."
+                : "Kamu adalah MOODUIT AI Advisor, asisten keuangan pribadi yang ringkas. Jika ada gambar terlampir (struk, bukti transfer, saldo dompet, atau catatan utang), baca nominal, jenis (pemasukan/pengeluaran), nama dompet, tanggal, dan catatan utang secara akurat tanpa mengarang data.",
             model: "gemini-2.5-flash",
           });
           if (hybridRes.text) {
@@ -1703,16 +1849,91 @@ export const FloatingAiAdvisor: React.FC<FloatingAiAdvisorProps> = ({
     }
   };
 
+  const attachImageFile = React.useCallback(
+    async (file: File | null | undefined) => {
+      if (!file) return;
+      if (!file.type.startsWith("image/")) {
+        toast.error(t("Hanya file gambar yang didukung.", "Only image files are supported."));
+        return;
+      }
+      if (file.size > 10 * 1024 * 1024) {
+        toast.error(t("Ukuran gambar maksimal 10 MB.", "Maximum image size is 10 MB."));
+        return;
+      }
+      try {
+        const compressed = await compressImageFileToPayload(file);
+        setPendingImage(compressed);
+        pendingImageRef.current = compressed;
+      } catch (err: any) {
+        toast.error(err?.message || t("Gagal memuat gambar.", "Failed to load image."));
+      }
+    },
+    [t],
+  );
+
+  const handleImageFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    await attachImageFile(file);
+    e.target.value = "";
+  };
+
+  const handleChatPaste = async (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (item.type.startsWith("image/")) {
+        const file = item.getAsFile();
+        if (file) {
+          e.preventDefault();
+          await attachImageFile(file);
+          return;
+        }
+      }
+    }
+  };
+
+  const liveProgressStages = React.useMemo(
+    () => [
+      isLastRequestWithImage
+        ? t("Membaca perintah & gambar...", "Reading prompt & image...")
+        : t("Membaca perintah...", "Reading prompt..."),
+      t("Menganalisa data keuangan...", "Analyzing financial data..."),
+      t("Menyiapkan konfirmasi aksi...", "Preparing action confirmation..."),
+    ],
+    [isLastRequestWithImage, t],
+  );
+
   return (
     <>
+      {/* Mobile click-outside backdrop */}
+      <AnimatePresence>
+        {isChatOpen && isMobile && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }}
+            onClick={() => {
+              if ("speechSynthesis" in window) {
+                window.speechSynthesis.cancel();
+              }
+              setIsChatOpen(false);
+            }}
+            className="fixed inset-0 bg-black/25 z-[1090] md:hidden"
+            aria-hidden="true"
+          />
+        )}
+      </AnimatePresence>
+
       {/* Floating AI Chat Window */}
       <AnimatePresence>
         {isChatOpen && (
           <motion.div
-            initial={isMobile ? { y: "100%" } : { opacity: 0, scale: 0.9, y: 50 }}
+            initial={isMobile ? { opacity: 0, y: 24, scale: 0.96 } : { opacity: 0, scale: 0.9, y: 50 }}
             animate={{ y: 0, opacity: 1, scale: 1 }}
-            exit={isMobile ? { y: "100%" } : { opacity: 0, scale: 0.9, y: 50 }}
-            transition={{ type: "spring", damping: 25, stiffness: 220 }}
+            exit={isMobile ? { opacity: 0, y: 24, scale: 0.96 } : { opacity: 0, scale: 0.9, y: 50 }}
+            transition={{ type: "spring", damping: 26, stiffness: 260 }}
             style={
               isMobile
                 ? undefined
@@ -1727,7 +1948,7 @@ export const FloatingAiAdvisor: React.FC<FloatingAiAdvisorProps> = ({
                     top: `${chatBox.y}px`,
                   }
             }
-            className="fixed inset-0 md:inset-auto w-full md:w-auto h-[100dvh] md:h-auto max-h-[100dvh] md:max-h-none flex flex-col overflow-hidden bg-white dark:bg-slate-900 md:rounded-3xl shadow-2xl md:border border-[#CBD5E1] dark:border-slate-700 z-[1100]"
+            className="fixed bottom-20 left-3 right-3 h-[64vh] max-h-[520px] rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 z-[1100] flex flex-col overflow-hidden bg-white dark:bg-slate-900 md:inset-auto md:bottom-auto md:left-auto md:right-auto md:w-auto md:h-auto md:max-h-none md:rounded-3xl"
           >
             {/* 8 invisible resize handles (desktop md: and above, 6px thin edges) */}
             <div data-no-drag="true" onPointerDown={startChatResize("n")} className="hidden md:block absolute -top-[3px] left-3 right-3 h-[6px] cursor-n-resize touch-none z-20" />
@@ -1840,6 +2061,16 @@ export const FloatingAiAdvisor: React.FC<FloatingAiAdvisorProps> = ({
                               {speakingMsgIndex === i ? t("Stop", "Stop") : t("Dengarkan", "Listen")}
                             </span>
                           </button>
+                        </div>
+                      )}
+
+                      {!msg.isAi && msg.imageDataUrl && (
+                        <div className="mb-2 rounded-xl overflow-hidden border border-white/20 bg-black/10">
+                          <img
+                            src={msg.imageDataUrl}
+                            alt={t("Lampiran gambar", "Attached image")}
+                            className="block w-full max-w-[240px] max-h-48 object-cover rounded-xl"
+                          />
                         </div>
                       )}
 
@@ -2315,9 +2546,25 @@ export const FloatingAiAdvisor: React.FC<FloatingAiAdvisorProps> = ({
                     className={`mr-auto shrink-0 h-auto max-h-none overflow-visible p-2.5 px-3.5 shadow-sm border ${darkMode ? "bg-slate-800 border-slate-700 text-white" : "bg-white border-slate-200 text-[#0A192F]"}`}
                     style={{ borderRadius: "4px 16px 16px 16px" }}
                   >
-                    <div className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold">
-                      <Sparkles size={15} className="text-[#112F58] dark:text-[#B9AB8C] animate-pulse shrink-0" />
-                      <span>{t("Sedang memproses dengan AI Agent...", "Processing with AI Agent...")}</span>
+                    <div className="flex flex-col gap-1.5">
+                      <div className="inline-flex items-center gap-2 text-xs sm:text-sm font-bold">
+                        <Loader2 size={15} className="text-[#112F58] dark:text-[#B9AB8C] animate-spin shrink-0" />
+                        <span className="animate-pulse">
+                          {liveProgressStages[Math.min(loadingStageIndex, liveProgressStages.length - 1)]}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1 pl-5">
+                        {liveProgressStages.map((_, idx) => (
+                          <span
+                            key={idx}
+                            className={`h-1 rounded-full transition-all duration-300 ${
+                              idx <= loadingStageIndex
+                                ? "w-5 bg-[#112F58] dark:bg-[#B9AB8C]"
+                                : "w-2 bg-slate-200 dark:bg-slate-700"
+                            }`}
+                          />
+                        ))}
+                      </div>
                     </div>
                   </div>
                 )}
@@ -2332,7 +2579,57 @@ export const FloatingAiAdvisor: React.FC<FloatingAiAdvisorProps> = ({
                     <span>{t("Bicara sekarang... MOODUIT sedang mendengarkan", "Speak now... MOODUIT is listening")}</span>
                   </div>
                 )}
-                <div className={`flex items-center gap-2 mooduit-chat-input-wrapper bg-slate-100 dark:bg-[#0F172A] border border-[#CBD5E1] dark:border-slate-600 rounded-2xl px-3 py-2 ${!isLoggedIn ? "opacity-60" : ""}`}>
+                {pendingImage && (
+                  <div className="mb-2 flex items-center gap-2.5 px-2.5 py-2 rounded-2xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 w-fit max-w-full">
+                    <div className="relative shrink-0">
+                      <img
+                        src={pendingImage.dataUrl}
+                        alt={t("Pratinjau gambar", "Image preview")}
+                        className="w-12 h-12 rounded-xl object-cover border border-slate-200 dark:border-slate-600 block"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPendingImage(null);
+                          pendingImageRef.current = null;
+                          if (fileInputRef.current) fileInputRef.current.value = "";
+                        }}
+                        aria-label={t("Hapus gambar", "Remove image")}
+                        title={t("Hapus gambar", "Remove image")}
+                        className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-[#112F58] dark:bg-[#B9AB8C] text-white dark:text-[#0A192F] border-0 flex items-center justify-center cursor-pointer shadow-sm p-0"
+                      >
+                        <X size={11} strokeWidth={2.5} />
+                      </button>
+                    </div>
+                    <div className="min-w-0 pr-1">
+                      <div className="text-xs font-semibold text-[#0A192F] dark:text-white truncate max-w-[160px]">
+                        {pendingImage.name || t("Gambar siap dikirim", "Image ready to send")}
+                      </div>
+                      <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                        {t("Struk, bukti transfer, atau catatan", "Receipt, transfer proof, or note")}
+                      </div>
+                    </div>
+                  </div>
+                )}
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handleImageFileChange}
+                  className="hidden"
+                />
+                <div className={`flex items-center gap-1.5 sm:gap-2 mooduit-chat-input-wrapper bg-slate-100 dark:bg-[#0F172A] border border-[#CBD5E1] dark:border-slate-600 rounded-2xl px-2.5 sm:px-3 py-2 ${!isLoggedIn ? "opacity-60" : ""}`}>
+                  <button
+                    type="button"
+                    disabled={!isLoggedIn || isTyping}
+                    onClick={() => fileInputRef.current?.click()}
+                    className="p-2 rounded-full border-0 transition-all flex items-center justify-center shrink-0 bg-transparent text-[#0A192F] dark:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
+                    title={t("Lampirkan / Foto Gambar (Struk, Bukti Transfer, Utang)", "Attach / Capture Image (Receipt, Transfer Proof, Debt)")}
+                    aria-label={t("Lampirkan gambar", "Attach image")}
+                    style={{ width: "36px", height: "36px" }}
+                  >
+                    <ImagePlus size={18} strokeWidth={1.85} />
+                  </button>
                   <textarea
                     ref={textareaRef}
                     rows={1}
@@ -2345,12 +2642,15 @@ export const FloatingAiAdvisor: React.FC<FloatingAiAdvisorProps> = ({
                       el.style.height = `${Math.min(el.scrollHeight, 96)}px`;
                     }}
                     onKeyDown={handleKeyDown}
-                    className="bg-transparent border-0 outline-none focus:ring-0 shadow-none p-0 pr-2 flex-1 min-w-0 text-[#0A192F] dark:text-white placeholder:text-[#334155] dark:placeholder:text-[#CBD5E1] text-sm sm:text-base font-medium disabled:cursor-not-allowed overflow-y-auto [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none] resize-none leading-snug max-h-24"
+                    onPaste={handleChatPaste}
+                    className="bg-transparent border-0 outline-none focus:ring-0 shadow-none p-0 pr-1 flex-1 min-w-0 text-[#0A192F] dark:text-white placeholder:text-[#334155] dark:placeholder:text-[#CBD5E1] text-sm sm:text-base font-medium disabled:cursor-not-allowed overflow-y-auto [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none] resize-none leading-snug max-h-24"
                     placeholder={
                       !isLoggedIn
                         ? t("Masuk akun untuk menggunakan AI Advisor", "Sign in to use AI Advisor")
                         : isListening
                         ? t("Mendengarkan suara kamu...", "Listening to your voice...")
+                        : pendingImage
+                        ? t("Tambahkan catatan gambar (opsional)...", "Add note for image (optional)...")
                         : t("Catat, edit, hapus, atau tanya saldo...", "Log, edit, delete, or check balance...")
                     }
                     style={{
@@ -2371,20 +2671,20 @@ export const FloatingAiAdvisor: React.FC<FloatingAiAdvisorProps> = ({
                         : "text-[#0A192F] dark:text-white cursor-pointer"
                     }`}
                     title={isListening ? t("Hentikan Merekam", "Stop Recording") : t("Kirim Pesan Suara (Voice Note)", "Voice Input")}
-                    style={{ width: "38px", height: "38px" }}
+                    style={{ width: "36px", height: "36px" }}
                   >
                     {isListening ? <MicOff size={18} /> : <Mic size={18} />}
                   </button>
                   <button
                     type="button"
                     onClick={handleSendMessage}
-                    disabled={!isLoggedIn || !chatInput.trim() || isTyping}
+                    disabled={!isLoggedIn || (!chatInput.trim() && !pendingImage) || isTyping}
                     className={`p-2 rounded-xl border-0 transition-all flex items-center justify-center shrink-0 ${
-                      isLoggedIn && chatInput.trim() && !isTyping
+                      isLoggedIn && (chatInput.trim() || pendingImage) && !isTyping
                         ? "bg-[#112F58] text-white cursor-pointer"
                         : "bg-slate-200 dark:bg-slate-700 text-[#334155] dark:text-[#CBD5E1] cursor-not-allowed"
                     }`}
-                    style={{ width: "38px", height: "38px" }}
+                    style={{ width: "36px", height: "36px" }}
                     title={t("Kirim Pesan", "Send Message")}
                   >
                     <Send size={18} />

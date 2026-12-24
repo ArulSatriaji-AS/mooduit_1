@@ -472,7 +472,7 @@ async function ensureDB() {
 const app = express();
 const PORT = 3000;
 
-app.use(express.json({ limit: '10mb' }));
+app.use(express.json({ limit: '12mb' }));
 
 app.use((req: any, res: any, next: any) => {
   const origin = req.headers.origin || "*";
@@ -4092,7 +4092,30 @@ app.post("/api/chat", async (req, res) => {
     const userEmail = String(body.user_email || req.headers["user-email"] || "").trim();
     const clientLocalDate = getSafeClientLocalDate(body.clientLocalDate);
 
-    if (messages.length === 0) {
+    const rawImage = body.image || body.inlineData || null;
+    let attachedImage: { type: "image"; mime_type: string; data: string } | null = null;
+    if (rawImage && typeof rawImage === "object" && typeof rawImage.data === "string" && rawImage.data.trim()) {
+      let cleanData = rawImage.data.trim();
+      let cleanMime = String(rawImage.mimeType || rawImage.mime_type || "image/jpeg").trim().toLowerCase();
+      const dataUrlMatch = cleanData.match(/^data:([^;]+);base64,(.+)$/s);
+      if (dataUrlMatch) {
+        cleanMime = dataUrlMatch[1].trim().toLowerCase();
+        cleanData = dataUrlMatch[2].trim();
+      }
+      if (!cleanMime.startsWith("image/")) {
+        return res.status(400).json({ error: "Format lampiran harus berupa gambar (image/*)." });
+      }
+      if (cleanData.length > 8 * 1024 * 1024) {
+        return res.status(400).json({ error: "Ukuran gambar terlalu besar. Maksimal sekitar 6 MB." });
+      }
+      attachedImage = {
+        type: "image",
+        mime_type: cleanMime,
+        data: cleanData,
+      };
+    }
+
+    if (messages.length === 0 && !attachedImage) {
       return res.status(400).json({ error: "Messages array is required" });
     }
 
@@ -4179,7 +4202,12 @@ app.post("/api/chat", async (req, res) => {
       `   - Saat user memberi perintah aksi (meski singkat atau multi-aksi seperti "Tambahkan transaksi 360rb dan dompet aktif dana 170rb"), JANGAN tanya balik panjang! Langsung susun parameter dengan default cerdas (mis. jika jenis tidak disebut anggap Pengeluaran, jika dompet belum ada anggap create dengan initial_balance sesuai nominal, jika kategori tidak disebut pakai "Lainnya") dan LANGSUNG panggil SEMUA tool yang relevan pada giliran ini juga.\n` +
       `   - Backend otomatis mengintersep seluruh perubahan data (tambah/edit/hapus/transfer/budget/utang/reset) menjadi Kartu Persetujuan dengan tombol **Iya** / **Tidak** di dalam bubble yang sama.\n` +
       `   - JANGAN PERNAH mengklaim data sudah dicatat, diubah, dihapus, atau direset sebelum user menekan tombol **Iya**! Jangan pernah mengarang data atau menampilkan daftar contoh perintah statis kecuali user secara eksplisit meminta bantuan/panduan.\n` +
-      `   - Jawab singkat, ramah, padat (1-2 kalimat) mengarahkan user untuk meninjau rincian dan memilih **Iya** atau **Tidak** pada kartu di bawah. Jika user memberi perintah gabungan atau ada typo ringan (mis. "kanntong", "masa depan", "dompet", "riset", "ulanaaga"), deteksi SELURUH target dalam kalimat tersebut dan panggil tool untuk semuanya.`;
+      `   - Jawab singkat, ramah, padat (1-2 kalimat) mengarahkan user untuk meninjau rincian dan memilih **Iya** atau **Tidak** pada kartu di bawah. Jika user memberi perintah gabungan atau ada typo ringan (mis. "kanntong", "masa depan", "dompet", "riset", "ulanaaga"), deteksi SELURUH target dalam kalimat tersebut dan panggil tool untuk semuanya.\n` +
+      `11. ANALISA GAMBAR MULTIMODAL (STRUK, BUKTI TRANSFER, SALDO, & CATATAN UTANG):\n` +
+      `   - Jika pengguna melampirkan gambar (struk belanja, bukti transfer/QRIS, mutasi bank/e-wallet, atau catatan utang), BACA dengan teliti: nominal total/akhir, jenis transaksi ("pemasukan" jika uang masuk/diterima/gaji/top up ke akun user; "pengeluaran" jika bayar/belanja/transfer keluar), tanggal (jika terlihat, atau gunakan ${clientLocalDate}), nama toko/pengirim/penerima sebagai catatan singkat, nama dompet/bank/e-wallet yang terlihat (cocokkan dengan Daftar Dompet Aktif jika ada), serta informasi utang/piutang bila gambar berupa catatan utang.\n` +
+      `   - Jika gambar adalah struk/bukti pembayaran/transfer, LANGSUNG panggil \`manage_transactions(action: "add", ...)\` (atau \`manage_wallets\` / \`transfer_funds\` jika jelas berupa buat/update dompet atau transfer antar dompet user sendiri).\n` +
+      `   - Jika gambar adalah catatan utang/bon/janji bayar, LANGSUNG panggil \`manage_debts(action: "tambah_utang" / "cicil_utang", ...)\`.\n` +
+      `   - Jangan ragu mengeksekusi function calling pada giliran yang sama agar Kartu Persetujuan **Iya** / **Tidak** langsung muncul. Jika ada detail gambar yang buram/kurang terbaca, sebutkan singkat asumsi terbaikmu dan minta user mengecek sebelum menekan **Iya**.`;
 
     const aiTools = [
       {
@@ -5885,6 +5913,22 @@ app.post("/api/chat", async (req, res) => {
         content: [{ type: "text", text: String(m.text) }],
       }));
 
+    if (attachedImage) {
+      const promptFallback =
+        language === "en"
+          ? "Analyze this attached image (receipt, transfer proof, wallet balance, or debt note) and prepare the matching record action for my approval."
+          : "Analisa gambar terlampir ini (struk, bukti transfer, saldo dompet, atau catatan utang) dan siapkan pencatatan yang sesuai agar saya bisa menyetujuinya.";
+      const lastStep = conversationSteps[conversationSteps.length - 1];
+      if (lastStep && lastStep.type === "user_input" && Array.isArray(lastStep.content)) {
+        lastStep.content = [attachedImage, ...lastStep.content];
+      } else {
+        conversationSteps.push({
+          type: "user_input",
+          content: [attachedImage, { type: "text", text: promptFallback }],
+        });
+      }
+    }
+
     const ai = getAiClient();
     let runningInput: any[] = conversationSteps;
     let finalReply = "";
@@ -5892,7 +5936,9 @@ app.post("/api/chat", async (req, res) => {
     for (let turn = 0; turn < 6; turn++) {
       let interaction: any = null;
       let lastErr: any = null;
-      const candidateModels = ["gemini-4-hydrogen", "gemini-2.5-flash"];
+      const candidateModels = attachedImage
+        ? ["gemini-2.5-flash", "gemini-4-hydrogen"]
+        : ["gemini-4-hydrogen", "gemini-2.5-flash"];
       for (let attempt = 0; attempt < candidateModels.length; attempt++) {
         const currentModel = candidateModels[attempt];
         try {

@@ -572,15 +572,26 @@ export async function updateWalletAPI(
     }
     return { success: false, error: res.error || 'Gagal memperbarui dompet' };
   }
-  if (res.data?.wallet) {
-    const cached = loadLocalWalletsData(payload.user_email);
-    saveLocalWalletsData(payload.user_email, {
-      ...cached,
-      wallets: cached.wallets.map((w) => (String(w.id) === String(id) ? { ...w, ...res.data.wallet } : w)),
-    });
-  }
+  const cached = loadLocalWalletsData(payload.user_email);
+  const updatedWalletObj: Wallet = res.data?.wallet
+    ? { ...res.data.wallet }
+    : {
+        ...(cached.wallets.find((w) => String(w.id) === String(id)) || {
+          id,
+          user_email: payload.user_email,
+          created_at: new Date().toISOString(),
+        }),
+        name: payload.name,
+        icon: payload.icon,
+        color_preset: payload.color_preset,
+        initial_balance: payload.initial_balance,
+      };
+  saveLocalWalletsData(payload.user_email, {
+    ...cached,
+    wallets: cached.wallets.map((w) => (String(w.id) === String(id) ? { ...w, ...updatedWalletObj } : w)),
+  });
   dispatchWalletsUpdated();
-  return { success: true, wallet: res.data?.wallet };
+  return { success: true, wallet: updatedWalletObj };
 }
 
 export async function deleteWalletAPI(id: string, user_email: string): Promise<{ success: boolean; localOnly?: boolean; error?: string }> {

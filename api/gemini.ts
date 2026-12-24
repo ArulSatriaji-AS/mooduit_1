@@ -30,10 +30,73 @@ function getServerGeminiKey(): string {
   return "";
 }
 
+const ALLOWED_IMAGE_MIME_PREFIX = "image/";
+const MAX_IMAGE_BASE64_LENGTH = 8 * 1024 * 1024; // ~6MB binary safety guard
+
+function sanitizeImageData(data: unknown, mimeType: unknown): { type: "image"; mime_type: string; data: string } | null {
+  if (typeof data !== "string" || !data.trim()) return null;
+  let cleanData = data.trim();
+  let cleanMime = typeof mimeType === "string" && mimeType.trim() ? mimeType.trim().toLowerCase() : "image/jpeg";
+
+  const dataUrlMatch = cleanData.match(/^data:([^;]+);base64,(.+)$/s);
+  if (dataUrlMatch) {
+    cleanMime = dataUrlMatch[1].trim().toLowerCase();
+    cleanData = dataUrlMatch[2].trim();
+  }
+
+  if (!cleanMime.startsWith(ALLOWED_IMAGE_MIME_PREFIX)) return null;
+  if (cleanData.length > MAX_IMAGE_BASE64_LENGTH) return null;
+
+  return {
+    type: "image",
+    mime_type: cleanMime,
+    data: cleanData,
+  };
+}
+
+function normalizeContentBlock(block: any): any {
+  if (typeof block === "string") {
+    return { type: "text", text: block };
+  }
+  if (!block || typeof block !== "object") return null;
+
+  if (block.inlineData && typeof block.inlineData === "object") {
+    return sanitizeImageData(block.inlineData.data, block.inlineData.mimeType || block.inlineData.mime_type);
+  }
+  if (block.type === "image") {
+    return sanitizeImageData(block.data, block.mime_type || block.mimeType);
+  }
+  if (block.type === "text" && typeof block.text === "string") {
+    return { type: "text", text: block.text };
+  }
+  if (typeof block.text === "string" && !block.type) {
+    return { type: "text", text: block.text };
+  }
+  return block;
+}
+
 function normalizeInput(contents: unknown): any {
   if (typeof contents === "string") return contents;
-  if (Array.isArray(contents)) return contents;
-  if (contents && typeof contents === "object") return [contents];
+  if (Array.isArray(contents)) {
+    return contents
+      .map((item: any) => {
+        if (item && typeof item === "object" && Array.isArray(item.content)) {
+          const normalizedContent = item.content.map(normalizeContentBlock).filter(Boolean);
+          return { ...item, content: normalizedContent };
+        }
+        if (item && typeof item === "object" && Array.isArray(item.parts)) {
+          const roleType = item.role === "model" ? "model_output" : "user_input";
+          const normalizedContent = item.parts.map(normalizeContentBlock).filter(Boolean);
+          return { type: roleType, content: normalizedContent };
+        }
+        return normalizeContentBlock(item);
+      })
+      .filter(Boolean);
+  }
+  if (contents && typeof contents === "object") {
+    const normalized = normalizeContentBlock(contents);
+    return normalized ? [normalized] : "";
+  }
   return "";
 }
 

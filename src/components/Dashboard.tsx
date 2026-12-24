@@ -761,6 +761,21 @@ export default function Dashboard({
           toast.error(res.error || t("Gagal menyimpan dompet.", "Failed to save wallet."));
           return;
         }
+        setLocalWalletsData((prev) => ({
+          ...prev,
+          wallets: prev.wallets.map((w) =>
+            String(w.id) === String(editingWallet.id)
+              ? {
+                  ...w,
+                  ...(res.wallet || {}),
+                  name: cleanName,
+                  color_preset: walletFormPreset,
+                  initial_balance: initialBalanceToSave,
+                }
+              : w
+          ),
+        }));
+        if (onRefreshWallets) await onRefreshWallets();
         toast.success(t("Dompet diperbarui!", "Wallet updated!"));
       } else {
         const res = await createWalletAPI({
@@ -5845,22 +5860,30 @@ export default function Dashboard({
               </div>
 
               {/* Footer */}
-              <div className="border-t border-slate-200 dark:border-slate-700 pt-4 flex items-center justify-between gap-3">
+              <div
+                className={
+                  editingWallet
+                    ? "border-t border-slate-200 dark:border-slate-700 mt-2 grid grid-cols-[1fr_1.4fr] gap-3 w-full pt-4"
+                    : "border-t border-slate-200 dark:border-slate-700 mt-2 w-full pt-4"
+                }
+              >
                 {editingWallet && (
                   <button
                     type="button"
                     disabled={isSavingWallet}
                     onClick={handleDeleteWallet}
-                    className="px-4 py-2.5 rounded-xl bg-red-50 text-red-700 border border-red-200 hover:bg-red-100 dark:bg-red-950/50 dark:text-red-300 dark:border-red-800 dark:hover:bg-red-900/50 font-semibold text-sm cursor-pointer inline-flex items-center gap-1.5 transition-colors shrink-0"
+                    className="w-full h-12 px-4 rounded-2xl flex items-center justify-center gap-2 text-sm font-semibold whitespace-nowrap bg-red-50 text-red-700 border border-red-200 hover:bg-red-100 dark:bg-red-950/50 dark:text-red-300 dark:border-red-800 dark:hover:bg-red-900/50 cursor-pointer transition-colors disabled:opacity-60"
+                    style={{ borderRadius: "16px" }}
                   >
-                    <Trash2 size={15} />
+                    <Trash2 size={16} className="shrink-0" />
                     <span>{t("Hapus", "Delete")}</span>
                   </button>
                 )}
                 <button
                   type="submit"
                   disabled={isSavingWallet}
-                  className="flex-1 py-2.5 px-4 rounded-xl bg-[#112F58] hover:bg-[#0c2240] text-white font-semibold text-sm border-0 cursor-pointer transition-colors"
+                  className="w-full h-12 px-4 rounded-2xl flex items-center justify-center gap-2 text-sm font-semibold whitespace-nowrap bg-[#112F58] hover:bg-[#0c2240] text-white border-0 cursor-pointer transition-colors disabled:opacity-60"
+                  style={{ borderRadius: "16px" }}
                 >
                   {isSavingWallet ? t("Menyimpan...", "Saving...") : t("Simpan Dompet", "Save Wallet")}
                 </button>
