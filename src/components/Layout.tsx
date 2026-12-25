@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Home, Clock, Shield, Calculator, PieChart, Settings as SettingsIcon, LogOut, Plus, Camera, Keyboard, X, Scan, Loader2, PanelLeftClose, LogIn, User } from 'lucide-react';
+import { Home, Clock, Shield, Calculator, PieChart, Settings as SettingsIcon, LogOut, Plus, Camera, Keyboard, X, Scan, ScanLine, SquarePen, Loader2, PanelLeftClose, LogIn, User } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import Logo from './Logo';
 import { useThemeLanguage } from '../context/ThemeLanguageContext';
 import { insertTransaction } from '../utils/api';
 import { getDeviceLocalDate } from '../utils/monthlyCycle';
-import { Wallet, fetchWalletsData, dispatchWalletsUpdated } from '../utils/wallets';
+import { Wallet, fetchWalletsData, dispatchWalletsUpdated, formatWalletName } from '../utils/wallets';
 import { ensureGuestDefaultCashWalletIfNone, loadGuestWalletsData } from '../utils/guestStorage';
 import { CategoryIcon, EXPENSE_CATEGORIES, INCOME_CATEGORIES } from './CategoryIcon';
 
@@ -21,7 +21,7 @@ interface LayoutProps {
   setTransactions?: React.Dispatch<React.SetStateAction<any[]>>;
   wallets?: Wallet[];
   isLoggedIn?: boolean;
-  onRequestAuth?: () => void;
+  onRequestAuth?: (reason?: 'ai' | 'default') => void;
 }
 
 export default function Layout({ children, activePage, onNavigate, pendingData, onClearPendingData, transactions, setTransactions, wallets: propWallets, isLoggedIn = true, onRequestAuth }: LayoutProps) {
@@ -218,8 +218,8 @@ export default function Layout({ children, activePage, onNavigate, pendingData, 
   }, []);
 
   return (
-    <div className={`app-shell min-h-screen bg-bg-light overflow-x-hidden w-full max-w-full box-border ${isSidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
-      <div className="d-flex h-100 overflow-hidden w-full max-w-full box-border">
+    <div className={`app-shell min-h-screen bg-bg-light overflow-x-clip w-full max-w-full box-border ${isSidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
+      <div className="d-flex min-h-screen overflow-x-clip w-full max-w-full box-border">
         {/* Desktop Collapsible Mini Sidebar */}
         <aside
           aria-label={t('Navigasi Sidebar', 'Sidebar Navigation')}
@@ -339,8 +339,8 @@ export default function Layout({ children, activePage, onNavigate, pendingData, 
               )}
             </button>
           ) : (
-            <div className={`app-sidebar-footer nav-footer mt-auto bg-white/[0.04] flex items-center w-full ${
-              isSidebarCollapsed ? 'justify-center py-3 px-2' : 'px-4 py-3 gap-2.5'
+            <div className={`app-sidebar-footer nav-footer mt-auto bg-white/[0.04] w-full ${
+              isSidebarCollapsed ? 'flex items-center justify-center py-3 px-2' : 'flex flex-col gap-2.5 px-4 py-3.5'
             }`}>
               {isSidebarCollapsed ? (
                 <button
@@ -348,24 +348,30 @@ export default function Layout({ children, activePage, onNavigate, pendingData, 
                   onClick={() => onRequestAuth?.()}
                   title={t('Masuk', 'Sign In')}
                   className="w-10 h-10 rounded-full bg-[#B9AB8C] text-[#0A192F] border-0 flex items-center justify-center cursor-pointer"
+                  style={{ borderRadius: '9999px' }}
                 >
                   <LogIn size={17} strokeWidth={2} />
                 </button>
               ) : (
                 <>
-                  <div className="w-9 h-9 rounded-full bg-white/10 text-[#B9AB8C] flex items-center justify-center shrink-0">
-                    <User size={18} strokeWidth={1.75} />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="text-white text-xs font-bold truncate">{t('Mode Tamu', 'Guest Mode')}</div>
-                    <div className="text-slate-300 text-[11px] truncate">{t('Penyimpanan Lokal', 'Local Storage')}</div>
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div
+                      className="w-8 h-8 rounded-full bg-white/10 text-[#B9AB8C] flex items-center justify-center shrink-0"
+                      style={{ borderRadius: '9999px' }}
+                    >
+                      <User size={16} strokeWidth={1.75} />
+                    </div>
+                    <span className="text-slate-200 text-xs font-medium leading-snug">
+                      {t('Penyimpanan Lokal', 'Local Storage')}
+                    </span>
                   </div>
                   <button
                     type="button"
-                    onClick={() => onRequestAuth?.()}
-                    className="px-3 py-1.5 rounded-lg bg-[#B9AB8C] hover:bg-[#A69776] text-[#0A192F] font-bold text-xs border-0 cursor-pointer shrink-0 transition-colors"
+                    onClick={() => onRequestAuth?.('default')}
+                    className="w-full py-2.5 px-3 rounded-xl bg-[#B9AB8C] hover:bg-[#A69776] text-[#0A192F] font-bold text-xs border-0 cursor-pointer transition-colors whitespace-nowrap"
+                    style={{ borderRadius: '12px' }}
                   >
-                    {t('Masuk', 'Sign In')}
+                    {t('Masuk / Daftar', 'Sign In / Sign Up')}
                   </button>
                 </>
               )}
@@ -374,7 +380,7 @@ export default function Layout({ children, activePage, onNavigate, pendingData, 
         </aside>
 
         {/* Main Content Area */}
-        <div className="app-content flex-grow-1 w-full overflow-x-hidden max-w-full box-border">
+        <div className="app-content flex-grow-1 w-full overflow-x-clip max-w-full box-border">
           {/* Mobile Header */}
           <div className="app-mobile-header d-lg-none bg-primary-mooduit position-sticky top-0 w-100 d-flex justify-content-between align-items-center shadow-sm" style={{ zIndex: 1000 }}>
             <Logo size={32} showText={true} variant="light" />
@@ -398,26 +404,18 @@ export default function Layout({ children, activePage, onNavigate, pendingData, 
                 )}
               </div>
             ) : (
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => onNavigate('settings')}
-                  className="px-2.5 py-1 rounded-full bg-white/10 text-white text-[11px] font-semibold border-0 cursor-pointer"
-                >
-                  {t('Mode Tamu', 'Guest')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onRequestAuth?.()}
-                  className="px-3 py-1.5 rounded-full bg-[#B9AB8C] text-[#0A192F] text-xs font-bold border-0 cursor-pointer"
-                >
-                  {t('Masuk', 'Sign In')}
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => onRequestAuth?.()}
+                className="px-4 py-1.5 rounded-full text-xs font-bold bg-[#B9AB8C] hover:bg-[#a89979] text-[#0A192F] border-0 cursor-pointer transition-colors"
+                style={{ borderRadius: '9999px' }}
+              >
+                {t('Masuk', 'Sign In')}
+              </button>
             )}
           </div>
           
-          <main className="app-main w-full max-w-full overflow-x-hidden box-border">
+          <main className="app-main w-full max-w-full overflow-x-clip box-border">
             <div className="app-content-container mx-auto">
               {children}
             </div>
@@ -522,17 +520,25 @@ export default function Layout({ children, activePage, onNavigate, pendingData, 
               <div className="d-flex flex-column">
                 <button 
                   type="button"
-                  className="group w-full min-w-0 flex items-center gap-3 sm:gap-4 p-3 sm:p-4 rounded-xl border border-[#CBD5E1] dark:border-slate-700 bg-[#112F58] hover:bg-[#0c2240] active:bg-[#08172b] active:scale-95 transition-all duration-200 mb-3 focus:outline-none shadow-sm cursor-pointer overflow-hidden"
+                  className="group w-full min-w-0 flex items-center gap-3 sm:gap-4 p-3 sm:p-4 rounded-2xl border border-white/10 bg-[#112F58] hover:bg-[#0c2240] active:bg-[#08172b] active:scale-95 transition-all duration-200 mb-3 focus:outline-none shadow-sm cursor-pointer overflow-hidden"
+                  style={{ borderRadius: '16px' }}
                   onClick={() => {
                     setShowActionModal(false);
+                    if (!isLoggedIn) {
+                      onRequestAuth?.('ai');
+                      return;
+                    }
                     onNavigate('scanner');
                   }}
                 >
-                  <div className="w-12 h-12 rounded-full flex shrink-0 items-center justify-center bg-blue-600 text-white shadow-sm">
-                    <Camera size={24} />
+                  <div
+                    className="w-12 h-12 rounded-full flex shrink-0 items-center justify-center bg-white text-[#112F58] shadow-sm"
+                    style={{ borderRadius: '9999px' }}
+                  >
+                    <ScanLine size={24} strokeWidth={2} />
                   </div>
                   <div className="text-start min-w-0 flex-1 overflow-hidden">
-                    <h3 className="font-bold text-white mb-0 text-base md:text-lg leading-tight">{t('Scan Struk', 'Scan Receipt')}</h3>
+                    <h3 className="font-bold text-white mb-0 text-base md:text-lg leading-tight">{t('Scan', 'Scan')}</h3>
                     <p
                       className="w-full max-w-full text-[11px] sm:text-sm text-[#CBD5E1] font-medium mb-0 leading-snug"
                       style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}
@@ -544,17 +550,21 @@ export default function Layout({ children, activePage, onNavigate, pendingData, 
 
                 <button 
                   type="button"
-                  className="group w-full min-w-0 flex items-center gap-3 sm:gap-4 p-3 sm:p-4 rounded-xl border border-[#CBD5E1] dark:border-slate-700 bg-[#112F58] hover:bg-[#0c2240] active:bg-[#08172b] active:scale-95 transition-all duration-200 mb-2 focus:outline-none shadow-sm cursor-pointer overflow-hidden"
+                  className="group w-full min-w-0 flex items-center gap-3 sm:gap-4 p-3 sm:p-4 rounded-2xl border border-white/10 bg-[#112F58] hover:bg-[#0c2240] active:bg-[#08172b] active:scale-95 transition-all duration-200 mb-2 focus:outline-none shadow-sm cursor-pointer overflow-hidden"
+                  style={{ borderRadius: '16px' }}
                   onClick={() => {
                     setShowActionModal(false);
                     setIsManualModalOpen(true);
                   }}
                 >
-                  <div className="w-12 h-12 rounded-full flex shrink-0 items-center justify-center bg-teal-600 text-white shadow-sm">
-                    <Keyboard size={24} />
+                  <div
+                    className="w-12 h-12 rounded-full flex shrink-0 items-center justify-center bg-white text-[#112F58] shadow-sm"
+                    style={{ borderRadius: '9999px' }}
+                  >
+                    <SquarePen size={22} strokeWidth={2} />
                   </div>
                   <div className="text-start min-w-0 flex-1 overflow-hidden">
-                    <h3 className="font-bold text-white mb-0 text-base md:text-lg leading-tight">{t('Input Manual', 'Manual Input')}</h3>
+                    <h3 className="font-bold text-white mb-0 text-base md:text-lg leading-tight">{t('Manual', 'Manual')}</h3>
                     <p
                       className="w-full max-w-full text-[11px] sm:text-sm text-[#CBD5E1] font-medium mb-0 leading-snug"
                       style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}
@@ -713,7 +723,7 @@ export default function Layout({ children, activePage, onNavigate, pendingData, 
                     <option value="">{t('Kas Umum (Saldo Utama)', 'General Cash (Main Balance)')}</option>
                     {availableWallets.map((w) => (
                       <option key={w.id} value={w.id}>
-                        {`${w.name} — Rp ${Number(w.current_balance ?? w.initial_balance ?? 0).toLocaleString('id-ID')}`}
+                        {`${formatWalletName(w.name)} — Rp ${Number(w.current_balance ?? w.initial_balance ?? 0).toLocaleString('id-ID')}`}
                       </option>
                     ))}
                   </select>

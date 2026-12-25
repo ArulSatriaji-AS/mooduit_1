@@ -36,10 +36,14 @@ import {
 } from "lucide-react";
 import { PocketIcon, POCKET_ICON_KEYS } from "./CategoryIcon";
 import {
+  isGuestModeActive,
   loadGuestWalletsData,
   saveGuestWalletsData,
   loadGuestDebts,
   saveGuestDebts,
+  loadGuestGoals,
+  saveGuestGoals,
+  loadGuestBudget,
 } from "../utils/guestStorage";
 import { useThemeLanguage } from "../context/ThemeLanguageContext";
 import {
@@ -77,6 +81,7 @@ import {
   isWalletInitTransaction,
   computeWalletBalance,
   computeUnassignedNetBalance,
+  formatWalletName,
   fetchWalletsData,
   createWalletAPI,
   updateWalletAPI,
@@ -662,7 +667,7 @@ export default function Dashboard({
 
   const openEditWalletModal = (wallet: WalletItem) => {
     setEditingWallet(wallet);
-    setWalletFormName(wallet.name);
+    setWalletFormName(formatWalletName(wallet.name));
     const existingColor = (wallet.color_preset as WalletPresetKey) || "navy";
     setWalletFormPreset(existingColor);
     const cfg = parseWalletColorConfig(existingColor);
@@ -687,7 +692,7 @@ export default function Dashboard({
 
   const handleSaveWallet = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanName = walletFormName.trim();
+    const cleanName = formatWalletName(walletFormName.trim());
     if (!cleanName) return toast.error(t("Nama dompet / sumber dana wajib diisi.", "Wallet / funding source name is required."));
     const inputNominal = Number(walletFormBalance.replace(/\D/g, "")) || 0;
 
@@ -730,7 +735,7 @@ export default function Dashboard({
             nominal: inputNominal,
             jenis: "pemasukan",
             kategori: "Saldo Awal Dompet",
-            catatan: `Tambah Dompet Aktif: ${cleanName}`,
+            catatan: `Saldo Awal: ${cleanName}`,
             tanggal: getDeviceLocalDate(),
             wallet_id: newWallet.id,
             is_wallet_init: true,
@@ -857,7 +862,7 @@ export default function Dashboard({
     if (parsed.type === "wallet") {
       const w = activeWallets.find((item) => item.id === parsed.id);
       if (!w) return null;
-      return { type: "wallet" as const, id: w.id, name: w.name, icon: w.icon, balance: getWalletLiveBalance(w) };
+      return { type: "wallet" as const, id: w.id, name: formatWalletName(w.name), icon: w.icon, balance: getWalletLiveBalance(w) };
     }
     const p = activePockets.find((item) => item.id === parsed.id);
     if (!p) return null;
@@ -1106,8 +1111,8 @@ export default function Dashboard({
         if (amt > available) {
           return toast.error(
             t(
-              `Saldo ${srcWallet.name} tidak cukup (tersedia Rp ${available.toLocaleString("id-ID")}).`,
-              `Insufficient balance in ${srcWallet.name} (available Rp ${available.toLocaleString("id-ID")}).`
+              `Saldo ${formatWalletName(srcWallet.name)} tidak cukup (tersedia Rp ${available.toLocaleString("id-ID")}).`,
+              `Insufficient balance in ${formatWalletName(srcWallet.name)} (available Rp ${available.toLocaleString("id-ID")}).`
             )
           );
         }
@@ -1233,7 +1238,7 @@ export default function Dashboard({
     window.addEventListener("focus", applyStoredDob);
 
     const userEmail = localStorage.getItem("userEmail") || "";
-    if (userEmail) {
+    if (isLoggedIn && userEmail && !isGuestModeActive()) {
       fetch(`/api/users/profile?email=${encodeURIComponent(userEmail)}`, { credentials: "include" })
         .then((response) => response.ok ? response.json() : null)
         .then((profile) => {
@@ -1258,7 +1263,7 @@ export default function Dashboard({
       window.removeEventListener("storage", handleStorage);
       window.removeEventListener("focus", applyStoredDob);
     };
-  }, []);
+  }, [isLoggedIn]);
 
   // Auto-celebrate on user's birthday once per year (anti-spam lock via localStorage + DB last_birthday_year)
   React.useEffect(() => {
@@ -1348,6 +1353,15 @@ export default function Dashboard({
   ], []);
 
   const generateStreakMotivation = React.useCallback(async (txContext?: { type?: string; amount?: number; category?: string }) => {
+    if (!isLoggedIn || isGuestModeActive()) {
+      setIsMotivationLoading(false);
+      setAiMotivationText(
+        language === "en"
+          ? "Awesome! Every record saved locally brings you closer to financial freedom. Your streak is glowing! 🔥"
+          : "Keren banget! Setiap catatan hari ini mendekatkanmu ke kebiasaan finansial yang sehat. Streak kamu menyala! 🔥"
+      );
+      return;
+    }
     setIsMotivationLoading(true);
     setAiMotivationText("");
     try {
@@ -1368,7 +1382,7 @@ export default function Dashboard({
     } finally {
       setIsMotivationLoading(false);
     }
-  }, [language]);
+  }, [isLoggedIn, language]);
 
   React.useEffect(() => {
     if (showCelebration) {
@@ -1409,7 +1423,7 @@ export default function Dashboard({
         }
 
         const email = localStorage.getItem("userEmail") || "";
-        if (email) {
+        if (isLoggedIn && email && !isGuestModeActive()) {
           fetchUserStreak(email).then((s) => {
             const fetched = Number(s.current_streak || s.streakCount) || 1;
             setStreakCount((prev) => Math.max(prev, fetched > 0 ? fetched : 1));
@@ -2105,7 +2119,7 @@ export default function Dashboard({
 
     setIsCompletingTarget(true);
     try {
-      if (userEmail) {
+      if (isLoggedIn && userEmail && !isGuestModeActive()) {
         const { deleteGoal } = await import("../utils/api");
         const isDeleted = await deleteGoal(userEmail, targetId);
         if (!isDeleted) {
@@ -2117,6 +2131,8 @@ export default function Dashboard({
           );
           return;
         }
+      } else {
+        saveGuestGoals(updatedWishlist);
       }
 
       setWishlist(updatedWishlist);
@@ -2705,19 +2721,25 @@ export default function Dashboard({
       e.clientY - startCoords.current.y,
     );
     if (distance < 6) {
+      if (!isLoggedIn || isGuestModeActive()) {
+        onRequestAuth?.();
+        return;
+      }
       setIsChatOpen((prev) => !prev);
     }
   };
 
   const syncWishlistWithDb = async (updatedList: any[]) => {
     const user_email = localStorage.getItem("userEmail") || "";
-    if (user_email) {
-      try {
-        const { syncGoals } = await import("../utils/api");
-        await syncGoals(user_email, updatedList);
-      } catch (err) {
-        console.error("Failed to sync wishlist with DB:", err);
-      }
+    if (!isLoggedIn || !user_email || isGuestModeActive()) {
+      saveGuestGoals(updatedList);
+      return;
+    }
+    try {
+      const { syncGoals } = await import("../utils/api");
+      await syncGoals(user_email, updatedList);
+    } catch (err) {
+      console.error("Failed to sync wishlist with DB:", err);
     }
   };
 
@@ -2769,7 +2791,7 @@ export default function Dashboard({
     setEditTargetId(null);
 
     const userEmail = localStorage.getItem("userEmail") || "";
-    if (userEmail) {
+    if (isLoggedIn && userEmail && !isGuestModeActive()) {
       const { updateGoal } = await import("../utils/api");
       const isSaved = await updateGoal(userEmail, updatedItem);
       if (!isSaved) {
@@ -2778,6 +2800,8 @@ export default function Dashboard({
         toast.error(t("Perubahan gagal disimpan. Coba lagi.", "Changes could not be saved. Please try again."));
         return;
       }
+    } else {
+      saveGuestGoals(updatedWishlist);
     }
 
     toast.success(t("Target impian berhasil diperbarui.", "Dream target updated successfully."));
@@ -2825,7 +2849,7 @@ export default function Dashboard({
 
     try {
       const userEmail = localStorage.getItem("userEmail") || "";
-      if (userEmail) {
+      if (isLoggedIn && userEmail && !isGuestModeActive()) {
         const { deleteGoal } = await import("../utils/api");
         const isDeleted = await deleteGoal(userEmail, targetId);
         if (!isDeleted) {
@@ -2834,6 +2858,8 @@ export default function Dashboard({
           toast.error(t("Target gagal dihapus. Coba lagi.", "Target could not be deleted. Please try again."));
           return;
         }
+      } else {
+        saveGuestGoals(previousWishlist.filter((item) => String(item.id) !== targetId));
       }
 
       setTargetToDelete(null);
@@ -2852,7 +2878,7 @@ export default function Dashboard({
     }
 
     const user_email = localStorage.getItem("userEmail") || "";
-    if (user_email) {
+    if (isLoggedIn && user_email && !isGuestModeActive()) {
       setIsSyncing(true);
       import("../utils/api").then(({ fetchGoals, fetchBudgetPlan, fetchBudgetPlanCustom }) => {
         fetchGoals(user_email).then((goals) => {
@@ -2916,20 +2942,37 @@ export default function Dashboard({
         });
       });
     } else {
-      setWishlist([]);
-      setTargetImpian([]);
-      setBudgetsData([]);
+      const guestGoals = loadGuestGoals().map((item: any) => ({
+        ...item,
+        id: item.id || Date.now().toString() + Math.random().toString(),
+        nama: item.nama || item.name,
+        harga: item.harga || item.price,
+        name: item.name || item.nama,
+        price: item.price || item.harga,
+      }));
+      setWishlist(guestGoals);
+      setTargetImpian(guestGoals);
+      const guestBudget = loadGuestBudget();
+      const guestBudgetList: any[] = [];
+      if (guestBudget?.hasilBudget) {
+        guestBudgetList.push(
+          { kategori: "Kebutuhan Pokok", limit: guestBudget.hasilBudget.kebutuhan, deskripsi: "Untuk makanan, tagihan, transportasi, dan kebutuhan esensial lainnya." },
+          { kategori: "Jajan / Keinginan", limit: guestBudget.hasilBudget.keinginan, deskripsi: "Untuk hiburan, belanja non-primer, kopi, dan rekreasi." },
+          { kategori: "Tabungan / Investasi", limit: guestBudget.hasilBudget.tabungan, deskripsi: "Untuk kantong dana darurat, investasi masa depan, dan impian." }
+        );
+      }
+      setBudgetsData(guestBudgetList);
     }
 
     if (propsTransactions === undefined) {
       setLocalTransactions([]);
     }
-  }, [propsTransactions]);
+  }, [propsTransactions, isLoggedIn]);
 
   React.useEffect(() => {
     const syncStreakWithLocalTime = () => {
       const user_email = localStorage.getItem("userEmail") || "";
-      if (user_email) {
+      if (isLoggedIn && user_email && !isGuestModeActive()) {
         fetchUserStreak(user_email).then((s) => {
           setStreakCount(s.streakCount);
           setStreakActive(s.streakActive);
@@ -2940,7 +2983,7 @@ export default function Dashboard({
     syncStreakWithLocalTime();
     const streakInterval = setInterval(syncStreakWithLocalTime, 30000);
     return () => clearInterval(streakInterval);
-  }, []);
+  }, [isLoggedIn]);
 
   const renderMarkdown = (text: string, isAi = true) => {
     if (!text) return { __html: "" };
@@ -2991,10 +3034,27 @@ export default function Dashboard({
 
   const reloadGoalsAndBudgets = React.useCallback(async () => {
     const user_email = localStorage.getItem("userEmail") || "";
-    if (!user_email) {
-      setWishlist([]);
-      setTargetImpian([]);
-      setBudgetsData([]);
+    if (!isLoggedIn || !user_email || isGuestModeActive()) {
+      const guestGoals = loadGuestGoals().map((item: any) => ({
+        ...item,
+        id: item.id || Date.now().toString() + Math.random().toString(),
+        nama: item.nama || item.name,
+        harga: item.harga || item.price,
+        name: item.name || item.nama,
+        price: item.price || item.harga,
+      }));
+      setWishlist(guestGoals);
+      setTargetImpian(guestGoals);
+      const guestBudget = loadGuestBudget();
+      const guestBudgetList: any[] = [];
+      if (guestBudget?.hasilBudget) {
+        guestBudgetList.push(
+          { kategori: "Kebutuhan Pokok", limit: guestBudget.hasilBudget.kebutuhan, deskripsi: "Untuk makanan, tagihan, transportasi, dan kebutuhan esensial lainnya." },
+          { kategori: "Jajan / Keinginan", limit: guestBudget.hasilBudget.keinginan, deskripsi: "Untuk hiburan, belanja non-primer, kopi, dan rekreasi." },
+          { kategori: "Tabungan / Investasi", limit: guestBudget.hasilBudget.tabungan, deskripsi: "Untuk kantong dana darurat, investasi masa depan, dan impian." }
+        );
+      }
+      setBudgetsData(guestBudgetList);
       return;
     }
     try {
@@ -3057,7 +3117,7 @@ export default function Dashboard({
     } catch (err) {
       console.error("Error reloading goals/budgets:", err);
     }
-  }, []);
+  }, [isLoggedIn]);
 
   const syncAfterAiMutation = React.useCallback(async () => {
     if (onRefreshTransactions) {
@@ -4082,24 +4142,75 @@ export default function Dashboard({
         </div>
         {isLoading ? (
           <div className="h-5 w-48 bg-slate-200 dark:bg-slate-700 animate-pulse rounded my-1" />
-        ) : totalSaldo <= 50000 ? (
-          <p className="mb-0 text-amber-800 dark:text-amber-300 font-semibold flex items-center gap-1.5 text-sm sm:text-base">
-            <AlertTriangle size={16} strokeWidth={1.75} className="shrink-0" />
-            <span>
-              {t(
-                "Waduh, dompetmu lagi kritis nih. Yuk rem pengeluaran!",
-                "Watch out, your wallet is in critical condition. Let's slow down spending!"
-              )}
-            </span>
-          </p>
-        ) : (
-          <p className="text-[#334155] dark:text-[#CBD5E1] font-medium text-sm sm:text-base mb-0">
-            {t(
-              "Status dompetmu lagi terpantau sehat hari ini.",
-              "Your wallet status is looking healthy today.",
-            )}
-          </p>
-        )}
+        ) : (() => {
+          const totalAssets = totalSaldoDompet + totalSaldoKantong;
+          const isEmptyNewUser =
+            transactions.length === 0 &&
+            totalSaldo === 0 &&
+            totalAssets === 0 &&
+            totalSisaUtang === 0;
+
+          if (isEmptyNewUser) {
+            return (
+              <p className="text-[#334155] dark:text-[#CBD5E1] font-medium text-xs sm:text-sm mb-0">
+                {t(
+                  "Mulai catat keuangan pertamamu hari ini.",
+                  "Start logging your first financial record today."
+                )}
+              </p>
+            );
+          }
+
+          const ratioBase =
+            totalPemasukan > 0
+              ? totalPemasukan
+              : totalAssets + totalPengeluaran;
+          const expenseRatio =
+            ratioBase > 0 ? totalPengeluaran / ratioBase : 0;
+
+          let pingColor = "bg-emerald-400";
+          let dotColor = "bg-emerald-500";
+          let textColor = "text-emerald-700 dark:text-emerald-400";
+          let statusMessage = t(
+            "Status keuanganmu terpantau aman hari ini.",
+            "Your financial status is looking safe today."
+          );
+
+          if (
+            totalSaldo < 0 ||
+            (totalSisaUtang > 0 && totalSisaUtang > totalAssets) ||
+            (totalPengeluaran > 0 && expenseRatio > 0.85)
+          ) {
+            pingColor = "bg-red-400";
+            dotColor = "bg-red-500";
+            textColor = "text-red-600 dark:text-red-400";
+            statusMessage = t(
+              "Waspada, kondisi keuanganmu sedang kritis.",
+              "Alert, your financial condition is currently critical."
+            );
+          } else if (
+            (totalPengeluaran > 0 && expenseRatio >= 0.6) ||
+            totalSaldo <= 50000
+          ) {
+            pingColor = "bg-amber-400";
+            dotColor = "bg-amber-500";
+            textColor = "text-amber-700 dark:text-amber-400";
+            statusMessage = t(
+              "Hati-hati, pengeluaran mulai mendekati batas.",
+              "Careful, spending is getting close to the limit."
+            );
+          }
+
+          return (
+            <p className={`mb-0 flex items-center gap-2.5 text-xs sm:text-sm font-medium ${textColor}`}>
+              <span className="relative flex h-2.5 w-2.5 shrink-0">
+                <span className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${pingColor}`} />
+                <span className={`relative inline-flex rounded-full h-2.5 w-2.5 ${dotColor}`} />
+              </span>
+              <span>{statusMessage}</span>
+            </p>
+          );
+        })()}
       </header>
 
       {/* WARM BIRTHDAY GREETING BANNER ON BERANDA */}
@@ -4260,7 +4371,7 @@ export default function Dashboard({
                           style={{ color: cardStyle.textColor }}
                           className="text-sm sm:text-base font-bold truncate"
                         >
-                          {wallet.name}
+                          {formatWalletName(wallet.name)}
                         </span>
                         <button
                           type="button"
@@ -4268,7 +4379,7 @@ export default function Dashboard({
                             e.stopPropagation();
                             openEditWalletModal(wallet);
                           }}
-                          aria-label={t(`Edit ${wallet.name}`, `Edit ${wallet.name}`)}
+                          aria-label={t(`Edit ${formatWalletName(wallet.name)}`, `Edit ${formatWalletName(wallet.name)}`)}
                           style={{ color: cardStyle.textColor }}
                           className="w-7 h-7 bg-transparent border-0 flex items-center justify-center shrink-0 cursor-pointer p-0 transition-opacity hover:opacity-75"
                         >
@@ -5497,7 +5608,7 @@ export default function Dashboard({
                           style={{ color: previewStyle.textColor }}
                           className="text-sm font-semibold truncate opacity-95"
                         >
-                          {walletFormName || t("Nama Dompet / Sumber Dana", "Wallet / Funding Source")}
+                          {formatWalletName(walletFormName) || t("Nama Dompet / Sumber Dana", "Wallet / Funding Source")}
                         </div>
                         <div
                           style={{ color: previewStyle.textColor }}
@@ -5522,7 +5633,7 @@ export default function Dashboard({
                     required
                     maxLength={40}
                     value={walletFormName}
-                    onChange={(e) => setWalletFormName(e.target.value)}
+                    onChange={(e) => setWalletFormName(formatWalletName(e.target.value))}
                     placeholder={t("Misal: BCA, GoPay, Tunai", "e.g., BCA, GoPay, Cash")}
                     className="w-full rounded-xl px-3 py-2.5 bg-slate-50 dark:bg-[#0F172A] border border-slate-300 dark:border-slate-600 text-[#0A192F] dark:text-white font-semibold text-sm focus:outline-none focus:ring-2 focus:ring-[#112F58]/30 focus:border-[#112F58] dark:focus:border-[#B9AB8C]"
                   />
@@ -5939,7 +6050,7 @@ export default function Dashboard({
                     <optgroup label={t("Dompet Aktif", "Active Wallets")}>
                       {activeWallets.map((w) => (
                         <option key={`wallet:${w.id}`} value={`wallet:${w.id}`}>
-                          {w.name} — Rp {getWalletLiveBalance(w).toLocaleString("id-ID")}
+                          {formatWalletName(w.name)} — Rp {getWalletLiveBalance(w).toLocaleString("id-ID")}
                         </option>
                       ))}
                     </optgroup>
@@ -5981,7 +6092,7 @@ export default function Dashboard({
                     <optgroup label={t("Dompet Aktif", "Active Wallets")}>
                       {activeWallets.map((w) => (
                         <option key={`wallet:${w.id}`} value={`wallet:${w.id}`}>
-                          {w.name} — Rp {getWalletLiveBalance(w).toLocaleString("id-ID")}
+                          {formatWalletName(w.name)} — Rp {getWalletLiveBalance(w).toLocaleString("id-ID")}
                         </option>
                       ))}
                     </optgroup>
@@ -6265,7 +6376,7 @@ export default function Dashboard({
                   >
                     {activeWallets.map((w) => (
                       <option key={w.id} value={w.id}>
-                        {w.icon} {w.name} — Rp {getWalletLiveBalance(w).toLocaleString("id-ID")}
+                        {w.icon} {formatWalletName(w.name)} — Rp {getWalletLiveBalance(w).toLocaleString("id-ID")}
                       </option>
                     ))}
                   </select>
@@ -6516,7 +6627,7 @@ export default function Dashboard({
                     <option value="">{t("Kas Umum (Tanpa Dompet)", "General Cash (No Wallet)")}</option>
                     {activeWallets.map((w) => (
                       <option key={w.id} value={w.id}>
-                        {w.name} (Rp {getWalletLiveBalance(w).toLocaleString("id-ID")})
+                        {formatWalletName(w.name)} (Rp {getWalletLiveBalance(w).toLocaleString("id-ID")})
                       </option>
                     ))}
                   </select>

@@ -28,6 +28,7 @@ import {
 import { useThemeLanguage } from '../context/ThemeLanguageContext';
 import { MonthlyResetSettings } from '../utils/monthlyCycle';
 import { fetchBudgetPlan, fetchGoals, requestAiAnalysisInsights } from '../utils/api';
+import { isGuestModeActive, loadGuestBudget, loadGuestGoals } from '../utils/guestStorage';
 import {
   ActiveBudgetConfig,
   AnalysisInsightItem,
@@ -103,7 +104,36 @@ export default function Analysis({
     if (localB) setActiveBudget(localB);
 
     const userEmail = localStorage.getItem('userEmail') || '';
-    if (!userEmail) return;
+    if (!isLoggedIn || !userEmail || isGuestModeActive()) {
+      const guestBudget = loadGuestBudget();
+      if (guestBudget && typeof guestBudget === 'object') {
+        const inc = Number(guestBudget.total_income ?? guestBudget.pendapatan ?? 0) || 0;
+        const clamped = clampBudgetRatios(
+          Number(guestBudget.needs_pct ?? guestBudget.needsPct ?? 50),
+          Number(guestBudget.wants_pct ?? guestBudget.wantsPct ?? 30),
+          Number(guestBudget.savings_pct ?? guestBudget.savingsPct ?? 20)
+        );
+        const cfg: ActiveBudgetConfig = {
+          pendapatan: inc,
+          needsPct: clamped.needsPct,
+          wantsPct: clamped.wantsPct,
+          savingsPct: clamped.savingsPct,
+          limitNeeds: Number(guestBudget.hasilBudget?.kebutuhan) || Math.round((inc * clamped.needsPct) / 100),
+          limitWants: Number(guestBudget.hasilBudget?.keinginan) || Math.round((inc * clamped.wantsPct) / 100),
+          limitSavings: Number(guestBudget.hasilBudget?.tabungan) || Math.round((inc * clamped.savingsPct) / 100),
+          activeMode:
+            guestBudget.active_mode === 'custom_budget' || guestBudget.activeMode === 'custom_budget'
+              ? 'custom_budget'
+              : 'formula_50_30_20',
+        };
+        setActiveBudget(cfg);
+      }
+      const guestGoals = loadGuestGoals();
+      if (Array.isArray(guestGoals)) {
+        setGoals(guestGoals);
+      }
+      return;
+    }
 
     Promise.all([
       fetchBudgetPlan(userEmail).catch(() => null),
@@ -129,7 +159,7 @@ export default function Analysis({
         setGoals(loadedGoals);
       }
     });
-  }, []);
+  }, [isLoggedIn]);
 
   useEffect(() => {
     loadBudgetAndGoals();
@@ -330,7 +360,6 @@ export default function Analysis({
   // Manual Refresh AI Insights button handler
   const handleRefreshAiInsights = async () => {
     if (!isLoggedIn) {
-      toast.error(isEn ? 'Sign in to refresh AI analysis.' : 'Khusus Akun Terdaftar. Silakan masuk terlebih dahulu.');
       onRequestAuth?.();
       return;
     }

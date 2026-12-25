@@ -191,7 +191,7 @@ export function getBudgetBarStatus(percent: number, isSavings = false) {
   if (isSavings) {
     if (percent >= 100) return { color: '#047857', darkColor: '#34D399', textClass: 'text-[#047857] dark:text-[#34D399]', labelId: 'Tercapai', labelEn: 'Reached' };
     if (percent >= 70) return { color: '#059669', darkColor: '#34D399', textClass: 'text-[#047857] dark:text-[#34D399]', labelId: 'Hampir Tercapai', labelEn: 'Almost There' };
-    return { color: '#d97706', darkColor: '#fbbf24', textClass: 'text-amber-700 dark:text-amber-300', labelId: 'Perlu Ditingkatkan', labelEn: 'Needs Boost' };
+    return { color: '#d97706', darkColor: '#fbbf24', textClass: 'text-amber-700 dark:text-amber-300', labelId: 'Kurang', labelEn: 'Low' };
   }
   if (percent >= 100) {
     return { color: '#dc2626', darkColor: '#f87171', textClass: 'text-[#B91C1C] dark:text-[#F87171]', labelId: 'Over Budget', labelEn: 'Over Budget' };

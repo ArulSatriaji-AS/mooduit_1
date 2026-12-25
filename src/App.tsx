@@ -15,8 +15,21 @@ import Wishlist from './components/Wishlist';
 import Settings from './components/Settings';
 import SmartBudget from './components/SmartBudget';
 import Layout from './components/Layout';
-import { fetchAllTransactions, loadLocalTransactions } from './utils/api';
-import { WalletsPayload, fetchWalletsData, loadLocalWalletsData } from './utils/wallets';
+import {
+  fetchAllTransactions,
+  loadLocalTransactions,
+  insertTransaction,
+  syncGoals,
+  saveBudgetPlanDB,
+} from './utils/api';
+import {
+  WalletsPayload,
+  fetchWalletsData,
+  loadLocalWalletsData,
+  createWalletAPI,
+  createPocketAPI,
+} from './utils/wallets';
+import { createDebtAPI } from './utils/debts';
 import {
   MonthlyResetSettings,
   DEFAULT_MONTHLY_RESET_SETTINGS,
@@ -29,6 +42,11 @@ import {
   loadGuestTransactions,
   saveGuestTransactions,
   loadGuestWalletsData,
+  loadGuestDebts,
+  loadGuestGoals,
+  loadGuestBudget,
+  hasGuestFinanceData,
+  clearGuestFinanceData,
 } from './utils/guestStorage';
 import ResetPassword from './components/ResetPassword';
 
@@ -50,6 +68,8 @@ export default function App() {
   const [user, setUser] = useState<any>(null);
   const [isGuestMode, setIsGuestMode] = useState<boolean>(() => isGuestModeActive());
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
+  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+  const [authModalReason, setAuthModalReason] = useState<'ai' | 'default'>('default');
   const [resetToken, setResetToken] = useState<string | null>(null);
   const [isAuthLoading, setIsAuthLoading] = useState(true);
   const [isAuthReady, setIsAuthReady] = useState(false);
@@ -264,9 +284,17 @@ export default function App() {
           authProvider: backendUser.authProvider || 'google',
         });
 
+        const wasGuestOAuth = isGuestModeActive();
+        setGuestModeActive(false);
+        setIsGuestMode(false);
+        setIsAuthModalOpen(false);
+        setAuthModalReason('default');
         setUser(unifiedUser);
         setCurrentPage('dashboard');
         localStorage.setItem('mooduit_current_page', 'dashboard');
+        if (wasGuestOAuth && oauthEmail) {
+          void migrateGuestDataIfAccountEmpty(oauthEmail);
+        }
       })
       .catch(err => {
         console.error("Error syncing Google OAuth profile with backend:", err);
@@ -278,8 +306,16 @@ export default function App() {
           token: token || null,
           authProvider: 'google'
         };
+        const wasGuestOAuth = isGuestModeActive();
+        setGuestModeActive(false);
+        setIsGuestMode(false);
+        setIsAuthModalOpen(false);
+        setAuthModalReason('default');
         setUser(oauthUser);
         setCurrentPage('dashboard');
+        if (wasGuestOAuth && oauthEmail) {
+          void migrateGuestDataIfAccountEmpty(oauthEmail);
+        }
       })
       .finally(() => {
         setIsAuthLoading(false);
@@ -488,12 +524,132 @@ export default function App() {
     isTransactionsLoading,
   });
 
-  const handleStart = (mode: 'login' | 'register' = 'login') => {
+  const openAuthModal = useCallback((mode: 'login' | 'register' = 'login', reason: 'ai' | 'default' = 'default') => {
     setAuthMode(mode);
+    setAuthModalReason(reason);
+    setIsAuthModalOpen(true);
+  }, []);
+
+  const requireAuthForAI = useCallback(() => {
+    if (isLoggedIn) return true;
+    openAuthModal('login', 'ai');
+    return false;
+  }, [isLoggedIn, openAuthModal]);
+
+  const handleStart = (mode: 'login' | 'register' = 'login', reason: 'ai' | 'default' = 'default') => {
+    if (isGuestMode) {
+      openAuthModal(mode, reason);
+      return;
+    }
+    setAuthMode(mode);
+    setAuthModalReason(reason);
     setCurrentPage('auth');
   };
 
+  const migrateGuestDataIfAccountEmpty = useCallback(async (userEmail: string) => {
+    if (!userEmail || !hasGuestFinanceData()) return;
+    try {
+      const [existingTx, existingWalletsData] = await Promise.all([
+        fetchAllTransactions(userEmail),
+        fetchWalletsData(userEmail),
+      ]);
+      const hasExistingNonEmpty =
+        existingTx.length > 0 ||
+        existingWalletsData.pockets.length > 0 ||
+        existingWalletsData.wallets.some(
+          (w) => w.name?.toLowerCase() !== 'cash' || Number(w.initial_balance || 0) !== 0
+        );
+      if (hasExistingNonEmpty) return;
+
+      const guestTxs = loadGuestTransactions();
+      const guestWalletsData = loadGuestWalletsData();
+      const guestDebts = loadGuestDebts();
+      const guestGoals = loadGuestGoals();
+      const guestBudget = loadGuestBudget();
+
+      const walletIdMap: Record<string, string> = {};
+      for (const gw of guestWalletsData.wallets) {
+        const res = await createWalletAPI({
+          user_email: userEmail,
+          name: gw.name || 'Cash',
+          icon: gw.icon || '',
+          color_preset: gw.color_preset || 'navy',
+          initial_balance: Number(gw.initial_balance || 0),
+        });
+        if (res.wallet?.id) {
+          walletIdMap[String(gw.id)] = String(res.wallet.id);
+        }
+      }
+
+      for (const gp of guestWalletsData.pockets) {
+        await createPocketAPI({
+          user_email: userEmail,
+          name: gp.name,
+          icon: gp.icon || '🎯',
+          balance: Number(gp.balance || 0),
+        });
+      }
+
+      for (const gt of guestTxs) {
+        if (gt?.is_wallet_init) continue;
+        const mappedWalletId = gt?.wallet_id ? walletIdMap[String(gt.wallet_id)] || undefined : undefined;
+        await insertTransaction(
+          { ...gt, id: undefined, wallet_id: mappedWalletId },
+          userEmail
+        );
+      }
+
+      for (const gd of guestDebts) {
+        await createDebtAPI({
+          user_email: userEmail,
+          name: gd.name || 'Utang',
+          total_amount: Number(gd.total_amount || 0),
+          remaining_amount: Number(gd.remaining_amount ?? gd.total_amount ?? 0),
+          note: gd.note || '',
+          due_date: gd.due_date || '',
+        });
+      }
+
+      if (guestGoals.length > 0) {
+        await syncGoals(userEmail, guestGoals);
+      }
+      if (guestBudget && typeof guestBudget === 'object') {
+        const guestIncome = Number(guestBudget.total_income ?? guestBudget.pendapatan ?? 0);
+        if (guestIncome > 0) {
+          await saveBudgetPlanDB(guestIncome, userEmail, {
+            needsPct: Number(guestBudget.needs_pct ?? 50),
+            wantsPct: Number(guestBudget.wants_pct ?? 30),
+            savingsPct: Number(guestBudget.savings_pct ?? 20),
+            activeMode:
+              guestBudget.active_mode === 'custom_budget'
+                ? 'custom_budget'
+                : 'formula_50_30_20',
+          });
+        }
+      }
+
+      clearGuestFinanceData();
+      window.dispatchEvent(new Event('walletsUpdated'));
+      window.dispatchEvent(new Event('budgetsUpdated'));
+      const [freshTx, freshWallets] = await Promise.all([
+        fetchAllTransactions(userEmail),
+        fetchWalletsData(userEmail),
+      ]);
+      setTransactions(freshTx);
+      setWalletsData(freshWallets);
+      const isEn = localStorage.getItem('language') === 'en';
+      toast.success(
+        isEn
+          ? 'Your Guest Mode records have been synced to your account!'
+          : 'Catatan Mode Tamu berhasil dipindahkan ke akunmu!'
+      );
+    } catch (err) {
+      console.warn('[Guest Migration Warning]:', err);
+    }
+  }, []);
+
   const handleAuth = (userData: any) => {
+    const wasGuest = isGuestMode || isGuestModeActive();
     const userEmail = userData.email;
     const savedLocalAvatar = userEmail ? localStorage.getItem(`avatar_${userEmail}`) : null;
     const DEFAULT_AVATAR = 'https://api.dicebear.com/7.x/avataaars/svg?seed=Arul';
@@ -505,6 +661,8 @@ export default function App() {
       avatar: finalAvatar
     };
 
+    setIsAuthModalOpen(false);
+    setAuthModalReason('default');
     setGuestModeActive(false);
     setIsGuestMode(false);
     setUser(normalizedUser);
@@ -537,8 +695,13 @@ export default function App() {
       dob: normalizedUser.dob ? String(normalizedUser.dob) : '',
       authProvider: normalizedUser.authProvider || 'local',
     });
-    setCurrentPage('dashboard');
-    safeSet('mooduit_current_page', 'dashboard');
+    if (currentPage === 'auth' || currentPage === 'landing') {
+      setCurrentPage('dashboard');
+      safeSet('mooduit_current_page', 'dashboard');
+    }
+    if (wasGuest && userEmail) {
+      void migrateGuestDataIfAccountEmpty(userEmail);
+    }
   };
 
   const handleSwitchAccount = (account: SavedAccount) => {
@@ -607,6 +770,8 @@ export default function App() {
   };
 
   const handleGuestMode = () => {
+    setIsAuthModalOpen(false);
+    setAuthModalReason('default');
     setGuestModeActive(true);
     setIsGuestMode(true);
     setUser(null);
@@ -740,6 +905,10 @@ export default function App() {
   }, [currentPage, user, isGuestMode, isAuthLoading]);
 
   const handleNavigate = (page: string, data?: any) => {
+    if (page === 'scanner' && !isLoggedIn) {
+      openAuthModal('login', 'ai');
+      return;
+    }
     if (data) {
        setPendingOcrData(data);
     }
@@ -750,17 +919,23 @@ export default function App() {
   const renderContent = () => {
     switch (currentPage) {
       case 'landing':
-        return <LandingPage onStart={handleStart} />;
+        return <LandingPage onStart={handleStart} onGuestMode={handleGuestMode} />;
       case 'auth':
         return (
           <>
-            <LandingPage onStart={handleStart} />
+            <LandingPage onStart={handleStart} onGuestMode={handleGuestMode} />
             <Auth
               asModal
               onAuth={handleAuth}
               onGuestMode={handleGuestMode}
-              onClose={() => setCurrentPage(isGuestMode ? 'dashboard' : 'landing')}
+              onDemoLogin={handleDemoLogin}
+              isDemoLoading={isDemoLoading}
+              onClose={() => {
+                setAuthModalReason('default');
+                setCurrentPage(isGuestMode ? 'dashboard' : 'landing');
+              }}
               initialMode={authMode}
+              aiBanner={authModalReason === 'ai'}
             />
           </>
         );
@@ -768,15 +943,20 @@ export default function App() {
         return (
           <AuthCallback
             onSuccess={() => {
+              const wasGuestCb = isGuestMode || isGuestModeActive();
+              let resolvedEmail = '';
               const savedUserStr = localStorage.getItem('mooduit_user');
               if (savedUserStr) {
                 try {
-                  setUser(JSON.parse(savedUserStr));
+                  const parsed = JSON.parse(savedUserStr);
+                  resolvedEmail = parsed?.email || '';
+                  setUser(parsed);
                 } catch (e) {}
               } else {
                 const userEmail = localStorage.getItem('userEmail');
                 const userName = localStorage.getItem('userName');
                 if (userEmail) {
+                  resolvedEmail = userEmail;
                   setUser({
                     email: userEmail,
                     name: userName || userEmail.split('@')[0],
@@ -787,9 +967,14 @@ export default function App() {
               }
               setGuestModeActive(false);
               setIsGuestMode(false);
+              setIsAuthModalOpen(false);
+              setAuthModalReason('default');
               setCurrentPage('dashboard');
               localStorage.setItem('mooduit_current_page', 'dashboard');
               window.history.replaceState({}, document.title, '/dashboard');
+              if (wasGuestCb && resolvedEmail) {
+                void migrateGuestDataIfAccountEmpty(resolvedEmail);
+              }
             }}
           />
         );
@@ -809,7 +994,7 @@ export default function App() {
             pocketMovements={walletsData.pocketMovements}
             onRefreshWallets={refreshWallets}
             isLoggedIn={isLoggedIn}
-            onRequestAuth={() => handleStart('login')}
+            onRequestAuth={() => requireAuthForAI()}
           />
         );
       case 'scanner':
@@ -819,7 +1004,7 @@ export default function App() {
             setTransactions={setTransactions}
             wallets={walletsData.wallets}
             isLoggedIn={isLoggedIn}
-            onRequestAuth={() => handleStart('login')}
+            onRequestAuth={() => requireAuthForAI()}
           />
         );
       case 'history':
@@ -831,7 +1016,7 @@ export default function App() {
           <Settings
             onLogout={handleLogout}
             isLoggedIn={isLoggedIn}
-            onRequestAuth={() => handleStart('login')}
+            onRequestAuth={() => openAuthModal('login', 'default')}
             onSwitchAccount={handleSwitchAccount}
             monthlyResetSettings={monthlyResetSettings}
             onMonthlyResetChange={setMonthlyResetSettings}
@@ -842,9 +1027,12 @@ export default function App() {
           <SmartBudget
             onNavigate={handleNavigate}
             transactions={transactions}
+            wallets={walletsData.wallets}
+            transfers={walletsData.transfers}
+            pocketMovements={walletsData.pocketMovements}
             monthlyResetSettings={monthlyResetSettings}
             isLoggedIn={isLoggedIn}
-            onRequestAuth={() => handleStart('login')}
+            onRequestAuth={() => requireAuthForAI()}
           />
         );
       case 'analisa':
@@ -853,10 +1041,9 @@ export default function App() {
             transactions={transactions}
             monthlyResetSettings={monthlyResetSettings}
             isLoggedIn={isLoggedIn}
-            onRequestAuth={() => handleStart('login')}
+            onRequestAuth={() => requireAuthForAI()}
             onOpenAiChat={(prompt) => {
-              if (!isLoggedIn) {
-                handleStart('login');
+              if (!requireAuthForAI()) {
                 return;
               }
               window.dispatchEvent(
@@ -883,7 +1070,7 @@ export default function App() {
             pocketMovements={walletsData.pocketMovements}
             onRefreshWallets={refreshWallets}
             isLoggedIn={isLoggedIn}
-            onRequestAuth={() => handleStart('login')}
+            onRequestAuth={() => requireAuthForAI()}
           />
         );
     }
@@ -939,7 +1126,7 @@ export default function App() {
             setTransactions={setTransactions}
             wallets={walletsData.wallets}
             isLoggedIn={isLoggedIn}
-            onRequestAuth={() => handleStart('login')}
+            onRequestAuth={(reason = 'default') => openAuthModal('login', reason)}
           >
             <motion.div
               key={currentPage}
@@ -966,10 +1153,25 @@ export default function App() {
       {(needsLayout || currentPage === 'scanner') && (
         <FloatingAiAdvisor
           isLoggedIn={isLoggedIn}
-          onRequestAuth={() => handleStart('login')}
+          onRequestAuth={() => requireAuthForAI()}
           setTransactions={setTransactions}
           onRefreshTransactions={refreshTransactions}
           onRefreshWallets={refreshWallets}
+        />
+      )}
+      {isAuthModalOpen && (
+        <Auth
+          asModal
+          onAuth={handleAuth}
+          onGuestMode={handleGuestMode}
+          onDemoLogin={handleDemoLogin}
+          isDemoLoading={isDemoLoading}
+          onClose={() => {
+            setIsAuthModalOpen(false);
+            setAuthModalReason('default');
+          }}
+          initialMode={authMode}
+          aiBanner={authModalReason === 'ai'}
         />
       )}
     </div>

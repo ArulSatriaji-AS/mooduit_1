@@ -14,8 +14,9 @@ import {
 import { useThemeLanguage } from '../context/ThemeLanguageContext';
 import { updateTransactionDB, deleteTransactionDB, fetchAllTransactions } from '../utils/api';
 import { getDeviceLocalDate } from '../utils/monthlyCycle';
-import { Wallet, fetchWalletsData, dispatchWalletsUpdated } from '../utils/wallets';
+import { Wallet, fetchWalletsData, dispatchWalletsUpdated, formatWalletName } from '../utils/wallets';
 import { DebtItem, fetchDebtsAPI, loadLocalDebts } from '../utils/debts';
+import { isGuestModeActive, loadGuestDebts } from '../utils/guestStorage';
 import { CategoryIcon, EXPENSE_CATEGORIES, INCOME_CATEGORIES } from './CategoryIcon';
 
 interface TransactionsProps {
@@ -187,6 +188,10 @@ export default function Transactions({ transactions: propsTransactions, setTrans
     setTransaksiDiedit(null);
 
     const user_email = localStorage.getItem("userEmail") || "";
+    if (!user_email || isGuestModeActive()) {
+      dispatchWalletsUpdated();
+      return;
+    }
     updateTransactionDB(transaksiDiedit.id, updatedPayload, user_email)
       .then(() => dispatchWalletsUpdated())
       .catch(err => console.error(err));
@@ -199,8 +204,8 @@ export default function Transactions({ transactions: propsTransactions, setTrans
       setMenuTerbuka(null);
 
       try {
-        if (typeof deleteTransactionDB === 'function') {
-          const user_email = localStorage.getItem("userEmail") || "";
+        const user_email = localStorage.getItem("userEmail") || "";
+        if (user_email && !isGuestModeActive() && typeof deleteTransactionDB === 'function') {
           await deleteTransactionDB(targetId, user_email);
         }
       } catch (err) { console.error("Gagal hapus DB:", err); }
@@ -338,6 +343,9 @@ export default function Transactions({ transactions: propsTransactions, setTrans
 
   const getDebtsForExport = async (): Promise<DebtItem[]> => {
     const email = localStorage.getItem('userEmail') || '';
+    if (!email || isGuestModeActive()) {
+      return loadGuestDebts();
+    }
     try {
       return await fetchDebtsAPI(email);
     } catch {
@@ -362,7 +370,7 @@ export default function Transactions({ transactions: propsTransactions, setTrans
           const isInc = tx.jenis === 'pemasukan';
           const nom = Number(String(tx.nominal).replace(/\D/g, "")) || 0;
           const walletObj = tx.wallet_id ? availableWallets.find(aw => String(aw.id) === String(tx.wallet_id)) : null;
-          const walletName = walletObj?.name || (isId ? 'Kas Umum' : 'General Cash');
+          const walletName = walletObj?.name ? formatWalletName(walletObj.name) : (isId ? 'Kas Umum' : 'General Cash');
           const rowBg = idx % 2 === 1 ? '#F8FAFC' : '#FFFFFF';
           const typeColor = isInc ? '#047857' : '#B91C1C';
           return `
@@ -618,14 +626,21 @@ export default function Transactions({ transactions: propsTransactions, setTrans
                   />
                 </div>
                 <div className="flex-1 min-w-0 pointer-events-none">
-                  <h4 className="text-sm font-semibold leading-snug line-clamp-2 text-[#0A192F] dark:text-white m-0 transition-colors">
-                    {(tx.catatan || tx.kategori)}
+                  <h4 className="text-sm font-semibold truncate text-[#0A192F] dark:text-white m-0 leading-tight transition-colors">
+                    {(() => {
+                      const rawTitle = String(tx.catatan || tx.kategori || '').trim();
+                      const walletInitMatch = rawTitle.match(/^(?:Saldo Awal|Tambah Dompet Aktif)\s*:\s*(.+)$/i);
+                      if (walletInitMatch) {
+                        return `${t('Saldo', 'Balance')} ${formatWalletName(walletInitMatch[1].trim())}`;
+                      }
+                      return rawTitle;
+                    })()}
                   </h4>
-                  <p className="text-xs text-slate-400 dark:text-[#CBD5E1] truncate mt-0.5 mb-0 block font-medium leading-snug">
+                  <p className="text-[11px] text-slate-400 dark:text-[#CBD5E1] truncate mt-0.5 mb-0 block font-medium leading-tight">
                     {formatTanggalIndo(tx.tanggal)} • {tx.kategori}
                     {(() => {
                       const w = tx.wallet_id ? availableWallets.find(aw => String(aw.id) === String(tx.wallet_id)) : null;
-                      return w ? ` • ${w.name}` : '';
+                      return w ? ` • ${formatWalletName(w.name)}` : '';
                     })()}
                   </p>
                 </div>
@@ -845,7 +860,7 @@ export default function Transactions({ transactions: propsTransactions, setTrans
                     <option value="">{t('Kas Umum (Saldo Utama)', 'General Cash (Main Balance)')}</option>
                     {availableWallets.map((w) => (
                       <option key={w.id} value={w.id}>
-                        {`${w.name} — Rp ${Number(w.current_balance ?? w.initial_balance ?? 0).toLocaleString('id-ID')}`}
+                        {`${formatWalletName(w.name)} — Rp ${Number(w.current_balance ?? w.initial_balance ?? 0).toLocaleString('id-ID')}`}
                       </option>
                     ))}
                   </select>

@@ -22,6 +22,7 @@ import { useThemeLanguage } from '../context/ThemeLanguageContext';
 
 interface LandingPageProps {
   onStart: (mode: 'login' | 'register') => void;
+  onGuestMode?: () => void;
 }
 
 function useLandingCarousel(itemCount: number, intervalMs = 4000) {
@@ -173,7 +174,7 @@ function useLandingCarousel(itemCount: number, intervalMs = 4000) {
   };
 }
 
-export default function LandingPage({ onStart }: LandingPageProps) {
+export default function LandingPage({ onStart, onGuestMode }: LandingPageProps) {
   const { language, setLanguage, t, theme, toggleTheme } = useThemeLanguage();
   const darkMode = theme === 'dark';
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
@@ -473,24 +474,22 @@ export default function LandingPage({ onStart }: LandingPageProps) {
             ? 'Aplikasi asisten keuangan cerdas berbasis AI yang siap bantu kamu atur budget, wujudkan impian, dan nikmati hidup tanpa rasa bersalah.' 
             : 'An AI-powered smart financial assistant ready to help you budget, achieve your dreams, and enjoy life without the guilt.'}
         </p>
-        <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap', justifyContent: 'center' }}>
+        <div className="flex flex-wrap items-center justify-center gap-3 w-full px-4">
           <button
-            style={{ backgroundColor: '#112f58', color: '#ffffff', padding: '14px 32px', fontSize: '16px', fontWeight: 'bold', borderRadius: '12px', border: 'none', cursor: 'pointer' }}
+            type="button"
+            className="w-full max-w-xs py-3.5 px-6 rounded-2xl text-sm font-semibold transition-all bg-[#112F58] hover:bg-[#0c2240] text-white border-0 cursor-pointer shadow-xs"
+            style={{ borderRadius: '16px' }}
             onClick={() => onStart('register')}
           >
             {language === 'id' ? 'Daftar / Masuk Sekarang' : 'Sign Up / Login Now'}
           </button>
-          <button 
-            style={{ backgroundColor: 'transparent', color: darkMode ? '#ffffff' : '#112f58', padding: '14px 32px', fontSize: '16px', fontWeight: 'bold', borderRadius: '12px', border: darkMode ? '1px solid #ffffff' : '1px solid #112f58', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px' }}
-            onClick={() => {
-              const element = document.getElementById('krisis');
-              if (element) {
-                element.scrollIntoView({ behavior: 'smooth' });
-              }
-            }}
+          <button
+            type="button"
+            onClick={() => onGuestMode?.()}
+            className="w-full max-w-xs py-3.5 px-6 rounded-2xl text-sm font-semibold transition-all bg-slate-100 hover:bg-slate-200/80 dark:bg-slate-800 dark:hover:bg-slate-700 text-[#112F58] dark:text-slate-100 border border-[#112F58]/20 dark:border-slate-600 shadow-xs cursor-pointer"
+            style={{ borderRadius: '16px' }}
           >
-            {language === 'id' ? 'Pelajari Lebih Lanjut' : 'Learn More'}
-            <svg style={{ width: '18px', height: '18px' }} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+            {language === 'id' ? 'Masuk sebagai Tamu' : 'Continue as Guest'}
           </button>
         </div>
       </section>

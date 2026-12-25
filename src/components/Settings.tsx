@@ -226,7 +226,7 @@ export default function Settings({ onLogout, isLoggedIn = true, onRequestAuth, o
   }, [monthlyResetSettings]);
 
   React.useEffect(() => {
-    if (userEmail) {
+    if (isLoggedIn && userEmail) {
       fetch(`/api/users/profile?email=${encodeURIComponent(userEmail)}`, { credentials: 'include' })
         .then(res => res.ok ? res.json() : null)
         .then(data => {
@@ -255,7 +255,7 @@ export default function Settings({ onLogout, isLoggedIn = true, onRequestAuth, o
         })
         .catch(err => console.warn("Failed to fetch user profile:", err));
     }
-  }, [userEmail]);
+  }, [isLoggedIn, userEmail]);
 
   // BIRTHDAY POSTER & EMAIL TEST STATES
   const [isTestingBirthday, setIsTestingBirthday] = useState<boolean>(false);
@@ -599,9 +599,9 @@ export default function Settings({ onLogout, isLoggedIn = true, onRequestAuth, o
                           e.stopPropagation();
                           onRequestAuth?.();
                         }}
-                        className="px-3.5 py-2 rounded-xl bg-[#112F58] hover:bg-[#0c2240] text-white font-bold text-xs border-0 cursor-pointer shrink-0"
+                        className="px-3.5 py-2 rounded-xl bg-[#112F58] hover:bg-[#0c2240] text-white font-bold text-xs border-0 cursor-pointer shrink-0 whitespace-nowrap"
                       >
-                        {t("Masuk", "Sign In")}
+                        {t("Masuk / Daftar", "Sign In / Up")}
                       </button>
                     )}
                   </div>
@@ -1578,26 +1578,6 @@ export default function Settings({ onLogout, isLoggedIn = true, onRequestAuth, o
                 className="w-full mooduit-save-profile-btn text-sm sm:text-base"
               >
                 {t("Simpan Perubahan", "Save Changes")}
-              </button>
-
-              {/* TOMBOL TES POSTER & EMAIL ULANG TAHUN */}
-              <button
-                type="button"
-                onClick={handleTestBirthdayCelebration}
-                disabled={isTestingBirthday}
-                className="w-full py-3.5 px-4 rounded-full font-semibold text-sm sm:text-base inline-flex items-center justify-center gap-2 border-2 border-[#B9AB8C] bg-[#B9AB8C] hover:bg-[#aa9c7d] text-[#0A192F] cursor-pointer transition-all"
-              >
-                {isTestingBirthday ? (
-                  <>
-                    <Loader2 size={18} className="animate-spin text-[#0A192F]" />
-                    <span>{t("Menyiapkan Poster & Email...", "Preparing Poster & Email...")}</span>
-                  </>
-                ) : (
-                  <>
-                    <Gift size={18} className="text-[#0A192F]" />
-                    <span>{t("Tes Kirim Email & Lihat Poster Ultah", "Test Send Email & View Birthday Poster")}</span>
-                  </>
-                )}
               </button>
             </motion.div>
           )}

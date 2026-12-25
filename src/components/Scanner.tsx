@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { Camera, Image as ImageIcon, Check, X, Loader2, Save, AlertCircle, RefreshCw, Sparkles, Lock, Keyboard } from 'lucide-react';
 import { insertTransaction } from '../utils/api';
 import { getDeviceLocalDate } from '../utils/monthlyCycle';
-import { Wallet, fetchWalletsData, matchWalletBySource, dispatchWalletsUpdated } from '../utils/wallets';
+import { Wallet, fetchWalletsData, matchWalletBySource, dispatchWalletsUpdated, formatWalletName } from '../utils/wallets';
 import { callGeminiHybrid } from '../utils/geminiClient';
 import { toast } from 'react-hot-toast';
 import { EXPENSE_CATEGORIES } from './CategoryIcon';
@@ -591,7 +591,7 @@ export default function Scanner({ onNavigate, transactions, setTransactions, wal
                       <option value="">Kas Umum (Saldo Utama)</option>
                       {availableWallets.map((w) => (
                         <option key={w.id} value={w.id}>
-                          {`${w.name} — Rp ${Number(w.current_balance ?? w.initial_balance ?? 0).toLocaleString('id-ID')}`}
+                          {`${formatWalletName(w.name)} — Rp ${Number(w.current_balance ?? w.initial_balance ?? 0).toLocaleString('id-ID')}`}
                         </option>
                       ))}
                     </select>

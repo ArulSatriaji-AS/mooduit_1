@@ -396,10 +396,14 @@
 
 .mooduit-chat-input-wrapper textarea,
 .mooduit-chat-input-wrapper textarea:focus,
-.mooduit-chat-input-wrapper textarea:focus-visible {
+.mooduit-chat-input-wrapper textarea:focus-visible,
+.dark .mooduit-chat-input-wrapper textarea,
+.dark .mooduit-chat-input-wrapper textarea:focus,
+.dark .mooduit-chat-input-wrapper textarea:focus-visible {
   background-color: transparent !important;
   background: transparent !important;
   border: 0 !important;
+  border-color: transparent !important;
   border-radius: 0 !important;
   outline: none !important;
   box-shadow: none !important;

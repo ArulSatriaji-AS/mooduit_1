@@ -17,9 +17,10 @@ interface AuthProps {
   onGuestMode?: () => void;
   isDemoLoading?: boolean;
   asModal?: boolean;
+  aiBanner?: boolean;
 }
 
-export default function Auth({ onAuth, onClose, initialMode = 'login', onDemoLogin, onGuestMode, isDemoLoading = false, asModal = false }: AuthProps) {
+export default function Auth({ onAuth, onClose, initialMode = 'login', onDemoLogin, onGuestMode, isDemoLoading = false, asModal = false, aiBanner = false }: AuthProps) {
   const [isLogin, setIsLogin] = useState(initialMode === 'login');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -370,7 +371,7 @@ export default function Auth({ onAuth, onClose, initialMode = 'login', onDemoLog
     <div
       className={
         asModal
-          ? "fixed inset-0 z-[1000] flex items-center justify-center p-4 bg-[#0A192F]/60 backdrop-blur-sm overflow-y-auto"
+          ? "fixed inset-0 z-[2500] flex items-center justify-center p-4 bg-[#0A192F]/60 backdrop-blur-sm overflow-y-auto"
           : "auth-container bg-off-white dark:bg-slate-950"
       }
       role={asModal ? "dialog" : undefined}
@@ -463,6 +464,52 @@ export default function Auth({ onAuth, onClose, initialMode = 'login', onDemoLog
                 : 'Create a free MOODUIT account and track your cash flow neatly.'}
             </p>
           )}
+        </div>
+
+        {/* AI Feature Gate Banner */}
+        {aiBanner && (
+          <div className="mb-3.5 px-3.5 py-2.5 rounded-xl bg-[#112F58]/8 dark:bg-[#B9AB8C]/15 border border-[#112F58]/20 dark:border-[#B9AB8C]/35 flex items-start gap-2.5 text-left">
+            <Sparkles size={16} className="text-[#112F58] dark:text-[#B9AB8C] shrink-0 mt-0.5" strokeWidth={2} />
+            <p className="text-xs font-semibold text-[#0A192F] dark:text-slate-100 leading-snug mb-0">
+              {t(
+                'Masuk atau daftar akun terlebih dahulu untuk menggunakan fitur AI MOODUIT.',
+                'Sign in or create an account first to use MOODUIT AI features.'
+              )}
+            </p>
+          </div>
+        )}
+
+        {/* Segmented Tabs: Masuk / Daftar */}
+        <div
+          className="flex items-center p-1 rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 mb-4"
+          style={{ borderRadius: '9999px' }}
+        >
+          <button
+            type="button"
+            disabled={isSubmitting || isGoogleLoading || isDemoLoading}
+            onClick={() => setIsLogin(true)}
+            style={{ borderRadius: '9999px' }}
+            className={`flex-1 py-2.5 text-sm font-semibold rounded-full border-0 cursor-pointer transition-all duration-200 ${
+              isLogin
+                ? 'bg-[#112F58] text-white shadow-sm'
+                : 'bg-transparent text-slate-600 dark:text-slate-300 hover:bg-[#112F58]/10'
+            }`}
+          >
+            {t('Masuk', 'Sign In')}
+          </button>
+          <button
+            type="button"
+            disabled={isSubmitting || isGoogleLoading || isDemoLoading}
+            onClick={() => setIsLogin(false)}
+            style={{ borderRadius: '9999px' }}
+            className={`flex-1 py-2.5 text-sm font-semibold rounded-full border-0 cursor-pointer transition-all duration-200 ${
+              !isLogin
+                ? 'bg-[#112F58] text-white shadow-sm'
+                : 'bg-transparent text-slate-600 dark:text-slate-300 hover:bg-[#112F58]/10'
+            }`}
+          >
+            {t('Daftar', 'Sign Up')}
+          </button>
         </div>
 
         {/* TOAST ALERT BANNER */}
@@ -615,40 +662,6 @@ export default function Auth({ onAuth, onClose, initialMode = 'login', onDemoLog
           )}
           <span>{isGoogleLoading ? t("Menghubungkan Google...", "Connecting to Google...") : t("Lanjutkan dengan Google", "Continue with Google")}</span>
         </button>
-
-        {onDemoLogin && (
-          <button
-            type="button"
-            onClick={onDemoLogin}
-            disabled={isSubmitting || isGoogleLoading || isDemoLoading}
-            aria-busy={isDemoLoading}
-            className="w-full mt-3 py-3 px-4 rounded-xl bg-[#B9AB8C] hover:bg-[#A69776] text-[#0A192F] font-semibold flex items-center justify-center gap-2 transition-colors border-0 cursor-pointer disabled:cursor-not-allowed"
-          >
-            {isDemoLoading ? (
-              <>
-                <Loader2 size={18} className="animate-spin text-[#0A192F] flex-shrink-0" />
-                <span>{t("Membuka Akun Demo...", "Opening Demo Account...")}</span>
-              </>
-            ) : (
-              <>
-                <Sparkles size={18} className="text-[#0A192F] flex-shrink-0" />
-                <span>{t("Masuk sebagai Akun Demo", "Sign In as Demo Account")}</span>
-              </>
-            )}
-          </button>
-        )}
-
-        {onGuestMode && (
-          <button
-            type="button"
-            onClick={onGuestMode}
-            disabled={isSubmitting || isGoogleLoading || isDemoLoading}
-            className="w-full mt-3 py-3 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-[#0A192F] dark:text-white font-semibold flex items-center justify-center gap-2 transition-colors border border-[#CBD5E1] dark:border-slate-600 cursor-pointer disabled:cursor-not-allowed"
-          >
-            <User size={18} strokeWidth={1.75} className="flex-shrink-0" />
-            <span>{t("Masuk Tanpa Login (Mode Tamu)", "Continue Without Login (Guest Mode)")}</span>
-          </button>
-        )}
 
         <div className="text-center mt-4 pt-2">
           <p className="small mb-0 text-[#334155] dark:text-[#CBD5E1] font-medium">

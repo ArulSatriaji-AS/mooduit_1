@@ -1,4 +1,4 @@
-import type { WalletsPayload, Wallet } from './wallets';
+import { formatWalletName, type WalletsPayload, type Wallet } from './wallets';
 
 export const GUEST_KEYS = {
   MODE: 'mooduit_guest_mode',
@@ -57,7 +57,9 @@ export function loadGuestWalletsData(): WalletsPayload {
     if (!raw) return empty;
     const parsed = JSON.parse(raw);
     return {
-      wallets: Array.isArray(parsed?.wallets) ? parsed.wallets : [],
+      wallets: Array.isArray(parsed?.wallets)
+        ? parsed.wallets.map((w: Wallet) => ({ ...w, name: formatWalletName(w?.name) }))
+        : [],
       transfers: Array.isArray(parsed?.transfers) ? parsed.transfers : [],
       pockets: Array.isArray(parsed?.pockets) ? parsed.pockets : [],
       pocketMovements: Array.isArray(parsed?.pocketMovements) ? parsed.pocketMovements : [],
@@ -144,5 +146,37 @@ export function saveGuestGoals(list: any[]) {
     localStorage.setItem(GUEST_KEYS.GOALS, JSON.stringify(Array.isArray(list) ? list : []));
   } catch {
     // ignore quota errors
+  }
+}
+
+export function hasGuestFinanceData(): boolean {
+  const txs = loadGuestTransactions();
+  const walletsData = loadGuestWalletsData();
+  const debts = loadGuestDebts();
+  const goals = loadGuestGoals();
+  const budget = loadGuestBudget();
+  const hasCustomWallets = walletsData.wallets.some(
+    (w) => w.name?.toLowerCase() !== 'cash' || Number(w.initial_balance || 0) !== 0
+  );
+  return (
+    txs.length > 0 ||
+    hasCustomWallets ||
+    walletsData.pockets.length > 0 ||
+    debts.length > 0 ||
+    goals.length > 0 ||
+    Boolean(budget)
+  );
+}
+
+export function clearGuestFinanceData() {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.removeItem(GUEST_KEYS.TRANSACTIONS);
+    localStorage.removeItem(GUEST_KEYS.WALLETS);
+    localStorage.removeItem(GUEST_KEYS.DEBTS);
+    localStorage.removeItem(GUEST_KEYS.BUDGET);
+    localStorage.removeItem(GUEST_KEYS.GOALS);
+  } catch {
+    // ignore storage errors
   }
 }

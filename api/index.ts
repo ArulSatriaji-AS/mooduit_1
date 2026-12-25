@@ -1291,7 +1291,10 @@ app.post("/api/wallets", async (req, res) => {
     const { user_email, name, icon, color_preset, initial_balance } = req.body || {};
     const email = String(user_email || req.headers["user-email"] || "").trim();
     if (!email) return res.status(400).json({ error: "Email pengguna wajib disertakan" });
-    const cleanName = String(name || "").trim().slice(0, 40);
+    const cleanName = String(name || "")
+      .trim()
+      .slice(0, 40)
+      .replace(/\S+/g, (w) => w.charAt(0).toUpperCase() + w.slice(1));
     if (!cleanName) return res.status(400).json({ error: "Nama dompet wajib diisi" });
     const cleanIcon = icon !== undefined ? String(icon).trim().slice(0, 8) : "";
     const cleanPreset = normalizeWalletColor(color_preset, "navy");
@@ -1315,7 +1318,7 @@ app.post("/api/wallets", async (req, res) => {
         amount: safeBal,
         type: "income",
         category: "Saldo Awal Dompet",
-        description: `Tambah Dompet Aktif: ${cleanName}`,
+        description: `Saldo Awal: ${cleanName}`,
         created_at: txDate,
         recorded_at: createdAt,
         wallet_id: id,
@@ -1351,7 +1354,8 @@ app.put("/api/wallets/:id", async (req, res) => {
     });
     if (existing.rows.length === 0) return res.status(404).json({ error: "Dompet tidak ditemukan" });
     const row: any = existing.rows[0];
-    const cleanName = name !== undefined ? String(name).trim().slice(0, 40) : String(row.name);
+    const cleanName = (name !== undefined ? String(name).trim().slice(0, 40) : String(row.name))
+      .replace(/\S+/g, (w) => w.charAt(0).toUpperCase() + w.slice(1));
     if (!cleanName) return res.status(400).json({ error: "Nama dompet wajib diisi" });
     const cleanIcon = icon !== undefined ? String(icon).trim().slice(0, 8) : String(row.icon || "");
     const cleanPreset = color_preset !== undefined
@@ -4683,7 +4687,7 @@ app.post("/api/chat", async (req, res) => {
             const txId = `tx_winit_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
             await db.execute({
               sql: "INSERT INTO transactions (id, user_email, amount, type, category, description, created_at, recorded_at, wallet_id, is_wallet_init) VALUES (?, ?, ?, 'income', 'Saldo Awal Dompet', ?, ?, ?, ?, 1)",
-              args: [txId, userEmail, initBal, `Tambah Dompet Aktif: ${cleanName}`, clientLocalDate, createdAt, id],
+              args: [txId, userEmail, initBal, `Saldo Awal: ${cleanName}`, clientLocalDate, createdAt, id],
             });
           }
           const wallet = { id, name: cleanName, icon: "", color_preset: color, initial_balance: initBal, current_balance: initBal };
@@ -6292,7 +6296,7 @@ app.post("/api/ai/execute-approved-action", async (req, res) => {
           const txId = `tx_winit_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
           await db.execute({
             sql: "INSERT INTO transactions (id, user_email, amount, type, category, description, created_at, recorded_at, wallet_id, is_wallet_init) VALUES (?, ?, ?, 'income', 'Saldo Awal Dompet', ?, ?, ?, ?, 1)",
-            args: [txId, userEmail, initBal, `Tambah Dompet Aktif: ${name}`, clientLocalDate, createdAt, id],
+            args: [txId, userEmail, initBal, `Saldo Awal: ${name}`, clientLocalDate, createdAt, id],
           });
         }
         const wallet = { id, user_email: userEmail, name, icon: "💳", color_preset: colorPreset, initial_balance: initBal, current_balance: initBal, created_at: createdAt };

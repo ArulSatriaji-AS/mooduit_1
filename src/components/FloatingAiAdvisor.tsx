@@ -326,7 +326,10 @@ export const FloatingAiAdvisor: React.FC<FloatingAiAdvisorProps> = ({
 
   React.useEffect(() => {
     isLoggedInRef.current = isLoggedIn;
-  }, [isLoggedIn]);
+    if (!isLoggedIn && isChatOpen) {
+      setIsChatOpen(false);
+    }
+  }, [isLoggedIn, isChatOpen]);
 
   // Reset textarea height when cleared
   React.useEffect(() => {
@@ -668,6 +671,10 @@ export const FloatingAiAdvisor: React.FC<FloatingAiAdvisorProps> = ({
       e.clientY - startCoords.current.y,
     );
     if (distance < 6) {
+      if (!isLoggedInRef.current) {
+        onRequestAuth?.();
+        return;
+      }
       setIsChatOpen((prev) => !prev);
     }
   };
@@ -1844,7 +1851,11 @@ export const FloatingAiAdvisor: React.FC<FloatingAiAdvisorProps> = ({
         const prompt = incoming || sessionStorage.getItem("mooduit_pending_chat_prompt");
         if (!prompt) return;
         sessionStorage.removeItem("mooduit_pending_chat_prompt");
-        if (autoSend && isLoggedInRef.current) {
+        if (!isLoggedInRef.current) {
+          onRequestAuth?.();
+          return;
+        }
+        if (autoSend) {
           autoSendingRef.current = true;
           setIsChatOpen(true);
           setChatInput("");
@@ -1861,6 +1872,10 @@ export const FloatingAiAdvisor: React.FC<FloatingAiAdvisorProps> = ({
     const handleOpenEvent = (e: any) =>
       consumePendingPrompt(e?.detail?.prompt, Boolean(e?.detail?.autoSend));
     const handlePushApproval = (e: any) => {
+      if (!isLoggedInRef.current) {
+        onRequestAuth?.();
+        return;
+      }
       const detail = e?.detail;
       if (!detail) return;
       autoSendingRef.current = true;
@@ -1886,7 +1901,7 @@ export const FloatingAiAdvisor: React.FC<FloatingAiAdvisorProps> = ({
       window.removeEventListener("mooduit:openAiChat", handleOpenEvent);
       window.removeEventListener("mooduit:pushAiApproval", handlePushApproval);
     };
-  }, [sendMessageText]);
+  }, [sendMessageText, onRequestAuth]);
 
   const handleSendMessage = () => {
     sendMessageText();
@@ -2732,7 +2747,7 @@ export const FloatingAiAdvisor: React.FC<FloatingAiAdvisorProps> = ({
                     }}
                     onKeyDown={handleKeyDown}
                     onPaste={handleChatPaste}
-                    className="bg-transparent border-0 ring-0 focus:ring-0 outline-none shadow-none p-0 pr-1 flex-1 min-w-0 text-[#0A192F] dark:text-white placeholder:text-[#334155] dark:placeholder:text-[#CBD5E1] text-sm sm:text-base font-medium disabled:cursor-not-allowed overflow-y-auto [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none] resize-none leading-snug max-h-24"
+                    className="!bg-transparent !border-0 !outline-none !ring-0 !shadow-none focus:!outline-none focus:!ring-0 focus:!border-0 p-0 pr-1 flex-1 min-w-0 text-[#0A192F] dark:text-white placeholder:text-[#334155] dark:placeholder:text-[#CBD5E1] text-xs sm:text-sm font-medium disabled:cursor-not-allowed overflow-y-auto [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none] resize-none leading-snug max-h-24"
                     placeholder={
                       !isLoggedIn
                         ? t("Masuk akun untuk menggunakan AI Advisor", "Sign in to use AI Advisor")
@@ -2745,9 +2760,10 @@ export const FloatingAiAdvisor: React.FC<FloatingAiAdvisorProps> = ({
                     style={{
                       minHeight: "24px",
                       outline: "none",
-                      border: 0,
+                      border: "none",
                       boxShadow: "none",
                       background: "transparent",
+                      backgroundColor: "transparent",
                     }}
                   />
                   <button

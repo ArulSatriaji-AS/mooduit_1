@@ -11,6 +11,8 @@ import {
   PiggyBank,
   Smile,
   ShieldCheck,
+  Coffee,
+  Landmark,
   CalendarClock,
   CheckCircle2,
   Wand2,
@@ -27,6 +29,13 @@ import {
   requestAiBudgetSimulation,
 } from '../utils/api';
 import { useThemeLanguage } from '../context/ThemeLanguageContext';
+import {
+  isGuestModeActive,
+  loadGuestBudget,
+  saveGuestBudget,
+  loadGuestGoals,
+  saveGuestGoals,
+} from '../utils/guestStorage';
 import { MonthlyResetSettings } from '../utils/monthlyCycle';
 import {
   buildLocalSimulation,
@@ -36,8 +45,18 @@ import {
   getCurrentCycleTransactions,
   getRemainingDaysInCycle,
   loadLocalActiveBudget,
+  parseTxNominal,
   saveLocalActiveBudget,
 } from '../utils/budgetHelpers';
+import {
+  Wallet,
+  WalletTransfer,
+  PocketMovement,
+  computeWalletBalance,
+  isWalletInitTransaction,
+} from '../utils/wallets';
+
+const BUDGET_INCOME_AUTO_KEY = 'mooduit_budget_income_auto';
 
 interface WishlistItem {
   id: string;
@@ -48,6 +67,9 @@ interface WishlistItem {
 interface SmartBudgetProps {
   onNavigate?: (page: string) => void;
   transactions?: any[];
+  wallets?: Wallet[];
+  transfers?: WalletTransfer[];
+  pocketMovements?: PocketMovement[];
   monthlyResetSettings?: MonthlyResetSettings | null;
   isLoggedIn?: boolean;
   onRequestAuth?: () => void;
@@ -81,6 +103,9 @@ const formatSignedIDR = (amount: number) => {
 export default function SmartBudget({
   onNavigate,
   transactions = [],
+  wallets = [],
+  transfers = [],
+  pocketMovements = [],
   monthlyResetSettings,
   isLoggedIn = true,
   onRequestAuth,
@@ -143,9 +168,17 @@ export default function SmartBudget({
 
   // Load saved budget + goals on mount
   useEffect(() => {
+    const prefersAutoIncome = (() => {
+      try {
+        return localStorage.getItem(BUDGET_INCOME_AUTO_KEY) === '1';
+      } catch {
+        return false;
+      }
+    })();
+
     const localBudget = loadLocalActiveBudget();
     if (localBudget) {
-      if (localBudget.pendapatan > 0) {
+      if (localBudget.pendapatan > 0 && !prefersAutoIncome) {
         setPendapatan(localBudget.pendapatan.toLocaleString('id-ID'));
       }
       setActiveRatios({
@@ -160,7 +193,36 @@ export default function SmartBudget({
     }
 
     const userEmail = localStorage.getItem('userEmail') || '';
-    if (!userEmail) {
+    if (!isLoggedIn || !userEmail || isGuestModeActive()) {
+      const guestBudget = loadGuestBudget();
+      if (guestBudget && typeof guestBudget === 'object') {
+        const gInc = Number(guestBudget.total_income ?? guestBudget.pendapatan ?? 0);
+        const clampedG = clampBudgetRatios(
+          Number(guestBudget.needs_pct ?? guestBudget.needsPct ?? 50),
+          Number(guestBudget.wants_pct ?? guestBudget.wantsPct ?? 30),
+          Number(guestBudget.savings_pct ?? guestBudget.savingsPct ?? 20)
+        );
+        if (gInc > 0 && !prefersAutoIncome) setPendapatan(gInc.toLocaleString('id-ID'));
+        setActiveRatios(clampedG);
+        setSimNeedsPct(clampedG.needsPct);
+        setSimWantsPct(clampedG.wantsPct);
+        setSimSavingsPct(clampedG.savingsPct);
+        setActiveMode(
+          guestBudget.active_mode === 'custom_budget' || guestBudget.activeMode === 'custom_budget'
+            ? 'custom_budget'
+            : 'formula_50_30_20'
+        );
+      }
+      const guestGoals = loadGuestGoals();
+      if (Array.isArray(guestGoals) && guestGoals.length > 0) {
+        setWishlist(
+          guestGoals.map((g: any) => ({
+            id: String(g.id || Date.now() + Math.random()),
+            name: String(g.nama || g.name || ''),
+            price: formatInput(String(g.harga ?? g.price ?? '')),
+          }))
+        );
+      }
       setIsLoaded(true);
       return;
     }
@@ -186,7 +248,7 @@ export default function SmartBudget({
           Number(String(customPlan?.income || '0').replace(/\D/g, '')) ||
           0;
 
-        if (loadedIncome > 0) {
+        if (loadedIncome > 0 && !prefersAutoIncome) {
           setPendapatan(loadedIncome.toLocaleString('id-ID'));
         }
 
@@ -218,8 +280,42 @@ export default function SmartBudget({
       .finally(() => setIsLoaded(true));
   }, []);
 
+  const totalActiveWalletBalance = useMemo(() => {
+    const sum = (wallets || []).reduce(
+      (acc, wallet) => acc + computeWalletBalance(wallet, transactions, transfers, pocketMovements, false),
+      0
+    );
+    return Math.max(0, Math.round(sum));
+  }, [wallets, transactions, transfers, pocketMovements]);
+
+  const cycleIncomeStats = useMemo(() => {
+    let total = 0;
+    let unassigned = 0;
+    const walletIds = new Set((wallets || []).map((w) => String(w.id)));
+    for (const tx of cycleTransactions) {
+      if (!tx || isWalletInitTransaction(tx)) continue;
+      const jenis = String(tx.jenis || tx.type || '').toLowerCase();
+      if (jenis !== 'pemasukan' && jenis !== 'income') continue;
+      const val = parseTxNominal(tx);
+      if (val <= 0) continue;
+      total += val;
+      const txWalletId = tx?.wallet_id ? String(tx.wallet_id).trim() : '';
+      if (!txWalletId || !walletIds.has(txWalletId)) {
+        unassigned += val;
+      }
+    }
+    return { total: Math.round(total), unassigned: Math.round(unassigned) };
+  }, [cycleTransactions, wallets]);
+
+  // Avoid double-counting initial wallet balances or income already deposited into active wallets
+  const autoBudgetBase = useMemo(
+    () => Math.max(totalActiveWalletBalance + cycleIncomeStats.unassigned, cycleIncomeStats.total),
+    [totalActiveWalletBalance, cycleIncomeStats]
+  );
+
   const incomeInputNum = Number(String(pendapatan || '').replace(/\D/g, '')) || 0;
-  const effectiveIncome = incomeInputNum > 0 ? incomeInputNum : buckets.totalIncome;
+  const isUsingAutoBase = incomeInputNum <= 0;
+  const effectiveIncome = isUsingAutoBase ? autoBudgetBase : incomeInputNum;
 
   // Live limits using active ratio (default 50/30/20 on Tab 1 when no custom is active, or current active ratio)
   const displayNeedsPct = activeMode === 'custom_budget' ? activeRatios.needsPct : 50;
@@ -280,7 +376,11 @@ export default function SmartBudget({
   // Save Tab 1 (50/30/20 or reset back to 50/30/20)
   const handleSaveFormulaBudget = async (resetTo503020 = false) => {
     if (effectiveIncome <= 0) {
-      toast.error(isEn ? 'Please enter your monthly income first.' : 'Masukkan nominal pendapatan bulanan terlebih dahulu.');
+      toast.error(
+        isEn
+          ? 'Add an active wallet balance, log income, or enter a monthly amount first.'
+          : 'Isi pendapatan bulanan dulu, atau tambahkan saldo Dompet Aktif / pemasukan.'
+      );
       return;
     }
     const targetRatios = resetTo503020
@@ -291,37 +391,58 @@ export default function SmartBudget({
     setIsSavingActive(true);
     try {
       const userEmail = localStorage.getItem('userEmail') || '';
-      if (userEmail) {
+      const mappedGoals = wishlist
+        .filter((i) => i.name.trim() && Number(i.price.replace(/\D/g, '')) > 0)
+        .map((i) => ({
+          id: i.id,
+          name: i.name.trim(),
+          nama: i.name.trim(),
+          price: Number(i.price.replace(/\D/g, '')),
+          harga: Number(i.price.replace(/\D/g, '')),
+        }));
+      if (isLoggedIn && userEmail && !isGuestModeActive()) {
         const saved = await saveBudgetPlanDB(effectiveIncome, userEmail, {
           ...targetRatios,
           activeMode: targetMode,
         });
         if (!saved) throw new Error('Gagal menyimpan anggaran');
-        await syncGoals(
-          userEmail,
-          wishlist
-            .filter((i) => i.name.trim() && Number(i.price.replace(/\D/g, '')) > 0)
-            .map((i) => ({
-              id: i.id,
-              name: i.name.trim(),
-              nama: i.name.trim(),
-              price: Number(i.price.replace(/\D/g, '')),
-              harga: Number(i.price.replace(/\D/g, '')),
-            }))
-        );
+        await syncGoals(userEmail, mappedGoals);
       } else {
-        saveLocalActiveBudget({
+        const localPayload = {
           pendapatan: effectiveIncome,
           ...targetRatios,
           limitNeeds: Math.round((effectiveIncome * targetRatios.needsPct) / 100),
           limitWants: Math.round((effectiveIncome * targetRatios.wantsPct) / 100),
           limitSavings: Math.round((effectiveIncome * targetRatios.savingsPct) / 100),
           activeMode: targetMode,
+        };
+        saveLocalActiveBudget(localPayload);
+        saveGuestBudget({
+          total_income: effectiveIncome,
+          needs_pct: targetRatios.needsPct,
+          wants_pct: targetRatios.wantsPct,
+          savings_pct: targetRatios.savingsPct,
+          active_mode: targetMode,
+          hasilBudget: {
+            kebutuhan: localPayload.limitNeeds,
+            keinginan: localPayload.limitWants,
+            tabungan: localPayload.limitSavings,
+          },
         });
+        saveGuestGoals(mappedGoals);
         window.dispatchEvent(new Event('budgetsUpdated'));
       }
 
-      setPendapatan(effectiveIncome.toLocaleString('id-ID'));
+      try {
+        if (isUsingAutoBase) {
+          localStorage.setItem(BUDGET_INCOME_AUTO_KEY, '1');
+        } else {
+          localStorage.removeItem(BUDGET_INCOME_AUTO_KEY);
+        }
+      } catch {}
+      if (!isUsingAutoBase) {
+        setPendapatan(effectiveIncome.toLocaleString('id-ID'));
+      }
       setActiveRatios(targetRatios);
       setActiveMode(targetMode);
       toast.success(
@@ -416,15 +537,14 @@ export default function SmartBudget({
   // Run AI Simulation (Gemini with smart local fallback)
   const handleRunAiSimulation = async () => {
     if (!isLoggedIn) {
-      toast.error(isEn ? 'Sign in to use AI simulation.' : 'Khusus Akun Terdaftar. Silakan masuk terlebih dahulu.');
       onRequestAuth?.();
       return;
     }
     if (effectiveIncome <= 0) {
       toast.error(
         isEn
-          ? 'Enter your income first (or record income transactions).'
-          : 'Masukkan nominal pendapatan dulu (atau catat transaksi pemasukan).'
+          ? 'Add an active wallet balance, record income, or enter an amount first.'
+          : 'Tambahkan saldo Dompet Aktif, catat pemasukan, atau isi nominal dulu ya.'
       );
       return;
     }
@@ -483,7 +603,11 @@ export default function SmartBudget({
   // Apply custom ratios to active global budget so Analysis page reflects them immediately
   const handleApplyCustomBudget = async () => {
     if (effectiveIncome <= 0) {
-      toast.error(isEn ? 'Enter monthly income first.' : 'Masukkan nominal pendapatan terlebih dahulu.');
+      toast.error(
+        isEn
+          ? 'Add an active wallet balance, log income, or enter an amount first.'
+          : 'Tambahkan saldo Dompet Aktif, catat pemasukan, atau isi nominal dulu ya.'
+      );
       return;
     }
     const clamped = clampBudgetRatios(simNeedsPct, simWantsPct, simSavingsPct);
@@ -494,7 +618,7 @@ export default function SmartBudget({
     setIsApplyingCustom(true);
     try {
       const userEmail = localStorage.getItem('userEmail') || '';
-      if (userEmail) {
+      if (isLoggedIn && userEmail && !isGuestModeActive()) {
         await saveBudgetPlanDB(effectiveIncome, userEmail, {
           ...clamped,
           activeMode: 'custom_budget',
@@ -514,10 +638,31 @@ export default function SmartBudget({
           limitSavings: limitSavingsCustom,
           activeMode: 'custom_budget',
         });
+        saveGuestBudget({
+          total_income: effectiveIncome,
+          needs_pct: clamped.needsPct,
+          wants_pct: clamped.wantsPct,
+          savings_pct: clamped.savingsPct,
+          active_mode: 'custom_budget',
+          hasilBudget: {
+            kebutuhan: limitNeedsCustom,
+            keinginan: limitWantsCustom,
+            tabungan: limitSavingsCustom,
+          },
+        });
         window.dispatchEvent(new Event('budgetsUpdated'));
       }
 
-      setPendapatan(effectiveIncome.toLocaleString('id-ID'));
+      try {
+        if (isUsingAutoBase) {
+          localStorage.setItem(BUDGET_INCOME_AUTO_KEY, '1');
+        } else {
+          localStorage.removeItem(BUDGET_INCOME_AUTO_KEY);
+        }
+      } catch {}
+      if (!isUsingAutoBase) {
+        setPendapatan(effectiveIncome.toLocaleString('id-ID'));
+      }
       setActiveRatios(clamped);
       setActiveMode('custom_budget');
       toast.success(
@@ -537,32 +682,32 @@ export default function SmartBudget({
     {
       key: 'needs',
       title: isEn ? `Needs (${displayNeedsPct}%)` : `Kebutuhan (${displayNeedsPct}%)`,
-      desc: isEn ? 'Rent, bills, groceries, essential transport' : 'Kos, tagihan, sembako, transportasi wajib',
+      desc: isEn ? 'Rent, bills & food' : 'Kos, tagihan & makan',
       spent: buckets.spendingNeeds,
       limit: limitNeeds,
-      icon: Home,
+      icon: ShieldCheck,
       isSavings: false,
       cardClass: 'bg-slate-50 dark:bg-[#0F172A] border-[#CBD5E1] dark:border-slate-700',
       iconClass: 'bg-[#112F58]/10 dark:bg-sky-500/20 text-[#112F58] dark:text-sky-300',
     },
     {
       key: 'wants',
-      title: isEn ? `Wants (${displayWantsPct}%)` : `Keinginan & Lifestyle (${displayWantsPct}%)`,
-      desc: isEn ? 'Coffee, entertainment, shopping, hobbies' : 'Jajan kopi, hiburan, belanja, gaya hidup',
+      title: isEn ? `Wants (${displayWantsPct}%)` : `Keinginan (${displayWantsPct}%)`,
+      desc: isEn ? 'Fun, shopping & hobbies' : 'Hiburan, belanja & hobi',
       spent: buckets.spendingWants,
       limit: limitWants,
-      icon: Smile,
+      icon: Coffee,
       isSavings: false,
       cardClass: 'bg-amber-50/70 dark:bg-amber-950/25 border-amber-300/80 dark:border-amber-800/80',
       iconClass: 'bg-amber-200/70 dark:bg-amber-900/60 text-amber-900 dark:text-amber-300',
     },
     {
       key: 'savings',
-      title: isEn ? `Savings (${displaySavingsPct}%)` : `Tabungan & Masa Depan (${displaySavingsPct}%)`,
-      desc: isEn ? 'Emergency fund, investments, dream targets' : 'Dana darurat, investasi, target impian',
+      title: isEn ? `Savings (${displaySavingsPct}%)` : `Tabungan (${displaySavingsPct}%)`,
+      desc: isEn ? 'Emergency fund & goals' : 'Dana darurat & target',
       spent: buckets.spendingSavings,
       limit: limitSavings,
-      icon: PiggyBank,
+      icon: Landmark,
       isSavings: true,
       cardClass: 'bg-emerald-50/70 dark:bg-emerald-950/25 border-emerald-300/80 dark:border-emerald-800/80',
       iconClass: 'bg-emerald-200/70 dark:bg-emerald-900/60 text-[#047857] dark:text-[#34D399]',
@@ -574,96 +719,117 @@ export default function SmartBudget({
   const simSavingsNominal = Math.round((effectiveIncome * simSavingsPct) / 100);
 
   return (
-    <div className="w-full max-w-7xl mx-auto px-3 sm:px-4 py-4 pb-28 overflow-x-hidden">
+    <div className="w-full max-w-7xl mx-auto px-3 sm:px-4 py-4 pb-28">
       {/* Header */}
       <header className="mb-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-3 mb-1.5">
-            <div className="bg-[#112F58] text-white p-2.5 rounded-xl shadow-sm shrink-0">
-              <Calculator size={22} />
-            </div>
-            <div>
-              <h1 className="font-extrabold text-[#0A192F] dark:text-white text-2xl md:text-3xl leading-tight mb-0">
-                {isEn ? 'Smart Budget' : 'Smart Budget'}
-              </h1>
-              <p className="text-[#334155] dark:text-[#CBD5E1] font-medium text-xs sm:text-sm mb-0">
-                {isEn
-                  ? 'Set your monthly budget limits and track your safe daily allowance.'
-                  : 'Atur batas anggaran bulanan dan pantau jatah aman harianmu.'}
-              </p>
-            </div>
+        <div className="flex items-center gap-3 min-w-0">
+          <div
+            className="bg-[#112F58] text-white p-2.5 rounded-2xl shadow-sm shrink-0"
+            style={{ borderRadius: '14px' }}
+          >
+            <Calculator size={22} />
+          </div>
+          <div className="min-w-0">
+            <h1 className="font-extrabold text-[#0A192F] dark:text-white text-2xl md:text-3xl leading-tight mb-0">
+              {isEn ? 'Smart Budget' : 'Atur Anggaran'}
+            </h1>
+            <p className="text-[#334155] dark:text-[#CBD5E1] font-medium text-xs sm:text-sm mb-0">
+              {isEn
+                ? 'Set monthly limits and track your safe daily spending.'
+                : 'Atur batas belanja bulanan & pantau jatah jajan harianmu.'}
+            </p>
           </div>
         </div>
 
         {/* Active Ratio Badge */}
-        <div className="inline-flex items-center gap-2 self-start sm:self-center px-3.5 py-2 rounded-xl bg-white dark:bg-slate-800 border border-[#CBD5E1] dark:border-slate-700 shadow-sm">
+        <div
+          className="inline-flex items-center gap-2 self-start sm:self-center px-3.5 py-2 rounded-2xl bg-white dark:bg-slate-800 border border-[#CBD5E1] dark:border-slate-700 shadow-sm shrink-0"
+          style={{ borderRadius: '14px' }}
+        >
           <ShieldCheck size={16} className="text-[#112F58] dark:text-[#B9AB8C] shrink-0" />
-          <span className="text-xs font-bold text-[#334155] dark:text-[#CBD5E1]">
-            {isEn ? 'Active:' : 'Rasio Aktif:'}
+          <span className="text-xs font-bold text-[#334155] dark:text-[#CBD5E1] whitespace-nowrap">
+            {isEn ? 'Ratio:' : 'Rasio:'}
           </span>
-          <span className="text-xs font-extrabold px-2 py-0.5 rounded-md bg-[#B9AB8C]/35 text-[#0A192F] dark:bg-[#B9AB8C]/25 dark:text-[#F5EEDB]">
+          <span className="text-xs font-extrabold px-2 py-0.5 rounded-lg bg-[#B9AB8C]/35 text-[#0A192F] dark:bg-[#B9AB8C]/25 dark:text-[#F5EEDB] whitespace-nowrap">
             {displayNeedsPct}/{displayWantsPct}/{displaySavingsPct}
           </span>
         </div>
       </header>
 
       {/* Tabs Selector (always visible) */}
-      <div className="inline-flex p-1.5 bg-white dark:bg-slate-800 rounded-2xl mb-5 w-full sm:w-auto sm:min-w-[360px] border border-[#CBD5E1] dark:border-slate-700 shadow-sm gap-1">
+      <div
+        className="flex items-center p-1.5 bg-white dark:bg-slate-800 rounded-2xl mb-5 w-full sm:w-auto sm:min-w-[360px] border border-[#CBD5E1] dark:border-slate-700 shadow-sm gap-1"
+        style={{ borderRadius: '16px' }}
+      >
         <button
           type="button"
           onClick={() => setActiveTab('formula_50_30_20')}
-          className={`flex-1 py-2.5 px-3.5 rounded-xl text-xs sm:text-sm font-bold transition-all flex items-center justify-center gap-2 border-0 cursor-pointer whitespace-nowrap ${
+          style={{ borderRadius: '12px' }}
+          className={`flex-1 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold transition-all flex items-center justify-center gap-1.5 border-0 cursor-pointer whitespace-nowrap ${
             activeTab === 'formula_50_30_20'
               ? 'bg-[#112F58] text-white shadow-sm'
-              : 'bg-transparent text-[#334155] dark:text-[#CBD5E1] hover:text-[#0A192F] dark:hover:text-white'
+              : 'bg-transparent text-[#334155] dark:text-[#CBD5E1] hover:bg-[#112F58]/5 dark:hover:bg-slate-700/60'
           }`}
         >
-          <Coins size={16} />
+          <Coins size={15} className="shrink-0" />
           <span>{isEn ? '50/30/20 Rule' : 'Aturan 50/30/20'}</span>
         </button>
         <button
           type="button"
           onClick={() => setActiveTab('custom_budget')}
-          className={`flex-1 py-2.5 px-3.5 rounded-xl text-xs sm:text-sm font-bold transition-all flex items-center justify-center gap-2 border-0 cursor-pointer whitespace-nowrap ${
+          style={{ borderRadius: '12px' }}
+          className={`flex-1 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold transition-all flex items-center justify-center gap-1.5 border-0 cursor-pointer whitespace-nowrap ${
             activeTab === 'custom_budget'
               ? 'bg-[#112F58] text-white shadow-sm'
-              : 'bg-transparent text-[#334155] dark:text-[#CBD5E1] hover:text-[#0A192F] dark:hover:text-white'
+              : 'bg-transparent text-[#334155] dark:text-[#CBD5E1] hover:bg-[#112F58]/5 dark:hover:bg-slate-700/60'
           }`}
         >
-          <Sparkles size={16} />
-          <span>{isEn ? 'Custom AI Simulation' : 'Simulasi AI Custom'}</span>
+          <Sparkles size={15} className="shrink-0" />
+          <span>{isEn ? 'AI Simulation' : 'AI Simulasi'}</span>
         </button>
       </div>
 
       {!isLoaded && (
         <div className="text-xs text-[#334155] dark:text-[#CBD5E1] mb-3 font-medium">
-          {isEn ? 'Syncing active budget...' : 'Menyelaraskan anggaran aktif...'}
+          {isEn ? 'Loading budget...' : 'Memuat anggaranmu...'}
         </div>
       )}
 
       {activeTab === 'formula_50_30_20' ? (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
           {/* Left Column: Income Input + Safe Daily Allowance + Target Impian */}
           <div className="lg:col-span-5 flex flex-col gap-4">
             {/* Income Card */}
             <div className="bg-white dark:bg-slate-800 border border-[#CBD5E1] dark:border-slate-700 rounded-2xl p-4 sm:p-5 shadow-sm">
-              <div className="flex items-start justify-between gap-2 mb-3">
-                <div>
-                  <h2 className="font-extrabold text-[#0A192F] dark:text-white text-lg mb-0.5">
-                    {isEn ? 'Monthly Income Base' : 'Pendapatan Bulanan'}
-                  </h2>
-                  <p className="text-xs text-[#334155] dark:text-[#CBD5E1] font-medium mb-0">
-                    {isEn
-                      ? 'Basis for your live spending limits and daily allowance.'
-                      : 'Dasar hitung batas anggaran & jatah aman harianmu.'}
-                  </p>
-                </div>
+              <div className="mb-3">
+                <h2 className="font-extrabold text-[#0A192F] dark:text-white text-lg mb-0.5">
+                  {isEn ? 'Monthly Income' : 'Gaji / Pemasukan'}
+                </h2>
+                <p className="text-xs text-[#334155] dark:text-[#CBD5E1] font-medium mb-0">
+                  {isEn
+                    ? 'Optional. Leave blank to auto-calculate from active wallets & cycle income.'
+                    : 'Opsional. Kosongkan agar dihitung otomatis dari saldo Dompet Aktif & pemasukan siklus ini.'}
+                </p>
               </div>
 
-              <div className="mb-1.5">
+              <div className="mb-1.5 flex items-center justify-between gap-2">
                 <label className="text-xs font-bold text-[#0A192F] dark:text-white mb-0">
-                  {isEn ? 'Monthly Income (Rp)' : 'Pendapatan Bulanan (Rp)'}
+                  {isEn ? 'Monthly Income (Optional)' : 'Pendapatan Bulanan (Opsional)'}
                 </label>
+                {!isUsingAutoBase && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPendapatan('');
+                      try {
+                        localStorage.setItem(BUDGET_INCOME_AUTO_KEY, '1');
+                      } catch {}
+                    }}
+                    className="text-[11px] font-bold text-[#112F58] dark:text-[#B9AB8C] hover:underline border-0 bg-transparent p-0 cursor-pointer whitespace-nowrap"
+                  >
+                    {isEn ? 'Use Auto' : 'Pakai Otomatis'}
+                  </button>
+                )}
               </div>
 
               <div className="flex items-center border border-[#CBD5E1] dark:border-slate-600 rounded-xl overflow-hidden bg-slate-50 dark:bg-[#0F172A] focus-within:border-[#112F58] dark:focus-within:border-[#B9AB8C]">
@@ -674,19 +840,48 @@ export default function SmartBudget({
                   type="text"
                   inputMode="numeric"
                   className="w-full py-2.5 px-3 bg-transparent text-[#0A192F] dark:text-white font-bold text-base focus:outline-none border-0 placeholder-[#64748B]"
-                  placeholder={isEn ? 'e.g. 10,000,000' : 'Contoh: 10.000.000'}
+                  placeholder={isEn ? 'Leave blank for auto' : 'Kosongkan untuk otomatis'}
                   value={pendapatan}
-                  onChange={(e) => setPendapatan(formatInput(e.target.value))}
+                  onChange={(e) => {
+                    const formatted = formatInput(e.target.value);
+                    setPendapatan(formatted);
+                    try {
+                      if (formatted) localStorage.removeItem(BUDGET_INCOME_AUTO_KEY);
+                      else localStorage.setItem(BUDGET_INCOME_AUTO_KEY, '1');
+                    } catch {}
+                  }}
                 />
               </div>
 
-              {buckets.totalIncome > 0 && (
-                <p className="text-[11px] font-medium text-[#334155] dark:text-[#CBD5E1] mt-2 mb-0">
-                  {isEn ? 'Actual income this cycle:' : 'Pemasukan aktual siklus ini:'}{' '}
-                  <span className="font-bold text-[#047857] dark:text-[#34D399]">
-                    {formatIDR(buckets.totalIncome)}
-                  </span>
-                </p>
+              {isUsingAutoBase ? (
+                <div className="mt-2 space-y-0.5">
+                  <p className="text-[11px] font-medium text-[#334155] dark:text-[#CBD5E1] mb-0">
+                    {isEn ? 'Auto basis:' : 'Basis otomatis:'}{' '}
+                    <span className="font-bold text-[#112F58] dark:text-[#B9AB8C]">
+                      {formatIDR(autoBudgetBase)}
+                    </span>
+                  </p>
+                  <p className="text-[11px] font-medium text-[#64748B] dark:text-slate-400 mb-0">
+                    {isEn ? 'Active wallets:' : 'Dompet Aktif:'}{' '}
+                    <span className="font-semibold text-[#334155] dark:text-[#CBD5E1]">
+                      {formatIDR(totalActiveWalletBalance)}
+                    </span>
+                    {' • '}
+                    {isEn ? 'Cycle income:' : 'Pemasukan siklus:'}{' '}
+                    <span className="font-semibold text-[#047857] dark:text-[#34D399]">
+                      {formatIDR(cycleIncomeStats.total)}
+                    </span>
+                  </p>
+                </div>
+              ) : (
+                cycleIncomeStats.total > 0 && (
+                  <p className="text-[11px] font-medium text-[#334155] dark:text-[#CBD5E1] mt-2 mb-0">
+                    {isEn ? 'Recorded income this cycle:' : 'Pemasukan siklus ini:'}{' '}
+                    <span className="font-bold text-[#047857] dark:text-[#34D399]">
+                      {formatIDR(cycleIncomeStats.total)}
+                    </span>
+                  </p>
+                )
               )}
 
               <div className="flex flex-wrap gap-2 mt-4">
@@ -694,20 +889,22 @@ export default function SmartBudget({
                   type="button"
                   disabled={isSavingActive}
                   onClick={() => handleSaveFormulaBudget(false)}
+                  style={{ borderRadius: '12px' }}
                   className="flex-1 min-w-[160px] py-2.5 px-4 rounded-xl bg-[#112F58] hover:bg-[#0c2240] text-white font-bold text-xs sm:text-sm border-0 cursor-pointer shadow-sm transition-colors disabled:opacity-60"
                 >
                   {isSavingActive
                     ? (isEn ? 'Saving...' : 'Menyimpan...')
-                    : (isEn ? 'Save Active Budget' : 'Simpan Anggaran Aktif')}
+                    : (isEn ? 'Save Budget' : 'Simpan Anggaran')}
                 </button>
                 {activeMode === 'custom_budget' && (
                   <button
                     type="button"
                     disabled={isSavingActive}
                     onClick={() => handleSaveFormulaBudget(true)}
+                    style={{ borderRadius: '12px' }}
                     className="py-2.5 px-3.5 rounded-xl bg-white dark:bg-slate-900 border border-[#CBD5E1] dark:border-slate-600 text-[#0A192F] dark:text-white hover:bg-slate-50 dark:hover:bg-slate-700 font-bold text-xs cursor-pointer transition-colors"
                   >
-                    {isEn ? 'Reset 50/30/20' : 'Reset 50/30/20'}
+                    {isEn ? 'Use 50/30/20' : 'Pakai 50/30/20'}
                   </button>
                 )}
               </div>
@@ -719,15 +916,15 @@ export default function SmartBudget({
                 className="pointer-events-none absolute -top-10 -right-10 w-32 h-32 rounded-full opacity-20"
                 style={{ background: 'radial-gradient(circle, #B9AB8C 0%, transparent 70%)' }}
               />
-              <div className="flex items-center justify-between gap-2 mb-2 relative">
-                <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2 relative">
+                <div className="flex items-center gap-2 min-w-0">
                   <CalendarClock size={18} className="text-[#B9AB8C] shrink-0" />
                   <span className="text-xs font-extrabold uppercase tracking-wider text-[#E2E8F0]">
-                    {isEn ? 'Safe Daily Allowance' : 'Jatah Aman Harian'}
+                    {isEn ? 'Daily Allowance' : 'Jatah Jajan Harian'}
                   </span>
                 </div>
                 <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-white/15 text-[#F5EEDB] whitespace-nowrap">
-                  {remainingDays} {isEn ? 'days left' : 'hari tersisa'}
+                  {remainingDays} {isEn ? 'days left' : 'hari lagi'}
                 </span>
               </div>
 
@@ -741,35 +938,36 @@ export default function SmartBudget({
               <p className="text-xs text-[#CBD5E1] mb-0 leading-relaxed relative">
                 {effectiveIncome <= 0
                   ? (isEn
-                      ? 'Set your monthly income to see your daily safe Wants budget.'
-                      : 'Isi pendapatan bulanan untuk melihat jatah aman jajan harianmu.')
+                      ? 'Add an active wallet balance, log income, or enter a salary first.'
+                      : 'Tambah saldo Dompet Aktif, catat pemasukan, atau isi gaji dulu ya.')
                   : remainingWants < 0
                     ? (isEn
-                        ? `Wants budget exceeded by ${formatIDR(Math.abs(remainingWants))}. Pause discretionary spending.`
-                        : `Budget Keinginan terlampaui ${formatIDR(Math.abs(remainingWants))}. Tahan pengeluaran hiburan sementara.`)
+                        ? `Wants budget exceeded by ${formatIDR(Math.abs(remainingWants))}. Pause fun spending.`
+                        : `Jatah keinginan lewat ${formatIDR(Math.abs(remainingWants))}. Rem dulu ya!`)
                     : (isEn
-                        ? `Remaining Wants budget ${formatIDR(remainingWants)} ÷ ${remainingDays} day(s).`
-                        : `Sisa Budget Keinginan ${formatIDR(remainingWants)} ÷ ${remainingDays} hari di siklus ini.`)}
+                        ? `Remaining ${formatIDR(remainingWants)} ÷ ${remainingDays} day(s).`
+                        : `Sisa ${formatIDR(remainingWants)} dibagi ${remainingDays} hari.`)}
               </p>
             </div>
 
             {/* Target Impian Card */}
             <div className="bg-white dark:bg-slate-800 border border-[#CBD5E1] dark:border-slate-700 rounded-2xl p-4 shadow-sm">
               <div className="flex items-center justify-between gap-2 mb-3">
-                <div>
+                <div className="min-w-0">
                   <h2 className="font-extrabold text-[#0A192F] dark:text-white text-base sm:text-lg mb-0.5">
                     {isEn ? 'Dream Targets' : 'Target Impian'}
                   </h2>
                   <p className="text-xs text-[#334155] dark:text-[#CBD5E1] font-medium mb-0">
                     {isEn
-                      ? `Estimate based on ${displaySavingsPct}% savings (${formatIDR(limitSavings)}/mo).`
-                      : `Estimasi dari alokasi tabungan ${displaySavingsPct}% (${formatIDR(limitSavings)}/bln).`}
+                      ? `Based on ${displaySavingsPct}% savings (${formatIDR(limitSavings)}/mo).`
+                      : `Dari tabungan ${displaySavingsPct}% (${formatIDR(limitSavings)}/bln).`}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={addWishlistItem}
-                  className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-[#112F58] dark:border-[#B9AB8C] text-[#112F58] dark:text-[#B9AB8C] font-bold text-xs inline-flex items-center gap-1 hover:bg-[#112F58] hover:text-white dark:hover:bg-[#B9AB8C] dark:hover:text-[#0A192F] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  style={{ borderRadius: '12px' }}
+                  className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-[#112F58] dark:border-[#B9AB8C] text-[#112F58] dark:text-[#B9AB8C] font-bold text-xs inline-flex items-center gap-1 hover:bg-[#112F58]/10 hover:text-[#112F58] dark:hover:bg-[#B9AB8C]/15 dark:hover:text-[#B9AB8C] transition-colors cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Plus size={14} />
                   <span>{isEn ? 'Add' : 'Tambah'}</span>
@@ -781,8 +979,8 @@ export default function SmartBudget({
                   <div className="text-center py-4 px-3 bg-slate-50 dark:bg-[#0F172A] rounded-xl border border-dashed border-[#CBD5E1] dark:border-slate-600">
                     <p className="text-xs text-[#334155] dark:text-[#CBD5E1] font-medium mb-0">
                       {isEn
-                        ? 'No dream targets yet. Click + Add above.'
-                        : 'Belum ada target impian. Klik + Tambah di atas.'}
+                        ? 'No targets yet. Tap Add above.'
+                        : 'Belum ada target. Klik Tambah di atas.'}
                     </p>
                   </div>
                 ) : (
@@ -798,7 +996,7 @@ export default function SmartBudget({
                           <input
                             type="text"
                             className="flex-1 min-w-0 border-0 bg-transparent text-[#0A192F] dark:text-white font-bold text-sm focus:outline-none placeholder-[#64748B]"
-                            placeholder={isEn ? 'Target name...' : 'Nama target (misal: Laptop Baru)...'}
+                            placeholder={isEn ? 'e.g. New laptop...' : 'Contoh: Laptop baru...'}
                             value={item.name}
                             onChange={(e) => handleWishlistChange(item.id, 'name', e.target.value)}
                           />
@@ -844,27 +1042,32 @@ export default function SmartBudget({
           <div className="lg:col-span-7 flex flex-col gap-4">
             <div className="bg-white dark:bg-slate-800 border border-[#CBD5E1] dark:border-slate-700 rounded-2xl p-4 sm:p-5 shadow-sm">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-4 pb-3 border-b border-[#CBD5E1] dark:border-slate-700">
-                <div>
+                <div className="min-w-0">
                   <h2 className="font-extrabold text-[#0A192F] dark:text-white text-lg sm:text-xl mb-0.5">
-                    {isEn ? 'Budget Realization' : 'Realisasi Anggaran'}
+                    {isEn ? 'Budget Tracker' : 'Pantau Anggaran'}
                   </h2>
                   <p className="text-xs sm:text-sm text-[#334155] dark:text-[#CBD5E1] font-medium mb-0">
-                    {isEn
-                      ? `Cycle income base: ${formatIDR(effectiveIncome)} • Ratio ${displayNeedsPct}/${displayWantsPct}/${displaySavingsPct}`
-                      : `Basis pendapatan: ${formatIDR(effectiveIncome)} • Rasio ${displayNeedsPct}/${displayWantsPct}/${displaySavingsPct}`}
+                    {isUsingAutoBase && effectiveIncome > 0
+                      ? (isEn
+                          ? `Auto from ${formatIDR(effectiveIncome)} • Ratio ${displayNeedsPct}/${displayWantsPct}/${displaySavingsPct}`
+                          : `Otomatis dari ${formatIDR(effectiveIncome)} • Rasio ${displayNeedsPct}/${displayWantsPct}/${displaySavingsPct}`)
+                      : (isEn
+                          ? `From ${formatIDR(effectiveIncome)} • Ratio ${displayNeedsPct}/${displayWantsPct}/${displaySavingsPct}`
+                          : `Dari ${formatIDR(effectiveIncome)} • Rasio ${displayNeedsPct}/${displayWantsPct}/${displaySavingsPct}`)}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setActiveTab('custom_budget')}
-                  className="text-xs font-bold px-3 py-1.5 rounded-xl bg-[#B9AB8C]/30 hover:bg-[#B9AB8C]/45 text-[#0A192F] dark:bg-[#B9AB8C]/20 dark:text-[#F5EEDB] border-0 cursor-pointer inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                  style={{ borderRadius: '12px' }}
+                  className="text-xs font-bold px-3 py-1.5 rounded-xl bg-[#B9AB8C]/30 hover:bg-[#B9AB8C]/45 text-[#0A192F] dark:bg-[#B9AB8C]/20 dark:text-[#F5EEDB] border-0 cursor-pointer inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
                 >
                   <Sparkles size={14} />
-                  <span>{isEn ? 'Customize Ratio' : 'Simulasi Kustom'}</span>
+                  <span>{isEn ? 'Customize' : 'Atur Sendiri'}</span>
                 </button>
               </div>
 
-              <div className="flex flex-col gap-3.5">
+              <div className="flex flex-row overflow-x-auto snap-x snap-mandatory gap-3 no-scrollbar md:flex-col md:overflow-visible">
                 {trackerItems.map((item) => {
                   const IconComp = item.icon;
                   const pct = item.limit > 0 ? (item.spent / item.limit) * 100 : 0;
@@ -877,48 +1080,54 @@ export default function SmartBudget({
                       key={item.key}
                       initial={{ opacity: 0, y: 8 }}
                       animate={{ opacity: 1, y: 0 }}
-                      className={`p-4 rounded-2xl border ${item.cardClass}`}
+                      className={`min-w-[260px] w-[82%] sm:w-[290px] shrink-0 snap-start md:w-auto md:min-w-0 p-4 rounded-2xl border ${item.cardClass}`}
                     >
-                      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2 mb-3">
-                        <div className="flex items-start gap-3 min-w-0">
+                      <div className="flex flex-wrap items-start justify-between gap-x-2.5 gap-y-1.5 mb-2.5">
+                        <div className="flex items-start gap-2.5 min-w-0 flex-1">
                           <div className={`p-2 rounded-xl shrink-0 ${item.iconClass}`}>
-                            <IconComp size={18} />
+                            <IconComp size={18} strokeWidth={2} />
                           </div>
-                          <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-extrabold text-[#0A192F] dark:text-white text-sm sm:text-base">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+                              <span className="font-extrabold text-[#0A192F] dark:text-white text-sm sm:text-base leading-snug">
                                 {item.title}
                               </span>
-                              <span className={`text-[10px] font-extrabold uppercase tracking-wide ${status.textClass}`}>
-                                • {isEn ? status.labelEn : status.labelId}
-                              </span>
                             </div>
-                            <p className="text-xs text-[#334155] dark:text-[#CBD5E1] font-medium mb-0 mt-0.5">
+                            <p className="text-xs text-[#334155] dark:text-[#CBD5E1] font-medium mb-0 mt-0.5 leading-snug">
                               {item.desc}
                             </p>
                           </div>
                         </div>
 
-                        <div className="sm:text-right shrink-0">
-                          <div className="text-sm sm:text-base font-extrabold text-[#0A192F] dark:text-white whitespace-nowrap">
-                            {formatIDR(item.spent)}{' '}
-                            <span className="text-xs font-semibold text-[#64748B] dark:text-[#CBD5E1]">
-                              / {formatIDR(item.limit)}
-                            </span>
-                          </div>
-                          <div className={`text-xs font-bold mt-0.5 whitespace-nowrap ${
-                            !item.isSavings && remaining < 0
-                              ? 'text-[#B91C1C] dark:text-[#F87171]'
-                              : 'text-[#334155] dark:text-[#CBD5E1]'
-                          }`}>
-                            {item.isSavings
-                              ? remaining > 0
-                                ? `${isEn ? 'Remaining target:' : 'Kurang target:'} ${formatIDR(remaining)}`
-                                : (isEn ? 'Target achieved!' : 'Target tercapai!')
-                              : remaining >= 0
-                                ? `${isEn ? 'Remaining:' : 'Sisa dana:'} ${formatIDR(remaining)}`
-                                : `${isEn ? 'Over by:' : 'Melebihi:'} ${formatIDR(Math.abs(remaining))}`}
-                          </div>
+                        <div className="flex items-center gap-1.5 shrink-0 whitespace-nowrap pt-0.5">
+                          <span className={`text-[10px] font-extrabold uppercase tracking-wide whitespace-nowrap ${status.textClass}`}>
+                            {isEn ? status.labelEn : status.labelId}
+                          </span>
+                          <span className={`text-xs font-extrabold whitespace-nowrap ${status.textClass}`}>
+                            • {pct.toFixed(0)}%
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 mb-2">
+                        <div className="text-sm sm:text-base font-extrabold text-[#0A192F] dark:text-white whitespace-nowrap">
+                          {formatIDR(item.spent)}{' '}
+                          <span className="text-xs font-semibold text-[#64748B] dark:text-[#CBD5E1]">
+                            / {formatIDR(item.limit)}
+                          </span>
+                        </div>
+                        <div className={`text-xs font-bold whitespace-nowrap ${
+                          !item.isSavings && remaining < 0
+                            ? 'text-[#B91C1C] dark:text-[#F87171]'
+                            : 'text-[#334155] dark:text-[#CBD5E1]'
+                        }`}>
+                          {item.isSavings
+                            ? remaining > 0
+                              ? `${isEn ? 'Remaining target:' : 'Kurang target:'} ${formatIDR(remaining)}`
+                              : (isEn ? 'Target achieved!' : 'Target tercapai!')
+                            : remaining >= 0
+                              ? `${isEn ? 'Remaining:' : 'Sisa dana:'} ${formatIDR(remaining)}`
+                              : `${isEn ? 'Over by:' : 'Melebihi:'} ${formatIDR(Math.abs(remaining))}`}
                         </div>
                       </div>
 
@@ -931,35 +1140,24 @@ export default function SmartBudget({
                           }}
                         />
                       </div>
-
-                      <div className="flex items-center justify-between text-[11px] font-bold mt-1.5">
-                        <span className="text-[#334155] dark:text-[#CBD5E1]">
-                          {item.isSavings
-                            ? (isEn ? 'Target Progress' : 'Progres Tabungan')
-                            : (isEn ? 'Budget Absorption' : 'Penyerapan Anggaran')}
-                        </span>
-                        <span className={status.textClass}>
-                          {pct.toFixed(0)}%
-                        </span>
-                      </div>
                     </motion.div>
                   );
                 })}
               </div>
 
               {/* Quick legend for bar status */}
-              <div className="flex flex-wrap items-center gap-4 mt-4 pt-3 border-t border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-[#334155] dark:text-[#CBD5E1]">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 mt-4 pt-3 border-t border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-[#334155] dark:text-[#CBD5E1]">
                 <span className="inline-flex items-center gap-1.5">
                   <span className="w-2.5 h-2.5 rounded-full bg-emerald-600 dark:bg-emerald-400" />
                   {isEn ? 'Safe (< 70%)' : 'Aman (< 70%)'}
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <span className="w-2.5 h-2.5 rounded-full bg-amber-600 dark:bg-amber-400" />
-                  {isEn ? 'Caution (70–99%)' : 'Waspada (70–99%)'}
+                  {isEn ? 'Caution (70–99%)' : 'Hati-hati (70–99%)'}
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <span className="w-2.5 h-2.5 rounded-full bg-red-600 dark:bg-red-400" />
-                  {isEn ? 'Over Limit (≥ 100%)' : 'Melebihi Batas (≥ 100%)'}
+                  {isEn ? 'Over (≥ 100%)' : 'Melebihi (≥ 100%)'}
                 </span>
               </div>
             </div>
@@ -967,22 +1165,22 @@ export default function SmartBudget({
         </div>
       ) : (
         /* TAB 2: SIMULASI AI CUSTOM */
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
           {/* Left: Interactive Ratio Sliders & Presets */}
           <div className="lg:col-span-7 flex flex-col gap-4">
             <div className="bg-white dark:bg-slate-800 border border-[#CBD5E1] dark:border-slate-700 rounded-2xl p-4 sm:p-5 shadow-sm">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-                <div>
+                <div className="min-w-0">
                   <h2 className="font-extrabold text-[#0A192F] dark:text-white text-lg sm:text-xl mb-0.5">
-                    {isEn ? 'Interactive Ratio Sliders' : 'Slider Rasio Anggaran Interaktif'}
+                    {isEn ? 'Split Your Money' : 'Atur Pembagian Uang'}
                   </h2>
                   <p className="text-xs sm:text-sm text-[#334155] dark:text-[#CBD5E1] font-medium mb-0">
                     {isEn
-                      ? 'Automatically stays balanced at 100% total.'
-                      : 'Otomatis menjaga total persentase tetap tepat 100%.'}
+                      ? 'Slide freely—total always stays at 100%.'
+                      : 'Geser sesuai kebutuhan, total selalu pas 100%.'}
                   </p>
                 </div>
-                <span className="text-xs font-extrabold px-2.5 py-1 rounded-lg bg-emerald-100 text-[#047857] dark:bg-emerald-950/60 dark:text-[#34D399] whitespace-nowrap">
+                <span className="text-xs font-extrabold px-2.5 py-1 rounded-xl bg-emerald-100 text-[#047857] dark:bg-emerald-950/60 dark:text-[#34D399] whitespace-nowrap shrink-0">
                   Total: {simNeedsPct + simWantsPct + simSavingsPct}%
                 </span>
               </div>
@@ -990,12 +1188,12 @@ export default function SmartBudget({
               {/* Scenario Presets */}
               <div className="mb-5">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-[#334155] dark:text-[#CBD5E1] block mb-2">
-                  {isEn ? 'Quick Presets' : 'Preset Skenario Cepat'}
+                  {isEn ? 'Quick Picks' : 'Pilihan Cepat'}
                 </span>
                 <div className="flex flex-wrap gap-2">
                   {[
-                    { id: 'hemat' as const, label: isEn ? 'Extreme Saving' : 'Mode Hemat Ekstrem', sub: '40/15/45' },
-                    { id: 'target' as const, label: isEn ? 'Chase Dream Goal' : 'Kejar Target Impian', sub: '45/15/40' },
+                    { id: 'hemat' as const, label: isEn ? 'Super Frugal' : 'Hemat Banget', sub: '40/15/45' },
+                    { id: 'target' as const, label: isEn ? 'Save Fast' : 'Fokus Nabung', sub: '45/15/40' },
                     { id: 'seimbang' as const, label: isEn ? 'Balanced' : 'Seimbang', sub: '50/30/20' },
                   ].map((p) => {
                     const active = selectedPreset === p.id;
@@ -1004,6 +1202,7 @@ export default function SmartBudget({
                         key={p.id}
                         type="button"
                         onClick={() => applyPreset(p.id)}
+                        style={{ borderRadius: '12px' }}
                         className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer inline-flex items-center gap-1.5 ${
                           active
                             ? 'bg-[#112F58] border-[#112F58] text-white shadow-sm'
@@ -1011,8 +1210,8 @@ export default function SmartBudget({
                         }`}
                       >
                         <span>{p.label}</span>
-                        <span className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded ${
-                          active ? 'bg-white/20 text-white' : 'bg-slate-200 dark:bg-slate-700 text-[#334155] dark:text-[#CBD5E1]'
+                        <span className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded-md ${
+                          active ? 'bg-[#B9AB8C]/30 text-[#F5EEDB]' : 'bg-slate-200 dark:bg-slate-700 text-[#334155] dark:text-[#CBD5E1]'
                         }`}>
                           {p.sub}
                         </span>
@@ -1085,38 +1284,70 @@ export default function SmartBudget({
                 </div>
               </div>
 
-              {/* Income Base quick editor if empty */}
+              {/* Income Base quick editor (optional) */}
               <div className="mb-4">
-                <label className="text-xs font-bold text-[#0A192F] dark:text-white block mb-1.5">
-                  {isEn ? 'Monthly Income (Rp)' : 'Pendapatan Bulanan (Rp)'}
-                </label>
-                <div className="flex items-center border border-[#CBD5E1] dark:border-slate-600 rounded-xl overflow-hidden bg-slate-50 dark:bg-[#0F172A]">
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <label className="text-xs font-bold text-[#0A192F] dark:text-white mb-0">
+                    {isEn ? 'Monthly Income (Optional)' : 'Pemasukan per Bulan (Opsional)'}
+                  </label>
+                  {!isUsingAutoBase && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPendapatan('');
+                        try {
+                          localStorage.setItem(BUDGET_INCOME_AUTO_KEY, '1');
+                        } catch {}
+                      }}
+                      className="text-[11px] font-bold text-[#112F58] dark:text-[#B9AB8C] hover:underline border-0 bg-transparent p-0 cursor-pointer whitespace-nowrap"
+                    >
+                      {isEn ? 'Use Auto' : 'Pakai Otomatis'}
+                    </button>
+                  )}
+                </div>
+                <div className="flex items-center border border-[#CBD5E1] dark:border-slate-600 rounded-xl overflow-hidden bg-slate-50 dark:bg-[#0F172A] focus-within:border-[#112F58] dark:focus-within:border-[#B9AB8C]">
                   <span className="px-3 py-2 bg-slate-100 dark:bg-slate-800 border-r border-[#CBD5E1] dark:border-slate-600 font-bold text-xs text-[#0A192F] dark:text-white whitespace-nowrap shrink-0">
                     Rp
                   </span>
                   <input
                     type="text"
                     inputMode="numeric"
-                    className="w-full py-2 px-3 bg-transparent text-[#0A192F] dark:text-white font-bold text-sm focus:outline-none border-0"
-                    placeholder="10.000.000"
+                    className="w-full py-2 px-3 bg-transparent text-[#0A192F] dark:text-white font-bold text-sm focus:outline-none border-0 placeholder-[#64748B]"
+                    placeholder={isEn ? 'Leave blank for auto' : 'Kosongkan untuk otomatis'}
                     value={pendapatan}
-                    onChange={(e) => setPendapatan(formatInput(e.target.value))}
+                    onChange={(e) => {
+                      const formatted = formatInput(e.target.value);
+                      setPendapatan(formatted);
+                      try {
+                        if (formatted) localStorage.removeItem(BUDGET_INCOME_AUTO_KEY);
+                        else localStorage.setItem(BUDGET_INCOME_AUTO_KEY, '1');
+                      } catch {}
+                    }}
                   />
                 </div>
+                {isUsingAutoBase && (
+                  <p className="text-[11px] font-medium text-[#64748B] dark:text-slate-400 mt-1.5 mb-0">
+                    {isEn ? 'Auto basis:' : 'Basis otomatis:'}{' '}
+                    <span className="font-bold text-[#112F58] dark:text-[#B9AB8C]">
+                      {formatIDR(autoBudgetBase)}
+                    </span>{' '}
+                    ({isEn ? 'Active wallets & cycle income' : 'Dompet Aktif & pemasukan siklus ini'})
+                  </p>
+                )}
               </div>
 
               {/* Custom Condition Prompt */}
               <div className="mb-4">
                 <label className="text-xs font-bold text-[#0A192F] dark:text-white block mb-1.5">
-                  {isEn ? 'Custom Condition (Optional)' : 'Kondisi Kustom (Opsional)'}
+                  {isEn ? 'Your Situation (Optional)' : 'Ceritain Kondisimu (Opsional)'}
                 </label>
                 <input
                   type="text"
                   className="w-full py-2.5 px-3.5 rounded-xl bg-slate-50 dark:bg-[#0F172A] border border-[#CBD5E1] dark:border-slate-600 text-[#0A192F] dark:text-white text-sm font-medium focus:outline-none focus:border-[#112F58] dark:focus:border-[#B9AB8C]"
                   placeholder={
                     isEn
-                      ? 'e.g. Saving fast for a laptop in 6 months, rent increased...'
-                      : 'Misal: Mau nabung cepat beli laptop, biaya kos naik...'
+                      ? 'e.g. Saving fast for a phone, rent went up...'
+                      : 'Contoh: Mau nabung cepat beli HP, biaya kos naik...'
                   }
                   value={customCondition}
                   onChange={(e) => {
@@ -1128,24 +1359,24 @@ export default function SmartBudget({
 
               <button
                 type="button"
-                disabled={isSimulating || !isLoggedIn}
+                disabled={isSimulating}
                 onClick={handleRunAiSimulation}
+                style={{ borderRadius: '12px' }}
                 className="w-full py-3 rounded-xl bg-[#112F58] hover:bg-[#0c2240] text-white font-bold text-sm border-0 cursor-pointer shadow-md inline-flex items-center justify-center gap-2 transition-all disabled:opacity-60 disabled:cursor-not-allowed"
               >
-                {!isLoggedIn ? (
-                  <>
-                    <Wand2 size={17} />
-                    <span>{isEn ? 'Registered Accounts Only' : 'Khusus Akun Terdaftar'}</span>
-                  </>
-                ) : isSimulating ? (
+                {isSimulating ? (
                   <>
                     <Loader2 size={17} className="animate-spin" />
-                    <span>{isEn ? 'Simulating with AI...' : 'AI Sedang Mensimulasikan...'}</span>
+                    <span>{isEn ? 'Analyzing...' : 'Lagi Menghitung...'}</span>
                   </>
                 ) : (
                   <>
                     <Wand2 size={17} />
-                    <span>{isEn ? 'Simulate with AI' : 'Simulasikan dengan AI'}</span>
+                    <span>
+                      {!isLoggedIn
+                        ? (isEn ? 'Sign In to Use AI' : 'Masuk untuk Simulasi AI')
+                        : (isEn ? 'Simulate with AI' : 'Simulasikan dengan AI')}
+                    </span>
                   </>
                 )}
               </button>
@@ -1153,18 +1384,18 @@ export default function SmartBudget({
           </div>
 
           {/* Right: AI Recommendation Result & Apply Button */}
-          <div className="lg:col-span-5 flex flex-col gap-4">
-            <div className="bg-white dark:bg-slate-800 border border-[#CBD5E1] dark:border-slate-700 rounded-2xl p-4 sm:p-5 shadow-sm h-fit space-y-4">
-              <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#CBD5E1] dark:border-slate-700">
-                <div className="flex items-center gap-2">
-                  <Sparkles size={19} className="text-[#112F58] dark:text-[#B9AB8C]" />
+          <div className="lg:col-span-5 lg:sticky lg:top-6 self-start flex flex-col gap-4">
+            <div className="bg-white dark:bg-slate-800 border border-[#CBD5E1] dark:border-slate-700 rounded-2xl p-4 sm:p-5 shadow-sm space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#CBD5E1] dark:border-slate-700">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Sparkles size={19} className="text-[#112F58] dark:text-[#B9AB8C] shrink-0" />
                   <h3 className="font-extrabold text-[#0A192F] dark:text-white text-base sm:text-lg mb-0">
-                    {isEn ? 'Simulation Preview' : 'Hasil Simulasi AI'}
+                    {isEn ? 'AI Simulation' : 'Hasil Simulasi AI'}
                   </h3>
                 </div>
                 {simulationResult && (
-                  <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-[#B9AB8C]/35 text-[#0A192F] dark:bg-[#B9AB8C]/20 dark:text-[#F5EEDB]">
-                    {simulationResult.source === 'gemini' ? 'Gemini AI' : (isEn ? 'Smart Calc' : 'Kalkulasi Cerdas')}
+                  <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-[#B9AB8C]/35 text-[#0A192F] dark:bg-[#B9AB8C]/20 dark:text-[#F5EEDB] whitespace-nowrap">
+                    {simulationResult.source === 'gemini' ? 'Gemini AI' : (isEn ? 'Quick Calc' : 'Hitung Cepat')}
                   </span>
                 )}
               </div>
@@ -1186,8 +1417,8 @@ export default function SmartBudget({
                   />
                 </div>
                 <div className="grid grid-cols-3 gap-2 text-center">
-                  <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-[#0F172A] border border-slate-200 dark:border-slate-700">
-                    <div className="text-[10px] font-bold uppercase text-[#334155] dark:text-[#CBD5E1]">
+                  <div className="min-w-0 p-2 rounded-xl bg-slate-50 dark:bg-[#0F172A] border border-slate-200 dark:border-slate-700">
+                    <div className="text-[10px] font-bold uppercase text-[#334155] dark:text-[#CBD5E1] truncate">
                       {isEn ? 'Needs' : 'Kebutuhan'}
                     </div>
                     <div className="text-sm font-black text-[#0A192F] dark:text-white">{simNeedsPct}%</div>
@@ -1195,8 +1426,8 @@ export default function SmartBudget({
                       {formatSignedIDR(simNeedsNominal)}
                     </div>
                   </div>
-                  <div className="p-2.5 rounded-xl bg-amber-50/70 dark:bg-amber-950/25 border border-amber-200 dark:border-amber-800/80">
-                    <div className="text-[10px] font-bold uppercase text-amber-900 dark:text-amber-300">
+                  <div className="min-w-0 p-2 rounded-xl bg-amber-50/70 dark:bg-amber-950/25 border border-amber-200 dark:border-amber-800/80">
+                    <div className="text-[10px] font-bold uppercase text-amber-900 dark:text-amber-300 truncate">
                       {isEn ? 'Wants' : 'Keinginan'}
                     </div>
                     <div className="text-sm font-black text-amber-900 dark:text-amber-300">{simWantsPct}%</div>
@@ -1204,8 +1435,8 @@ export default function SmartBudget({
                       {formatSignedIDR(simWantsNominal)}
                     </div>
                   </div>
-                  <div className="p-2.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/25 border border-emerald-200 dark:border-emerald-800/80">
-                    <div className="text-[10px] font-bold uppercase text-[#047857] dark:text-[#34D399]">
+                  <div className="min-w-0 p-2 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/25 border border-emerald-200 dark:border-emerald-800/80">
+                    <div className="text-[10px] font-bold uppercase text-[#047857] dark:text-[#34D399] truncate">
                       {isEn ? 'Savings' : 'Tabungan'}
                     </div>
                     <div className="text-sm font-black text-[#047857] dark:text-[#34D399]">{simSavingsPct}%</div>
@@ -1219,21 +1450,21 @@ export default function SmartBudget({
               {/* Rationale Box */}
               <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-[#0F172A] border border-[#CBD5E1] dark:border-slate-700">
                 <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#112F58] dark:text-[#B9AB8C] mb-1">
-                  {isEn ? 'AI Rationale' : 'Alasan Rekomendasi'}
+                  {isEn ? 'Quick Tip' : 'Saran Singkat'}
                 </div>
                 <p className="text-xs sm:text-sm text-[#0A192F] dark:text-slate-100 leading-relaxed mb-0 font-medium">
                   {simulationResult
                     ? simulationResult.rationale
                     : (isEn
-                        ? 'Adjust the sliders or choose a quick preset, then click "Simulate with AI" to analyze your real transaction history.'
-                        : 'Geser slider atau pilih preset cepat, lalu klik "Simulasikan dengan AI" untuk menganalisa riwayat transaksimu secara nyata.')}
+                        ? 'Adjust the sliders or pick a preset, then tap "Simulate with AI".'
+                        : 'Geser slider atau pilih opsi cepat di kiri, lalu klik "Simulasikan dengan AI".')}
                 </p>
               </div>
 
               {/* Dream Target Estimation */}
               <div className="p-3.5 rounded-xl bg-[#B9AB8C]/15 dark:bg-[#B9AB8C]/10 border border-[#B9AB8C]/40">
                 <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#0A192F] dark:text-[#F5EEDB] mb-1">
-                  {isEn ? 'Dream Target Estimate' : 'Estimasi Target Impian'}
+                  {isEn ? 'Dream Target Estimate' : 'Perkiraan Target Impian'}
                 </div>
                 {primaryWishlistItem ? (() => {
                   const targetPrice = Number(primaryWishlistItem.price.replace(/\D/g, '')) || 0;
@@ -1246,15 +1477,15 @@ export default function SmartBudget({
                           ~{est} {isEn ? 'month(s)' : 'bulan'}
                         </span>
                       ) : (
-                        <span>{isEn ? 'set income to calculate' : 'isi pendapatan untuk menghitung'}</span>
+                        <span>{isEn ? 'add wallet balance or income first' : 'isi pemasukan atau saldo dulu ya'}</span>
                       )}
                     </p>
                   );
                 })() : (
                   <p className="text-xs text-[#334155] dark:text-[#CBD5E1] font-medium mb-0">
                     {isEn
-                      ? 'Add a Dream Target in the 50/30/20 tab to see estimated months to achieve it.'
-                      : 'Tambahkan Target Impian di tab Aturan 50/30/20 untuk melihat estimasi bulan tercapai.'}
+                      ? 'Add a target in the 50/30/20 tab to see how long it takes.'
+                      : 'Tambah target di tab Aturan 50/30/20 biar estimasinya muncul di sini.'}
                   </p>
                 )}
               </div>
@@ -1265,22 +1496,24 @@ export default function SmartBudget({
                   type="button"
                   disabled={isApplyingCustom}
                   onClick={handleApplyCustomBudget}
+                  style={{ borderRadius: '12px' }}
                   className="w-full py-3 rounded-xl bg-[#112F58] hover:bg-[#0A192F] text-white font-bold text-sm border-0 cursor-pointer shadow-md inline-flex items-center justify-center gap-2 transition-all disabled:opacity-60"
                 >
                   <CheckCircle2 size={17} />
                   <span>
                     {isApplyingCustom
                       ? (isEn ? 'Applying...' : 'Menerapkan...')
-                      : (isEn ? 'Apply to Active Budget' : 'Terapkan ke Anggaran Aktif')}
+                      : (isEn ? 'Apply This Budget' : 'Pakai Anggaran Ini')}
                   </span>
                 </button>
                 {onNavigate && (
                   <button
                     type="button"
                     onClick={() => onNavigate('analisa')}
+                    style={{ borderRadius: '12px' }}
                     className="w-full py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-[#CBD5E1] dark:border-slate-600 text-[#112F58] dark:text-[#B9AB8C] hover:bg-slate-50 dark:hover:bg-slate-700 font-bold text-xs cursor-pointer inline-flex items-center justify-center gap-1.5 transition-colors"
                   >
-                    <span>{isEn ? 'View on Analysis Page' : 'Lihat Hasilnya di Halaman Analisa'}</span>
+                    <span>{isEn ? 'See on Analysis Page' : 'Lihat di Halaman Analisa'}</span>
                     <ArrowRight size={14} />
                   </button>
                 )}

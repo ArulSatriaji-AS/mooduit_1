@@ -419,6 +419,11 @@ function getWalletsCacheKey(email?: string): string {
   return `${WALLETS_CACHE_PREFIX}${clean || 'guest'}`;
 }
 
+export function formatWalletName(name?: string | null): string {
+  if (!name) return '';
+  return String(name).replace(/\S+/g, (word) => word.charAt(0).toUpperCase() + word.slice(1));
+}
+
 export function loadLocalWalletsData(user_email?: string): WalletsPayload {
   const empty: WalletsPayload = { wallets: [], transfers: [], pockets: [], pocketMovements: [] };
   if (!user_email) return empty;
@@ -427,7 +432,9 @@ export function loadLocalWalletsData(user_email?: string): WalletsPayload {
     if (!raw) return empty;
     const data = JSON.parse(raw);
     return {
-      wallets: Array.isArray(data?.wallets) ? data.wallets : [],
+      wallets: Array.isArray(data?.wallets)
+        ? data.wallets.map((w: Wallet) => ({ ...w, name: formatWalletName(w?.name) }))
+        : [],
       transfers: Array.isArray(data?.transfers) ? data.transfers : [],
       pockets: Array.isArray(data?.pockets) ? data.pockets : [],
       pocketMovements: Array.isArray(data?.pocketMovements) ? data.pocketMovements : [],
@@ -459,7 +466,9 @@ export async function fetchWalletsData(user_email?: string): Promise<WalletsPayl
     return loadLocalWalletsData(user_email);
   }
   const payload: WalletsPayload = {
-    wallets: Array.isArray(res.data.wallets) ? res.data.wallets : [],
+    wallets: Array.isArray(res.data.wallets)
+      ? res.data.wallets.map((w: Wallet) => ({ ...w, name: formatWalletName(w?.name) }))
+      : [],
     transfers: Array.isArray(res.data.transfers) ? res.data.transfers : [],
     pockets: Array.isArray(res.data.pockets) ? res.data.pockets : [],
     pocketMovements: Array.isArray(res.data.pocketMovements) ? res.data.pocketMovements : [],
@@ -477,17 +486,19 @@ export async function createWalletAPI(payload: {
   clientLocalDate?: string;
 }): Promise<{ success: boolean; wallet?: Wallet; initTransaction?: any; localOnly?: boolean; error?: string }> {
   const todayLocal = payload.clientLocalDate || new Date().toLocaleDateString('en-CA');
+  const formattedName = formatWalletName(payload.name.trim());
+  const normalizedPayload = { ...payload, name: formattedName };
   const res = await safeFetchJson<any>('/api/wallets', {
     method: 'POST',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json', 'user-email': payload.user_email },
-    body: JSON.stringify({ ...payload, clientLocalDate: todayLocal }),
+    body: JSON.stringify({ ...normalizedPayload, clientLocalDate: todayLocal }),
   });
   if (!res.ok) {
     const localWallet: Wallet = {
       id: `wallet_local_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       user_email: payload.user_email,
-      name: payload.name,
+      name: formattedName,
       icon: payload.icon,
       color_preset: payload.color_preset,
       initial_balance: payload.initial_balance,
@@ -504,7 +515,7 @@ export async function createWalletAPI(payload: {
         nominal: payload.initial_balance,
         jenis: 'pemasukan',
         kategori: 'Saldo Awal Dompet',
-        catatan: `Tambah Dompet Aktif: ${payload.name}`,
+        catatan: `Saldo Awal: ${formattedName}`,
         tanggal: todayLocal,
         recorded_at: new Date().toISOString(),
         icon: '💳',
@@ -518,11 +529,14 @@ export async function createWalletAPI(payload: {
     dispatchWalletsUpdated();
     return { success: true, wallet: localWallet, initTransaction, localOnly: true };
   }
-  if (res.data?.wallet) {
+  const returnedWallet = res.data?.wallet
+    ? { ...res.data.wallet, name: formatWalletName(res.data.wallet.name) }
+    : undefined;
+  if (returnedWallet) {
     const cached = loadLocalWalletsData(payload.user_email);
     saveLocalWalletsData(payload.user_email, {
       ...cached,
-      wallets: [...cached.wallets.filter((w) => String(w.id) !== String(res.data.wallet.id)), res.data.wallet],
+      wallets: [...cached.wallets.filter((w) => String(w.id) !== String(returnedWallet.id)), returnedWallet],
     });
   }
   let initTransaction: any = null;
@@ -532,7 +546,7 @@ export async function createWalletAPI(payload: {
     saveLocalTransactions(payload.user_email, [initTransaction, ...prevTx]);
   }
   dispatchWalletsUpdated();
-  return { success: true, wallet: res.data?.wallet, initTransaction };
+  return { success: true, wallet: returnedWallet, initTransaction };
 }
 
 export async function updateWalletAPI(
@@ -545,11 +559,13 @@ export async function updateWalletAPI(
     initial_balance: number;
   }
 ): Promise<{ success: boolean; wallet?: Wallet; localOnly?: boolean; error?: string }> {
+  const formattedName = formatWalletName(payload.name.trim());
+  const normalizedPayload = { ...payload, name: formattedName };
   const res = await safeFetchJson<any>(`/api/wallets/${encodeURIComponent(id)}`, {
     method: 'PUT',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json', 'user-email': payload.user_email },
-    body: JSON.stringify(payload),
+    body: JSON.stringify(normalizedPayload),
   });
   if (!res.ok) {
     const cached = loadLocalWalletsData(payload.user_email);
@@ -557,7 +573,7 @@ export async function updateWalletAPI(
     if (existing) {
       const updatedLocal: Wallet = {
         ...existing,
-        name: payload.name,
+        name: formattedName,
         icon: payload.icon,
         color_preset: payload.color_preset,
         initial_balance: payload.initial_balance,
@@ -574,14 +590,14 @@ export async function updateWalletAPI(
   }
   const cached = loadLocalWalletsData(payload.user_email);
   const updatedWalletObj: Wallet = res.data?.wallet
-    ? { ...res.data.wallet }
+    ? { ...res.data.wallet, name: formatWalletName(res.data.wallet.name) }
     : {
         ...(cached.wallets.find((w) => String(w.id) === String(id)) || {
           id,
           user_email: payload.user_email,
           created_at: new Date().toISOString(),
         }),
-        name: payload.name,
+        name: formattedName,
         icon: payload.icon,
         color_preset: payload.color_preset,
         initial_balance: payload.initial_balance,
