@@ -592,71 +592,69 @@ export default function Transactions({ transactions: propsTransactions, setTrans
         </div>
       )}
 
-      <div className="flex flex-col w-full rounded-[24px] shadow-sm border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-800 mb-6 p-3 md:p-5">
-        <div className="flex flex-col gap-3">
-          {filteredTransactions.length === 0 ? (
-            <div className="text-center py-8 px-4">
-              <div className="text-amber-700 dark:text-amber-300 mb-3 inline-flex align-items-center justify-center p-4 bg-amber-50 dark:bg-amber-950/50 rounded-full"><AlertCircle size={36} /></div>
-              <h5 className="text-[#0A192F] dark:text-white font-bold text-base mb-1">{t('Data Kosong', 'No Data')}</h5>
-              <p className="text-[#334155] dark:text-[#CBD5E1] text-xs font-medium max-w-sm mx-auto">{t('Tidak ada transaksi di bulan atau filter yang kamu pilih.', 'No transactions found for the selected month or filter.')}</p>
-            </div>
-          ) : (
-            filteredTransactions.map((tx, i) => {
-              const isPemasukan = tx.jenis === 'pemasukan';
-              return (
-                <motion.div 
-                  key={tx.id} 
-                  onClick={() => platformNativeEditFunction(tx)}
-                  className="flex items-center gap-3 p-3.5 rounded-2xl w-full overflow-hidden bg-white dark:bg-slate-800 shadow-sm border border-[#CBD5E1] dark:border-slate-700 box-border hover:bg-slate-50 dark:hover:bg-slate-700/60 transition-all duration-200 cursor-pointer group"
-                  initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(i * 0.05, 0.2) }}
-                >
-                  <div className="w-10 h-10 rounded-xl shrink-0 flex items-center justify-center bg-slate-100 dark:bg-slate-700/80 pointer-events-none">
-                    <CategoryIcon
-                      category={tx.kategori}
-                      type={tx.jenis}
-                      strokeWidth={1.75}
-                      className="w-5 h-5 text-[#112F58] dark:text-slate-200"
-                    />
+      <div className="w-full flex flex-col gap-2.5 mb-6">
+        {filteredTransactions.length === 0 ? (
+          <div className="w-full text-center py-8 px-4 rounded-2xl border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-800 shadow-sm">
+            <div className="text-amber-700 dark:text-amber-300 mb-3 inline-flex align-items-center justify-center p-4 bg-amber-50 dark:bg-amber-950/50 rounded-full"><AlertCircle size={36} /></div>
+            <h5 className="text-[#0A192F] dark:text-white font-bold text-base mb-1">{t('Data Kosong', 'No Data')}</h5>
+            <p className="text-[#334155] dark:text-[#CBD5E1] text-xs font-medium max-w-sm mx-auto">{t('Tidak ada transaksi di bulan atau filter yang kamu pilih.', 'No transactions found for the selected month or filter.')}</p>
+          </div>
+        ) : (
+          filteredTransactions.map((tx, i) => {
+            const isPemasukan = tx.jenis === 'pemasukan';
+            return (
+              <motion.div
+                key={tx.id}
+                onClick={() => platformNativeEditFunction(tx)}
+                className="w-full flex items-center gap-3 p-3.5 rounded-2xl overflow-hidden bg-white dark:bg-slate-800 shadow-sm border border-[#CBD5E1] dark:border-slate-700 box-border hover:bg-slate-50 dark:hover:bg-slate-700/60 transition-all duration-200 cursor-pointer group"
+                initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(i * 0.05, 0.2) }}
+              >
+                <div className="w-10 h-10 rounded-xl shrink-0 flex items-center justify-center bg-slate-100 dark:bg-slate-700/80 pointer-events-none">
+                  <CategoryIcon
+                    category={tx.kategori}
+                    type={tx.jenis}
+                    strokeWidth={1.75}
+                    className="w-5 h-5 text-[#112F58] dark:text-slate-200"
+                  />
+                </div>
+                <div className="flex-1 min-w-0 pointer-events-none">
+                  <h4 className="text-sm font-semibold leading-snug line-clamp-2 text-[#0A192F] dark:text-white m-0 transition-colors">
+                    {(tx.catatan || tx.kategori)}
+                  </h4>
+                  <p className="text-xs text-slate-400 dark:text-[#CBD5E1] truncate mt-0.5 mb-0 block font-medium leading-snug">
+                    {formatTanggalIndo(tx.tanggal)} • {tx.kategori}
+                    {(() => {
+                      const w = tx.wallet_id ? availableWallets.find(aw => String(aw.id) === String(tx.wallet_id)) : null;
+                      return w ? ` • ${w.name}` : '';
+                    })()}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex flex-col items-end whitespace-nowrap pointer-events-none">
+                    <span className={`text-sm font-bold tabular-nums whitespace-nowrap ${isPemasukan ? 'text-[#047857] dark:text-[#34D399]' : 'text-[#B91C1C] dark:text-[#F87171]'}`}>
+                      {isPemasukan ? '+' : '-'}Rp{Number(tx.nominal || 0).toLocaleString('id-ID')}
+                    </span>
+                    <span className={`text-[9px] font-bold px-2 py-0.5 mt-0.5 rounded-full whitespace-nowrap leading-tight ${isPemasukan ? 'bg-emerald-100 dark:bg-emerald-950/60 text-[#047857] dark:text-[#34D399]' : 'bg-red-100 dark:bg-red-950/60 text-[#B91C1C] dark:text-[#F87171]'}`}>
+                      {isPemasukan ? t('PEMASUKAN', 'INCOME') : t('PENGELUARAN', 'EXPENSE')}
+                    </span>
                   </div>
-                  <div className="flex-1 min-w-0 pointer-events-none">
-                    <h4 className="text-sm font-semibold truncate block text-[#0A192F] dark:text-white m-0 leading-snug transition-colors">
-                      {(tx.catatan || tx.kategori)}
-                    </h4>
-                    <p className="text-xs text-slate-500 dark:text-[#CBD5E1] truncate block font-medium mt-0.5 mb-0 leading-snug">
-                      {formatTanggalIndo(tx.tanggal)} • {tx.kategori}
-                      {(() => {
-                        const w = tx.wallet_id ? availableWallets.find(aw => String(aw.id) === String(tx.wallet_id)) : null;
-                        return w ? ` • ${w.name}` : '';
-                      })()}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <div className="flex flex-col items-end gap-0.5 text-right whitespace-nowrap pointer-events-none">
-                      <span className={`text-sm font-bold tabular-nums whitespace-nowrap ${isPemasukan ? 'text-[#047857] dark:text-[#34D399]' : 'text-[#B91C1C] dark:text-[#F87171]'}`}>
-                        {isPemasukan ? '+' : '-'}Rp{Number(tx.nominal || 0).toLocaleString('id-ID')}
-                      </span>
-                      <span className={`text-[9px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap leading-tight ${isPemasukan ? 'bg-emerald-100 dark:bg-emerald-950/60 text-[#047857] dark:text-[#34D399]' : 'bg-red-100 dark:bg-red-950/60 text-[#B91C1C] dark:text-[#F87171]'}`}>
-                        {isPemasukan ? t('PEMASUKAN', 'INCOME') : t('PENGELUARAN', 'EXPENSE')}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        platformNativeDeleteFunction(tx.id, e);
-                      }}
-                      className="p-2 rounded-full shrink-0 text-slate-400 hover:bg-red-50 hover:text-red-600 dark:text-slate-400 dark:hover:bg-red-950/50 dark:hover:text-red-400 transition-colors border-0 bg-transparent flex items-center justify-center cursor-pointer pointer-events-auto"
-                      title={t('Hapus Transaksi', 'Delete Transaction')}
-                      aria-label={t('Hapus Transaksi', 'Delete Transaction')}
-                    >
-                      <Trash2 size={16} />
-                    </button>
-                  </div>
-                </motion.div>
-              );
-            })
-          )}
-        </div>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      platformNativeDeleteFunction(tx.id, e);
+                    }}
+                    className="p-2 rounded-full shrink-0 text-slate-400 hover:bg-red-50 hover:text-red-600 dark:text-slate-400 dark:hover:bg-red-950/50 dark:hover:text-red-400 transition-colors border-0 bg-transparent flex items-center justify-center cursor-pointer pointer-events-auto"
+                    title={t('Hapus Transaksi', 'Delete Transaction')}
+                    aria-label={t('Hapus Transaksi', 'Delete Transaction')}
+                  >
+                    <Trash2 size={16} />
+                  </button>
+                </div>
+              </motion.div>
+            );
+          })
+        )}
       </div>
 
       <div className="bg-[#112F58] text-white rounded-2xl p-5 flex flex-col md:flex-row md:items-center md:justify-between gap-4 shadow-lg border-0 mb-4">

@@ -386,9 +386,16 @@ export const FloatingAiAdvisor: React.FC<FloatingAiAdvisorProps> = ({
     return () => window.cancelAnimationFrame(rafId);
   }, [messages, isTyping, isChatOpen]);
 
-  const getDefaultDesktopChatBox = React.useCallback(() => {
+  const getDefaultChatBox = React.useCallback(() => {
     if (typeof window === "undefined") {
       return { width: 460, height: 680, x: 24, y: 24 };
+    }
+    if (window.innerWidth < 768) {
+      const width = Math.min(360, window.innerWidth - 24);
+      const height = Math.min(450, Math.round(window.innerHeight * 0.56));
+      const x = Math.max(12, Math.round((window.innerWidth - width) / 2));
+      const y = Math.max(64, window.innerHeight - height - 84);
+      return { width, height, x, y };
     }
     const DEFAULT_WIDTH = Math.min(460, window.innerWidth - 48);
     const DEFAULT_HEIGHT = Math.min(680, window.innerHeight - 110);
@@ -404,16 +411,17 @@ export const FloatingAiAdvisor: React.FC<FloatingAiAdvisorProps> = ({
     height: number;
     x: number;
     y: number;
-  }>(() => getDefaultDesktopChatBox());
+  }>(() => getDefaultChatBox());
 
   React.useEffect(() => {
-    if (isChatOpen && typeof window !== "undefined" && window.innerWidth >= 768) {
-      setChatBox(getDefaultDesktopChatBox());
+    if (isChatOpen && typeof window !== "undefined") {
+      setChatBox(getDefaultChatBox());
     }
-  }, [isChatOpen, getDefaultDesktopChatBox]);
+  }, [isChatOpen, getDefaultChatBox]);
 
   const chatResizeRef = React.useRef<{
     dir: string;
+    pointerId: number;
     startX: number;
     startY: number;
     startWidth: number;
@@ -422,13 +430,31 @@ export const FloatingAiAdvisor: React.FC<FloatingAiAdvisorProps> = ({
     startPosY: number;
   } | null>(null);
 
+  const getChatBounds = React.useCallback(() => {
+    if (typeof window === "undefined") {
+      return { minW: 280, maxW: 600, minH: 300, maxH: 700 };
+    }
+    if (window.innerWidth < 768) {
+      const maxW = Math.max(280, window.innerWidth - 16);
+      const maxH = Math.max(300, window.innerHeight - 24);
+      return {
+        minW: Math.min(280, maxW),
+        maxW,
+        minH: Math.min(300, maxH),
+        maxH,
+      };
+    }
+    const minW = Math.min(420, window.innerWidth - 16);
+    const maxW = Math.max(minW, Math.floor(window.innerWidth * 0.92));
+    const minH = Math.min(580, window.innerHeight - 16);
+    const maxH = Math.max(minH, Math.floor(window.innerHeight * 0.88));
+    return { minW, maxW, minH, maxH };
+  }, []);
+
   const clampChatBox = React.useCallback(
     (next: { width: number; height: number; x: number; y: number }) => {
       if (typeof window === "undefined") return next;
-      const minW = Math.min(420, window.innerWidth - 16);
-      const maxW = Math.max(minW, Math.floor(window.innerWidth * 0.92));
-      const minH = Math.min(580, window.innerHeight - 16);
-      const maxH = Math.max(minH, Math.floor(window.innerHeight * 0.88));
+      const { minW, maxW, minH, maxH } = getChatBounds();
       const width = Math.min(maxW, Math.max(minW, next.width));
       const height = Math.min(maxH, Math.max(minH, next.height));
       const maxX = Math.max(8, window.innerWidth - width - 8);
@@ -437,7 +463,7 @@ export const FloatingAiAdvisor: React.FC<FloatingAiAdvisorProps> = ({
       const y = Math.min(maxY, Math.max(8, next.y));
       return { width, height, x, y };
     },
-    [],
+    [getChatBounds],
   );
 
   React.useEffect(() => {
@@ -448,13 +474,17 @@ export const FloatingAiAdvisor: React.FC<FloatingAiAdvisorProps> = ({
     return () => window.removeEventListener("resize", handleWinResize);
   }, [clampChatBox]);
 
-  const startChatResize = React.useCallback(
+  const handleChatResizePointerDown = React.useCallback(
     (dir: string) => (e: React.PointerEvent<HTMLDivElement>) => {
-      if (typeof window !== "undefined" && window.innerWidth < 768) return;
+      if (e.pointerType === "mouse" && e.button !== 0) return;
       e.preventDefault();
       e.stopPropagation();
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {}
       chatResizeRef.current = {
         dir,
+        pointerId: e.pointerId,
         startX: e.clientX,
         startY: e.clientY,
         startWidth: chatBox.width,
@@ -462,70 +492,78 @@ export const FloatingAiAdvisor: React.FC<FloatingAiAdvisorProps> = ({
         startPosX: chatBox.x,
         startPosY: chatBox.y,
       };
-      const onPointerMove = (ev: PointerEvent) => {
-        const state = chatResizeRef.current;
-        if (!state) return;
-        const dx = ev.clientX - state.startX;
-        const dy = ev.clientY - state.startY;
-        const minW = Math.min(420, window.innerWidth - 16);
-        const maxW = Math.max(minW, Math.floor(window.innerWidth * 0.92));
-        const minH = Math.min(580, window.innerHeight - 16);
-        const maxH = Math.max(minH, Math.floor(window.innerHeight * 0.88));
-
-        let nextW = state.startWidth;
-        let nextH = state.startHeight;
-        let nextX = state.startPosX;
-        let nextY = state.startPosY;
-
-        if (state.dir.includes("w")) {
-          const rightEdge = state.startPosX + state.startWidth;
-          const maxGrowW = Math.min(maxW, rightEdge - 8);
-          nextW = Math.min(maxGrowW, Math.max(minW, state.startWidth - dx));
-          nextX = rightEdge - nextW;
-        }
-        if (state.dir.includes("e")) {
-          const maxGrowE = Math.min(maxW, window.innerWidth - state.startPosX - 8);
-          nextW = Math.min(maxGrowE, Math.max(minW, state.startWidth + dx));
-        }
-        if (state.dir.includes("n")) {
-          const bottomEdge = state.startPosY + state.startHeight;
-          const maxGrowN = Math.min(maxH, bottomEdge - 8);
-          nextH = Math.min(maxGrowN, Math.max(minH, state.startHeight - dy));
-          nextY = bottomEdge - nextH;
-        }
-        if (state.dir.includes("s")) {
-          const maxGrowS = Math.min(maxH, window.innerHeight - state.startPosY - 8);
-          nextH = Math.min(maxGrowS, Math.max(minH, state.startHeight + dy));
-        }
-
-        setChatBox(
-          clampChatBox({ width: nextW, height: nextH, x: nextX, y: nextY }),
-        );
-      };
-      const onPointerUp = () => {
-        chatResizeRef.current = null;
-        window.removeEventListener("pointermove", onPointerMove);
-        window.removeEventListener("pointerup", onPointerUp);
-        window.removeEventListener("pointercancel", onPointerUp);
-      };
-      window.addEventListener("pointermove", onPointerMove);
-      window.addEventListener("pointerup", onPointerUp);
-      window.addEventListener("pointercancel", onPointerUp);
     },
-    [chatBox, clampChatBox],
+    [chatBox],
+  );
+
+  const handleChatResizePointerMove = React.useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const state = chatResizeRef.current;
+      if (!state || state.pointerId !== e.pointerId) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const dx = e.clientX - state.startX;
+      const dy = e.clientY - state.startY;
+      const { minW, maxW, minH, maxH } = getChatBounds();
+
+      let nextW = state.startWidth;
+      let nextH = state.startHeight;
+      let nextX = state.startPosX;
+      let nextY = state.startPosY;
+
+      if (state.dir.includes("w")) {
+        const rightEdge = state.startPosX + state.startWidth;
+        const maxGrowW = Math.min(maxW, rightEdge - 8);
+        nextW = Math.min(maxGrowW, Math.max(minW, state.startWidth - dx));
+        nextX = rightEdge - nextW;
+      }
+      if (state.dir.includes("e")) {
+        const maxGrowE = Math.min(maxW, window.innerWidth - state.startPosX - 8);
+        nextW = Math.min(maxGrowE, Math.max(minW, state.startWidth + dx));
+      }
+      if (state.dir.includes("n")) {
+        const bottomEdge = state.startPosY + state.startHeight;
+        const maxGrowN = Math.min(maxH, bottomEdge - 8);
+        nextH = Math.min(maxGrowN, Math.max(minH, state.startHeight - dy));
+        nextY = bottomEdge - nextH;
+      }
+      if (state.dir.includes("s")) {
+        const maxGrowS = Math.min(maxH, window.innerHeight - state.startPosY - 8);
+        nextH = Math.min(maxGrowS, Math.max(minH, state.startHeight + dy));
+      }
+
+      setChatBox(
+        clampChatBox({ width: nextW, height: nextH, x: nextX, y: nextY }),
+      );
+    },
+    [clampChatBox, getChatBounds],
+  );
+
+  const handleChatResizePointerUp = React.useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (chatResizeRef.current && chatResizeRef.current.pointerId === e.pointerId) {
+        try {
+          if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+            e.currentTarget.releasePointerCapture(e.pointerId);
+          }
+        } catch {}
+        chatResizeRef.current = null;
+      }
+    },
+    [],
   );
 
   const chatDragRef = React.useRef<{
+    pointerId: number;
     startX: number;
     startY: number;
     startPosX: number;
     startPosY: number;
   } | null>(null);
 
-  const startChatDrag = React.useCallback(
+  const handleChatDragPointerDown = React.useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
-      if (typeof window !== "undefined" && window.innerWidth < 768) return;
-      if (e.button !== 0) return;
+      if (e.pointerType === "mouse" && e.button !== 0) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -536,39 +574,51 @@ export const FloatingAiAdvisor: React.FC<FloatingAiAdvisorProps> = ({
         return;
       }
       e.preventDefault();
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {}
       chatDragRef.current = {
+        pointerId: e.pointerId,
         startX: e.clientX,
         startY: e.clientY,
         startPosX: chatBox.x,
         startPosY: chatBox.y,
       };
-      const onPointerMove = (ev: PointerEvent) => {
-        const state = chatDragRef.current;
-        if (!state) return;
-        const dx = ev.clientX - state.startX;
-        const dy = ev.clientY - state.startY;
-        const nextX = state.startPosX + dx;
-        const nextY = state.startPosY + dy;
-        setChatBox((prev) =>
-          clampChatBox({
-            width: prev.width,
-            height: prev.height,
-            x: nextX,
-            y: nextY,
-          }),
-        );
-      };
-      const onPointerUp = () => {
-        chatDragRef.current = null;
-        window.removeEventListener("pointermove", onPointerMove);
-        window.removeEventListener("pointerup", onPointerUp);
-        window.removeEventListener("pointercancel", onPointerUp);
-      };
-      window.addEventListener("pointermove", onPointerMove);
-      window.addEventListener("pointerup", onPointerUp);
-      window.addEventListener("pointercancel", onPointerUp);
     },
-    [chatBox.x, chatBox.y, clampChatBox],
+    [chatBox.x, chatBox.y],
+  );
+
+  const handleChatDragPointerMove = React.useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const state = chatDragRef.current;
+      if (!state || state.pointerId !== e.pointerId) return;
+      e.preventDefault();
+      const dx = e.clientX - state.startX;
+      const dy = e.clientY - state.startY;
+      setChatBox((prev) =>
+        clampChatBox({
+          width: prev.width,
+          height: prev.height,
+          x: state.startPosX + dx,
+          y: state.startPosY + dy,
+        }),
+      );
+    },
+    [clampChatBox],
+  );
+
+  const handleChatDragPointerUp = React.useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (chatDragRef.current && chatDragRef.current.pointerId === e.pointerId) {
+        try {
+          if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+            e.currentTarget.releasePointerCapture(e.pointerId);
+          }
+        } catch {}
+        chatDragRef.current = null;
+      }
+    },
+    [],
   );
 
   const handlePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
@@ -1906,69 +1956,108 @@ export const FloatingAiAdvisor: React.FC<FloatingAiAdvisorProps> = ({
 
   return (
     <>
-      {/* Mobile click-outside backdrop */}
-      <AnimatePresence>
-        {isChatOpen && isMobile && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.18 }}
-            onClick={() => {
-              if ("speechSynthesis" in window) {
-                window.speechSynthesis.cancel();
-              }
-              setIsChatOpen(false);
-            }}
-            className="fixed inset-0 bg-black/25 z-[1090] md:hidden"
-            aria-hidden="true"
-          />
-        )}
-      </AnimatePresence>
-
-      {/* Floating AI Chat Window */}
+      {/* Floating AI Chat Window (draggable & resizable on both mobile touch and desktop) */}
       <AnimatePresence>
         {isChatOpen && (
           <motion.div
-            initial={isMobile ? { opacity: 0, y: 24, scale: 0.96 } : { opacity: 0, scale: 0.9, y: 50 }}
+            initial={{ opacity: 0, y: 18, scale: 0.96 }}
             animate={{ y: 0, opacity: 1, scale: 1 }}
-            exit={isMobile ? { opacity: 0, y: 24, scale: 0.96 } : { opacity: 0, scale: 0.9, y: 50 }}
+            exit={{ opacity: 0, y: 18, scale: 0.96 }}
             transition={{ type: "spring", damping: 26, stiffness: 260 }}
-            style={
-              isMobile
-                ? undefined
-                : {
-                    width: `${chatBox.width}px`,
-                    height: `${chatBox.height}px`,
-                    minWidth: "420px",
-                    minHeight: "580px",
-                    maxWidth: "92vw",
-                    maxHeight: "88vh",
-                    left: `${chatBox.x}px`,
-                    top: `${chatBox.y}px`,
-                  }
-            }
-            className="fixed bottom-20 left-3 right-3 h-[64vh] max-h-[520px] rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 z-[1100] flex flex-col overflow-hidden bg-white dark:bg-slate-900 md:inset-auto md:bottom-auto md:left-auto md:right-auto md:w-auto md:h-auto md:max-h-none md:rounded-3xl"
+            style={{
+              position: "fixed",
+              left: `${chatBox.x}px`,
+              top: `${chatBox.y}px`,
+              width: `${chatBox.width}px`,
+              height: `${chatBox.height}px`,
+            }}
+            className="rounded-2xl md:rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-700 z-[1100] flex flex-col bg-white dark:bg-slate-900 overflow-visible"
           >
-            {/* 8 invisible resize handles (desktop md: and above, 6px thin edges) */}
-            <div data-no-drag="true" onPointerDown={startChatResize("n")} className="hidden md:block absolute -top-[3px] left-3 right-3 h-[6px] cursor-n-resize touch-none z-20" />
-            <div data-no-drag="true" onPointerDown={startChatResize("s")} className="hidden md:block absolute -bottom-[3px] left-3 right-3 h-[6px] cursor-s-resize touch-none z-20" />
-            <div data-no-drag="true" onPointerDown={startChatResize("w")} className="hidden md:block absolute top-3 bottom-3 -left-[3px] w-[6px] cursor-w-resize touch-none z-20" />
-            <div data-no-drag="true" onPointerDown={startChatResize("e")} className="hidden md:block absolute top-3 bottom-3 -right-[3px] w-[6px] cursor-e-resize touch-none z-20" />
-            <div data-no-drag="true" onPointerDown={startChatResize("nw")} className="hidden md:block absolute -top-[3px] -left-[3px] w-3.5 h-3.5 cursor-nw-resize touch-none z-30" />
-            <div data-no-drag="true" onPointerDown={startChatResize("ne")} className="hidden md:block absolute -top-[3px] -right-[3px] w-3.5 h-3.5 cursor-ne-resize touch-none z-30" />
-            <div data-no-drag="true" onPointerDown={startChatResize("sw")} className="hidden md:block absolute -bottom-[3px] -left-[3px] w-3.5 h-3.5 cursor-sw-resize touch-none z-30" />
-            <div data-no-drag="true" onPointerDown={startChatResize("se")} className="hidden md:block absolute -bottom-[3px] -right-[3px] w-3.5 h-3.5 cursor-se-resize touch-none z-30" />
-
-            {/* INNER LOCKED FLEX CONTAINER (non-edge frame drag supported) */}
+            {/* Touch-friendly 18px resize handles (sides + corners) */}
             <div
-              onPointerDown={startChatDrag}
-              className="flex flex-col w-full h-full overflow-hidden md:rounded-3xl"
+              data-no-drag="true"
+              onPointerDown={handleChatResizePointerDown("n")}
+              onPointerMove={handleChatResizePointerMove}
+              onPointerUp={handleChatResizePointerUp}
+              onPointerCancel={handleChatResizePointerUp}
+              className="absolute -top-[9px] left-5 right-5 h-[18px] cursor-n-resize touch-none z-20"
+            />
+            <div
+              data-no-drag="true"
+              onPointerDown={handleChatResizePointerDown("s")}
+              onPointerMove={handleChatResizePointerMove}
+              onPointerUp={handleChatResizePointerUp}
+              onPointerCancel={handleChatResizePointerUp}
+              className="absolute -bottom-[9px] left-5 right-5 h-[18px] cursor-s-resize touch-none z-20"
+            />
+            <div
+              data-no-drag="true"
+              onPointerDown={handleChatResizePointerDown("w")}
+              onPointerMove={handleChatResizePointerMove}
+              onPointerUp={handleChatResizePointerUp}
+              onPointerCancel={handleChatResizePointerUp}
+              className="absolute top-5 bottom-5 -left-[9px] w-[18px] cursor-w-resize touch-none z-20"
+            />
+            <div
+              data-no-drag="true"
+              onPointerDown={handleChatResizePointerDown("e")}
+              onPointerMove={handleChatResizePointerMove}
+              onPointerUp={handleChatResizePointerUp}
+              onPointerCancel={handleChatResizePointerUp}
+              className="absolute top-5 bottom-5 -right-[9px] w-[18px] cursor-e-resize touch-none z-20"
+            />
+            <div
+              data-no-drag="true"
+              onPointerDown={handleChatResizePointerDown("nw")}
+              onPointerMove={handleChatResizePointerMove}
+              onPointerUp={handleChatResizePointerUp}
+              onPointerCancel={handleChatResizePointerUp}
+              className="absolute -top-[9px] -left-[9px] w-[22px] h-[22px] cursor-nw-resize touch-none z-30"
+            />
+            <div
+              data-no-drag="true"
+              onPointerDown={handleChatResizePointerDown("ne")}
+              onPointerMove={handleChatResizePointerMove}
+              onPointerUp={handleChatResizePointerUp}
+              onPointerCancel={handleChatResizePointerUp}
+              className="absolute -top-[9px] -right-[9px] w-[22px] h-[22px] cursor-ne-resize touch-none z-30"
+            />
+            <div
+              data-no-drag="true"
+              onPointerDown={handleChatResizePointerDown("sw")}
+              onPointerMove={handleChatResizePointerMove}
+              onPointerUp={handleChatResizePointerUp}
+              onPointerCancel={handleChatResizePointerUp}
+              aria-label={t("Ubah ukuran dari kiri bawah", "Resize from bottom left")}
+              className="absolute -bottom-[6px] -left-[6px] w-7 h-7 cursor-sw-resize touch-none z-30 flex items-end justify-start p-1.5 text-slate-400/80 dark:text-slate-500/80"
             >
-              {/* HEADER CHAT */}
+              <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
+                <path d="M1 2L8 9M1 6L4 9" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+              </svg>
+            </div>
+            <div
+              data-no-drag="true"
+              onPointerDown={handleChatResizePointerDown("se")}
+              onPointerMove={handleChatResizePointerMove}
+              onPointerUp={handleChatResizePointerUp}
+              onPointerCancel={handleChatResizePointerUp}
+              aria-label={t("Ubah ukuran dari kanan bawah", "Resize from bottom right")}
+              className="absolute -bottom-[6px] -right-[6px] w-7 h-7 cursor-se-resize touch-none z-30 flex items-end justify-end p-1.5 text-slate-400/80 dark:text-slate-500/80"
+            >
+              <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
+                <path d="M9 2L2 9M9 6L6 9" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+              </svg>
+            </div>
+
+            {/* INNER LOCKED FLEX CONTAINER */}
+            <div className="flex flex-col w-full h-full overflow-hidden rounded-2xl md:rounded-3xl">
+              {/* HEADER CHAT (drag handle for mobile touch & desktop mouse) */}
               <div
-                onPointerDown={startChatDrag}
-                className="bg-[#112F58] p-4 flex justify-between items-center text-white shrink-0 mooduit-chat-header md:cursor-grab md:active:cursor-grabbing md:select-none"
+                onPointerDown={handleChatDragPointerDown}
+                onPointerMove={handleChatDragPointerMove}
+                onPointerUp={handleChatDragPointerUp}
+                onPointerCancel={handleChatDragPointerUp}
+                className="bg-[#112F58] p-4 flex justify-between items-center text-white shrink-0 mooduit-chat-header touch-none select-none cursor-grab active:cursor-grabbing"
               >
                 <div className="flex items-center gap-2 shrink-0">
                   <h3 className="font-bold flex items-center gap-2 mb-0 text-base sm:text-lg text-white whitespace-nowrap">
@@ -2643,7 +2732,7 @@ export const FloatingAiAdvisor: React.FC<FloatingAiAdvisorProps> = ({
                     }}
                     onKeyDown={handleKeyDown}
                     onPaste={handleChatPaste}
-                    className="bg-transparent border-0 outline-none focus:ring-0 shadow-none p-0 pr-1 flex-1 min-w-0 text-[#0A192F] dark:text-white placeholder:text-[#334155] dark:placeholder:text-[#CBD5E1] text-sm sm:text-base font-medium disabled:cursor-not-allowed overflow-y-auto [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none] resize-none leading-snug max-h-24"
+                    className="bg-transparent border-0 ring-0 focus:ring-0 outline-none shadow-none p-0 pr-1 flex-1 min-w-0 text-[#0A192F] dark:text-white placeholder:text-[#334155] dark:placeholder:text-[#CBD5E1] text-sm sm:text-base font-medium disabled:cursor-not-allowed overflow-y-auto [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none] resize-none leading-snug max-h-24"
                     placeholder={
                       !isLoggedIn
                         ? t("Masuk akun untuk menggunakan AI Advisor", "Sign in to use AI Advisor")

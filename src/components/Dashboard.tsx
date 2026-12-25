@@ -5885,7 +5885,7 @@ export default function Dashboard({
                   className="w-full h-12 px-4 rounded-2xl flex items-center justify-center gap-2 text-sm font-semibold whitespace-nowrap bg-[#112F58] hover:bg-[#0c2240] text-white border-0 cursor-pointer transition-colors disabled:opacity-60"
                   style={{ borderRadius: "16px" }}
                 >
-                  {isSavingWallet ? t("Menyimpan...", "Saving...") : t("Simpan Dompet", "Save Wallet")}
+                  {isSavingWallet ? t("Menyimpan...", "Saving...") : t("Simpan", "Save")}
                 </button>
               </div>
             </motion.form>
