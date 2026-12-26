@@ -1067,7 +1067,7 @@ export default function SmartBudget({
                 </button>
               </div>
 
-              <div className="flex flex-row overflow-x-auto snap-x snap-mandatory gap-3 no-scrollbar md:flex-col md:overflow-visible">
+              <div className="flex max-md:flex-row max-md:overflow-x-auto max-md:snap-x max-md:snap-mandatory gap-3 no-scrollbar md:flex-col md:overflow-visible">
                 {trackerItems.map((item) => {
                   const IconComp = item.icon;
                   const pct = item.limit > 0 ? (item.spent / item.limit) * 100 : 0;
