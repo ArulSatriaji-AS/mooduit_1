@@ -14,7 +14,7 @@ import {
 import { useThemeLanguage } from '../context/ThemeLanguageContext';
 import { updateTransactionDB, deleteTransactionDB, fetchAllTransactions } from '../utils/api';
 import { getDeviceLocalDate } from '../utils/monthlyCycle';
-import { Wallet, fetchWalletsData, dispatchWalletsUpdated, formatWalletName } from '../utils/wallets';
+import { Wallet, fetchWalletsData, dispatchWalletsUpdated, formatWalletName, isWalletInitTransaction } from '../utils/wallets';
 import { DebtItem, fetchDebtsAPI, loadLocalDebts } from '../utils/debts';
 import { isGuestModeActive, loadGuestDebts } from '../utils/guestStorage';
 import { CategoryIcon, EXPENSE_CATEGORIES, INCOME_CATEGORIES } from './CategoryIcon';
@@ -325,7 +325,7 @@ export default function Transactions({ transactions: propsTransactions, setTrans
   };
 
   const totalPengeluaran = filteredTransactions.filter(t => t && t.jenis === 'pengeluaran').reduce((sum, t) => sum + (Number(String(t.nominal).replace(/\D/g, "")) || 0), 0);
-  const totalPemasukan = filteredTransactions.filter(t => t && t.jenis === 'pemasukan').reduce((sum, t) => sum + (Number(String(t.nominal).replace(/\D/g, "")) || 0), 0);
+  const totalPemasukan = filteredTransactions.filter(t => t && t.jenis === 'pemasukan' && !isWalletInitTransaction(t)).reduce((sum, t) => sum + (Number(String(t.nominal).replace(/\D/g, "")) || 0), 0);
   const totalFormat = (val: number) => new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(val);
 
   const csvEscape = (val: unknown) => {
@@ -626,7 +626,10 @@ export default function Transactions({ transactions: propsTransactions, setTrans
                   />
                 </div>
                 <div className="flex-1 min-w-0 pointer-events-none">
-                  <h4 className="text-sm font-semibold truncate text-[#0A192F] dark:text-white m-0 leading-tight transition-colors">
+                  <p
+                    className="text-xs sm:text-sm font-semibold truncate text-[#0A192F] dark:text-white m-0 leading-tight transition-colors"
+                    style={{ fontSize: '13px' }}
+                  >
                     {(() => {
                       const rawTitle = String(tx.catatan || tx.kategori || '').trim();
                       const walletInitMatch = rawTitle.match(/^(?:Saldo Awal|Tambah Dompet Aktif)\s*:\s*(.+)$/i);
@@ -635,7 +638,7 @@ export default function Transactions({ transactions: propsTransactions, setTrans
                       }
                       return rawTitle;
                     })()}
-                  </h4>
+                  </p>
                   <p className="text-[11px] text-slate-400 dark:text-[#CBD5E1] truncate mt-0.5 mb-0 block font-medium leading-tight">
                     {formatTanggalIndo(tx.tanggal)} • {tx.kategori}
                     {(() => {

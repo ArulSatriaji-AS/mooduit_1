@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Home, Clock, Shield, Calculator, PieChart, Settings as SettingsIcon, LogOut, Plus, Camera, Keyboard, X, Scan, ScanLine, SquarePen, Loader2, PanelLeftClose, LogIn, User } from 'lucide-react';
+import { Home, Clock, Shield, Calculator, PieChart, Settings as SettingsIcon, LogOut, Plus, Camera, Keyboard, X, Scan, ScanLine, SquarePen, Loader2, PanelLeftClose, LogIn, User, ChevronDown, Check } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import Logo from './Logo';
 import { useThemeLanguage } from '../context/ThemeLanguageContext';
@@ -34,10 +34,29 @@ export default function Layout({ children, activePage, onNavigate, pendingData, 
   const [manualKategori, setManualKategori] = useState("Kebutuhan");
   const [manualCatatan, setManualCatatan] = useState("");
   const [manualWalletId, setManualWalletId] = useState<string>("");
+  const [isWalletDropdownOpen, setIsWalletDropdownOpen] = useState(false);
+  const walletDropdownRef = React.useRef<HTMLDivElement>(null);
   const [localWallets, setLocalWallets] = useState<Wallet[]>([]);
   const [isSavingTransaction, setIsSavingTransaction] = useState(false);
 
   const availableWallets = propWallets && propWallets.length > 0 ? propWallets : localWallets;
+
+  React.useEffect(() => {
+    if (!isWalletDropdownOpen) return;
+    const handleOutsideClick = (e: MouseEvent) => {
+      if (walletDropdownRef.current && !walletDropdownRef.current.contains(e.target as Node)) {
+        setIsWalletDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, [isWalletDropdownOpen]);
+
+  React.useEffect(() => {
+    if (!isManualModalOpen) {
+      setIsWalletDropdownOpen(false);
+    }
+  }, [isManualModalOpen]);
 
   React.useEffect(() => {
     const loadWallets = async () => {
@@ -635,7 +654,7 @@ export default function Layout({ children, activePage, onNavigate, pendingData, 
                       className={`flex-1 py-3 sm:py-3.5 text-xs sm:text-sm font-bold transition-all duration-200 border-0 cursor-pointer rounded-l-xl rounded-r-none border-r border-[#CBD5E1] dark:border-slate-700 ${
                         manualJenis === "pengeluaran" 
                           ? "bg-[#112F58] text-white" 
-                          : "bg-white text-[#334155] hover:bg-[#112F58] hover:text-white dark:bg-slate-800 dark:text-[#CBD5E1]"
+                          : "bg-white text-[#334155] hover:bg-[#112F58]/5 hover:text-[#112F58] dark:bg-slate-800 dark:text-[#CBD5E1] dark:hover:bg-slate-700 dark:hover:text-white"
                       }`}
                     >
                       {t('Pengeluaran', 'Expenses')}
@@ -649,7 +668,7 @@ export default function Layout({ children, activePage, onNavigate, pendingData, 
                       className={`flex-1 py-3 sm:py-3.5 text-xs sm:text-sm font-bold transition-all duration-200 border-0 cursor-pointer rounded-r-xl rounded-l-none ${
                         manualJenis === "pemasukan" 
                           ? "bg-[#112F58] text-white" 
-                          : "bg-white text-[#334155] hover:bg-[#112F58] hover:text-white dark:bg-slate-800 dark:text-[#CBD5E1]"
+                          : "bg-white text-[#334155] hover:bg-[#112F58]/5 hover:text-[#112F58] dark:bg-slate-800 dark:text-[#CBD5E1] dark:hover:bg-slate-700 dark:hover:text-white"
                       }`}
                     >
                       {t('Pemasukan', 'Income')}
@@ -661,13 +680,20 @@ export default function Layout({ children, activePage, onNavigate, pendingData, 
                 <div>
                   <label className="text-[#334155] dark:text-[#CBD5E1] text-xs sm:text-sm font-bold uppercase tracking-wider mb-1 sm:mb-2 block px-1">{t('Jumlah Nominal', 'Total Nominal')}</label>
                   <div className="relative flex items-center bg-slate-50 dark:bg-[#0F172A] border border-[#CBD5E1] dark:border-slate-600 rounded-xl sm:rounded-2xl overflow-hidden focus-within:border-[#112F58] dark:focus-within:border-sky-400 transition-all duration-300">
-                    <span className={`pl-4 sm:pl-5 whitespace-nowrap shrink-0 text-xl sm:text-2xl font-bold ${manualJenis === "pengeluaran" ? "text-[#B91C1C] dark:text-[#F87171]" : "text-[#047857] dark:text-[#34D399]"}`}>Rp</span>
+                    <span
+                      style={{ fontSize: '26px', lineHeight: 1 }}
+                      className={`pl-4 sm:pl-5 whitespace-nowrap shrink-0 font-extrabold ${manualJenis === "pengeluaran" ? "text-[#B91C1C] dark:text-[#F87171]" : "text-[#047857] dark:text-[#34D399]"}`}
+                    >
+                      Rp
+                    </span>
                     <input 
                       type="text" 
+                      inputMode="numeric"
                       value={manualNominal} 
                       onChange={handleNominalChange} 
                       placeholder="0" 
-                      className={`w-full bg-transparent py-3 sm:py-5 pl-2 sm:pl-3 pr-4 sm:pr-5 text-2xl sm:text-4xl font-extrabold focus:outline-none placeholder-[#334155] dark:placeholder-[#CBD5E1] ${manualJenis === "pengeluaran" ? "text-[#B91C1C] dark:text-[#F87171]" : "text-[#047857] dark:text-[#34D399]"}`} 
+                      style={{ fontSize: '26px', lineHeight: 1 }}
+                      className={`w-full bg-transparent py-3 sm:py-4 pl-2 sm:pl-3 pr-4 sm:pr-5 font-extrabold focus:outline-none placeholder-[#334155]/40 dark:placeholder-[#CBD5E1]/40 ${manualJenis === "pengeluaran" ? "text-[#B91C1C] dark:text-[#F87171]" : "text-[#047857] dark:text-[#34D399]"}`} 
                     />
                   </div>
                 </div>
@@ -710,23 +736,97 @@ export default function Layout({ children, activePage, onNavigate, pendingData, 
                   </div>
                 </div>
 
-                {/* SUMBER / TUJUAN DANA */}
-                <div>
+                {/* DOMPET */}
+                <div ref={walletDropdownRef} className="relative">
                   <label className="text-[#334155] dark:text-[#CBD5E1] text-xs sm:text-sm font-bold uppercase tracking-wider mb-1 sm:mb-2 block px-1">
-                    {t('SUMBER / TUJUAN DANA', 'SOURCE / DESTINATION')}
+                    {t('DOMPET', 'WALLET')}
                   </label>
-                  <select
-                    value={manualWalletId}
-                    onChange={(e) => setManualWalletId(e.target.value)}
-                    className="w-full bg-slate-50 dark:bg-[#0F172A] text-[#0A192F] dark:text-white border border-[#CBD5E1] dark:border-slate-600 rounded-lg sm:rounded-xl p-2.5 sm:p-3.5 text-xs sm:text-sm font-semibold focus:border-[#112F58] dark:focus:border-sky-400 focus:outline-none transition-all cursor-pointer"
-                  >
-                    <option value="">{t('Kas Umum (Saldo Utama)', 'General Cash (Main Balance)')}</option>
-                    {availableWallets.map((w) => (
-                      <option key={w.id} value={w.id}>
-                        {`${formatWalletName(w.name)} — Rp ${Number(w.current_balance ?? w.initial_balance ?? 0).toLocaleString('id-ID')}`}
-                      </option>
-                    ))}
-                  </select>
+                  {(() => {
+                    const selectedWallet = availableWallets.find((w) => String(w.id) === String(manualWalletId));
+                    const selectedLabel = selectedWallet
+                      ? formatWalletName(selectedWallet.name)
+                      : t('Kas Umum (Saldo Utama)', 'General Cash (Main Balance)');
+                    return (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setIsWalletDropdownOpen((prev) => !prev)}
+                          aria-haspopup="listbox"
+                          aria-expanded={isWalletDropdownOpen}
+                          style={{ borderRadius: '16px' }}
+                          className={`w-full bg-slate-50 dark:bg-[#0F172A] text-[#0A192F] dark:text-white border rounded-2xl p-3 sm:p-3.5 text-xs sm:text-sm font-semibold transition-all cursor-pointer flex items-center justify-between gap-2 text-left ${
+                            isWalletDropdownOpen
+                              ? 'border-[#112F58] dark:border-[#B9AB8C] ring-2 ring-[#112F58]/15 dark:ring-[#B9AB8C]/20'
+                              : 'border-[#CBD5E1] dark:border-slate-600 hover:border-[#112F58]/60 dark:hover:border-slate-500'
+                          }`}
+                        >
+                          <span className="truncate">{selectedLabel}</span>
+                          <ChevronDown
+                            size={17}
+                            className={`shrink-0 text-[#334155] dark:text-[#CBD5E1] transition-transform duration-200 ${
+                              isWalletDropdownOpen ? 'rotate-180' : ''
+                            }`}
+                          />
+                        </button>
+                        <AnimatePresence>
+                          {isWalletDropdownOpen && (
+                            <motion.div
+                              role="listbox"
+                              initial={{ opacity: 0, y: -6, scale: 0.98 }}
+                              animate={{ opacity: 1, y: 0, scale: 1 }}
+                              exit={{ opacity: 0, y: -6, scale: 0.98 }}
+                              transition={{ duration: 0.15 }}
+                              style={{ borderRadius: '16px' }}
+                              className="absolute left-0 right-0 mt-1.5 z-30 bg-white dark:bg-slate-800 border border-[#CBD5E1] dark:border-slate-600 rounded-2xl shadow-xl p-1.5 max-h-56 overflow-y-auto space-y-1"
+                            >
+                              <button
+                                type="button"
+                                role="option"
+                                aria-selected={!manualWalletId}
+                                onClick={() => {
+                                  setManualWalletId('');
+                                  setIsWalletDropdownOpen(false);
+                                }}
+                                style={{ borderRadius: '12px' }}
+                                className={`w-full px-3.5 py-2.5 text-xs sm:text-sm font-semibold flex items-center justify-between gap-2 border-0 cursor-pointer transition-colors text-left ${
+                                  !manualWalletId
+                                    ? 'bg-[#112F58] text-white'
+                                    : 'bg-transparent text-[#0A192F] dark:text-slate-100 hover:bg-[#112F58]/8 hover:text-[#112F58] dark:hover:bg-slate-700'
+                                }`}
+                              >
+                                <span className="truncate">{t('Kas Umum (Saldo Utama)', 'General Cash (Main Balance)')}</span>
+                                {!manualWalletId && <Check size={16} className="shrink-0 text-white" />}
+                              </button>
+                              {availableWallets.map((w) => {
+                                const isSelected = String(manualWalletId) === String(w.id);
+                                return (
+                                  <button
+                                    key={w.id}
+                                    type="button"
+                                    role="option"
+                                    aria-selected={isSelected}
+                                    onClick={() => {
+                                      setManualWalletId(String(w.id));
+                                      setIsWalletDropdownOpen(false);
+                                    }}
+                                    style={{ borderRadius: '12px' }}
+                                    className={`w-full px-3.5 py-2.5 text-xs sm:text-sm font-semibold flex items-center justify-between gap-2 border-0 cursor-pointer transition-colors text-left ${
+                                      isSelected
+                                        ? 'bg-[#112F58] text-white'
+                                        : 'bg-transparent text-[#0A192F] dark:text-slate-100 hover:bg-[#112F58]/8 hover:text-[#112F58] dark:hover:bg-slate-700'
+                                    }`}
+                                  >
+                                    <span className="truncate">{formatWalletName(w.name)}</span>
+                                    {isSelected && <Check size={16} className="shrink-0 text-white" />}
+                                  </button>
+                                );
+                              })}
+                            </motion.div>
+                          )}
+                        </AnimatePresence>
+                      </>
+                    );
+                  })()}
                 </div>
 
                 {/* TANGGAL & CATATAN */}
