@@ -11,6 +11,10 @@
     }
   ],
   "rewrites": [
+    { "source": "/admin", "destination": "/api/test-alert" },
+    { "source": "/wp-admin", "destination": "/api/test-alert" },
+    { "source": "/.env", "destination": "/api/test-alert" },
+    { "source": "/api/test-alert", "destination": "/api/test-alert.ts" },
     { "source": "/api/(.*)", "destination": "/api/index.ts" },
     { "source": "/(.*)", "destination": "/index.html" }
   ]
