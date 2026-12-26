@@ -474,11 +474,224 @@ const PORT = 3000;
 
 app.use(express.json({ limit: '12mb' }));
 
+const SESSION_SECRET =
+  (process.env.SESSION_SECRET || "").trim() || crypto.randomBytes(32).toString("hex");
+const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+
+function createSessionToken(user: { id: any; email: string }): string {
+  const now = Date.now();
+  const payload = {
+    sub: String(user.id || ""),
+    email: String(user.email || "").trim().toLowerCase(),
+    iat: now,
+    exp: now + SESSION_TTL_MS,
+  };
+  const encodedPayload = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+  const signature = crypto
+    .createHmac("sha256", SESSION_SECRET)
+    .update(encodedPayload)
+    .digest("base64url");
+  return `${encodedPayload}.${signature}`;
+}
+
+function verifySessionToken(token: string | null | undefined): { id: string; email: string } | null {
+  if (!token || typeof token !== "string") return null;
+  const parts = token.trim().split(".");
+  if (parts.length !== 2) return null;
+  const [encodedPayload, providedSig] = parts;
+  if (!encodedPayload || !providedSig) return null;
+
+  const expectedSig = crypto
+    .createHmac("sha256", SESSION_SECRET)
+    .update(encodedPayload)
+    .digest("base64url");
+
+  const a = Buffer.from(providedSig, "utf8");
+  const b = Buffer.from(expectedSig, "utf8");
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+
+  try {
+    const payload = JSON.parse(Buffer.from(encodedPayload, "base64url").toString("utf8"));
+    if (!payload || typeof payload.email !== "string" || !payload.email.trim()) return null;
+    if (typeof payload.exp !== "number" || Date.now() > payload.exp) return null;
+    return { id: String(payload.sub || ""), email: payload.email.trim().toLowerCase() };
+  } catch {
+    return null;
+  }
+}
+
+function parseCookies(cookieHeader: string | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!cookieHeader) return out;
+  for (const part of cookieHeader.split(";")) {
+    const eqIdx = part.indexOf("=");
+    if (eqIdx <= 0) continue;
+    const key = part.slice(0, eqIdx).trim();
+    const val = part.slice(eqIdx + 1).trim();
+    if (key) out[key] = decodeURIComponent(val);
+  }
+  return out;
+}
+
+function extractSessionToken(req: any): string | null {
+  const authHeader = String(req?.headers?.authorization || "").trim();
+  if (/^Bearer\s+/i.test(authHeader)) {
+    const bearer = authHeader.replace(/^Bearer\s+/i, "").trim();
+    if (bearer) return bearer;
+  }
+  const cookies = parseCookies(req?.headers?.cookie);
+  if (cookies.sessionToken) return cookies.sessionToken;
+  return null;
+}
+
+function isSecureRequest(req: any): boolean {
+  const proto = String(req?.headers?.["x-forwarded-proto"] || "").split(",")[0].trim().toLowerCase();
+  return Boolean(req?.secure || proto === "https" || process.env.VERCEL === "1");
+}
+
+function setSessionCookie(req: any, res: any, token: string): void {
+  const attrs = isSecureRequest(req)
+    ? "Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=86400"
+    : "Path=/; HttpOnly; SameSite=Lax; Max-Age=86400";
+  res.setHeader("Set-Cookie", `sessionToken=${encodeURIComponent(token)}; ${attrs}`);
+}
+
+function clearSessionCookie(req: any, res: any): void {
+  const attrs = isSecureRequest(req)
+    ? "Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0"
+    : "Path=/; HttpOnly; SameSite=Lax; Max-Age=0";
+  res.setHeader("Set-Cookie", `sessionToken=; ${attrs}`);
+}
+
+function getClientIp(req: any): string {
+  const forwarded = req?.headers?.["x-forwarded-for"];
+  const raw = Array.isArray(forwarded) ? forwarded[0] : forwarded;
+  if (typeof raw === "string" && raw.trim()) {
+    return raw.split(",")[0].trim().slice(0, 80);
+  }
+  return String(req?.socket?.remoteAddress || req?.ip || "unknown").slice(0, 80);
+}
+
+const rateLimitBuckets = new Map<string, number[]>();
+
+function checkRateLimit(
+  key: string,
+  maxRequests: number,
+  windowMs: number,
+): { allowed: boolean; retryAfterSeconds: number } {
+  const now = Date.now();
+  const cutoff = now - windowMs;
+  const timestamps = (rateLimitBuckets.get(key) || []).filter((ts) => ts > cutoff);
+
+  if (timestamps.length >= maxRequests) {
+    const oldest = timestamps[0];
+    const retryAfterSeconds = Math.max(1, Math.ceil((oldest + windowMs - now) / 1000));
+    rateLimitBuckets.set(key, timestamps);
+    return { allowed: false, retryAfterSeconds };
+  }
+
+  timestamps.push(now);
+  rateLimitBuckets.set(key, timestamps);
+
+  if (rateLimitBuckets.size > 1000) {
+    for (const [entryKey, list] of rateLimitBuckets.entries()) {
+      const active = list.filter((ts) => ts > cutoff);
+      if (active.length === 0) {
+        rateLimitBuckets.delete(entryKey);
+      } else {
+        rateLimitBuckets.set(entryKey, active);
+      }
+    }
+  }
+
+  return { allowed: true, retryAfterSeconds: 0 };
+}
+
+function isAllowedCorsOrigin(req: any, origin: string): boolean {
+  if (!origin) return false;
+  try {
+    const parsedOrigin = new URL(origin);
+    const reqHost = String(req?.headers?.["x-forwarded-host"] || req?.headers?.host || "")
+      .split(",")[0]
+      .trim()
+      .toLowerCase();
+    if (reqHost && parsedOrigin.host.toLowerCase() === reqHost) {
+      return true;
+    }
+    const configuredAppUrl = String(process.env.APP_URL || process.env.VITE_APP_URL || "").trim();
+    if (configuredAppUrl) {
+      const parsedAppUrl = new URL(configuredAppUrl);
+      if (parsedOrigin.origin === parsedAppUrl.origin) return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+const PUBLIC_API_PATHS = new Set([
+  "/api/ping",
+  "/api/register",
+  "/api/login",
+  "/api/logout",
+  "/api/demo-login",
+  "/api/google-login",
+  "/api/auth/google/callback",
+  "/api/forgot-password",
+  "/api/reset-password",
+  "/api/feedback",
+  "/api/cron/monthly-report",
+  "/api/cron/birthday-email",
+  "/api/send-report",
+  "/api/send-birthday-email",
+]);
+
+const AUTH_RATE_LIMITED_PATHS = new Set([
+  "/api/register",
+  "/api/login",
+  "/api/demo-login",
+  "/api/google-login",
+  "/api/forgot-password",
+  "/api/reset-password",
+]);
+
+const AI_PROTECTED_PATHS = new Set([
+  "/api/gemini",
+  "/api/chat",
+  "/api/scan-receipt",
+  "/api/ai/budget-simulation",
+  "/api/ai/analysis-insights",
+  "/api/ai/execute-bulk-action",
+  "/api/ai/execute-approved-action",
+  "/api/ai/restore-snapshot",
+  "/api/streak/motivation",
+  "/api/ambient/advice",
+  "/api/birthday/message",
+]);
+
+function isMutationMethod(method: string): boolean {
+  const m = String(method || "").toUpperCase();
+  return m === "POST" || m === "PUT" || m === "PATCH" || m === "DELETE";
+}
+
+function escapeHtmlServer(value: unknown): string {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 app.use((req: any, res: any, next: any) => {
-  const origin = req.headers.origin || "*";
-  res.setHeader("Access-Control-Allow-Origin", origin);
-  res.setHeader("Access-Control-Allow-Credentials", "true");
-  res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  const origin = typeof req.headers.origin === "string" ? req.headers.origin.trim() : "";
+  if (origin && isAllowedCorsOrigin(req, origin)) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Vary", "Origin");
+    res.setHeader("Access-Control-Allow-Credentials", "true");
+  }
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, user-email");
   if (req.method === "OPTIONS") {
     return res.sendStatus(200);
@@ -486,8 +699,94 @@ app.use((req: any, res: any, next: any) => {
   next();
 });
 
+app.use((req: any, res: any, next: any) => {
+  if (!req.path.startsWith("/api/") || req.path === "/api/ping") {
+    return next();
+  }
+
+  const clientIp = getClientIp(req);
+
+  if (AUTH_RATE_LIMITED_PATHS.has(req.path)) {
+    const rl = checkRateLimit(`auth:${clientIp}`, 15, 60_000);
+    if (!rl.allowed) {
+      res.setHeader("Retry-After", String(rl.retryAfterSeconds));
+      return res.status(429).json({
+        error: "Terlalu banyak percobaan autentikasi. Silakan tunggu sebentar sebelum mencoba lagi.",
+        retryAfterSeconds: rl.retryAfterSeconds,
+      });
+    }
+    return next();
+  }
+
+  if (req.path === "/api/feedback") {
+    const rl = checkRateLimit(`feedback:${clientIp}`, 10, 60_000);
+    if (!rl.allowed) {
+      res.setHeader("Retry-After", String(rl.retryAfterSeconds));
+      return res.status(429).json({
+        error: "Terlalu banyak permintaan. Silakan coba lagi sebentar lagi.",
+        retryAfterSeconds: rl.retryAfterSeconds,
+      });
+    }
+    return next();
+  }
+
+  if (PUBLIC_API_PATHS.has(req.path)) {
+    return next();
+  }
+
+  // Enforce server-side session token verification on all protected AI & DB routes
+  const token = extractSessionToken(req);
+  const authUser = verifySessionToken(token);
+  if (!authUser) {
+    return res.status(401).json({
+      error: "Sesi autentikasi tidak valid atau telah berakhir. Silakan login kembali.",
+    });
+  }
+  req.authUser = authUser;
+
+  // Enforce account ownership when client specifies email/user_email
+  const requestedEmails = [
+    req.query?.user_email,
+    req.query?.email,
+    req.body?.user_email,
+    req.body?.email,
+    req.headers?.["user-email"],
+  ]
+    .filter((v) => typeof v === "string" && v.trim() !== "")
+    .map((v) => String(v).trim().toLowerCase());
+
+  if (requestedEmails.some((em) => em !== authUser.email)) {
+    return res.status(403).json({
+      error: "Akses ditolak: identitas akun tidak sesuai dengan sesi aktif.",
+    });
+  }
+
+  const rateKeyId = `${authUser.email}|${clientIp}`;
+  if (AI_PROTECTED_PATHS.has(req.path)) {
+    const rl = checkRateLimit(`ai:${rateKeyId}`, 20, 60_000);
+    if (!rl.allowed) {
+      res.setHeader("Retry-After", String(rl.retryAfterSeconds));
+      return res.status(429).json({
+        error: "Terlalu banyak permintaan ke layanan AI. Silakan coba lagi sebentar lagi.",
+        retryAfterSeconds: rl.retryAfterSeconds,
+      });
+    }
+  } else if (isMutationMethod(req.method)) {
+    const rl = checkRateLimit(`db_write:${rateKeyId}`, 60, 60_000);
+    if (!rl.allowed) {
+      res.setHeader("Retry-After", String(rl.retryAfterSeconds));
+      return res.status(429).json({
+        error: "Terlalu banyak permintaan perubahan data. Silakan tunggu sebentar.",
+        retryAfterSeconds: rl.retryAfterSeconds,
+      });
+    }
+  }
+
+  return next();
+});
+
 app.use(async (req: any, res: any, next: any) => {
-  if (req.path === "/api/ping" || req.path === "/api/gemini") {
+  if (req.path === "/api/ping" || req.path === "/api/gemini" || req.path === "/api/logout") {
     return next();
   }
   if (!req.path.startsWith("/api/")) {
@@ -505,6 +804,11 @@ app.use(async (req: any, res: any, next: any) => {
 });
 
 app.get('/api/ping', (req, res) => { res.status(200).send('PONG! Backend MOODUIT Menyala!'); });
+
+app.post('/api/logout', (req, res) => {
+  clearSessionCookie(req, res);
+  return res.status(200).json({ success: true });
+});
 
 // Synchronous Routes Definition - Crucial for Vercel Serverless Function Mapping
 
@@ -2274,6 +2578,8 @@ app.post("/api/register", async (req, res) => {
           sql: "UPDATE users SET password = ?, name = ?, dob = ?, authProvider = 'hybrid' WHERE LOWER(email) = LOWER(?)",
           args: [password, updatedName, updatedDob, cleanEmail]
         });
+        const linkedToken = createSessionToken({ id: existingUser.id, email: String(existingUser.email || cleanEmail) });
+        setSessionCookie(req, res, linkedToken);
         return res.status(200).json({
           id: existingUser.id,
           name: updatedName,
@@ -2281,6 +2587,7 @@ app.post("/api/register", async (req, res) => {
           picture: existingUser.picture,
           dob: updatedDob,
           authProvider: 'hybrid',
+          sessionToken: linkedToken,
           message: "Akun Google Anda berhasil dihubungkan dengan kata sandi!"
         });
       }
@@ -2294,8 +2601,8 @@ app.post("/api/register", async (req, res) => {
       args: [id, name, cleanEmail, password, userDob]
     });
 
-    const sessionToken = `session_${id}_${Date.now()}`;
-    res.setHeader('Set-Cookie', `sessionToken=${sessionToken}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400`);
+    const sessionToken = createSessionToken({ id, email: cleanEmail });
+    setSessionCookie(req, res, sessionToken);
 
     res.status(201).json({
       id,
@@ -2341,8 +2648,8 @@ app.post("/api/login", async (req, res) => {
       return res.status(401).json({ error: "Kata sandi salah!" });
     }
 
-    const sessionToken = `session_${user.id}_${Date.now()}`;
-    res.setHeader('Set-Cookie', `sessionToken=${sessionToken}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400`);
+    const sessionToken = createSessionToken({ id: user.id, email: String(user.email || cleanEmail) });
+    setSessionCookie(req, res, sessionToken);
 
     res.json({
       id: user.id,
@@ -2503,8 +2810,8 @@ app.post("/api/demo-login", async (req, res) => {
       })
     ).rows[0];
 
-    const sessionToken = `session_demo_${Date.now()}`;
-    res.setHeader("Set-Cookie", `sessionToken=${sessionToken}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400`);
+    const sessionToken = createSessionToken({ id: String(userRow?.id || demoId), email: demoEmail });
+    setSessionCookie(req, res, sessionToken);
 
     return res.json({
       id: String(userRow?.id || demoId),
@@ -2664,12 +2971,12 @@ app.get('/api/auth/google/callback', async (req, res) => {
         }
       }
 
-      // Generate a session token
-      const sessionToken = crypto.randomBytes(32).toString("hex");
-      res.setHeader('Set-Cookie', `sessionToken=${sessionToken}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400`);
+      // Generate a signed session token
+      const sessionToken = createSessionToken({ id: dbUser.id, email: cleanEmail });
+      setSessionCookie(req, res, sessionToken);
 
       // Redirect to dashboard carrying the unified linked profile info
-      const redirectUrl = `/dashboard?token=${sessionToken}&email=${encodeURIComponent(cleanEmail)}&oauth_email=${encodeURIComponent(cleanEmail)}&oauth_name=${encodeURIComponent(dbUser.name || name)}&oauth_picture=${encodeURIComponent(dbUser.picture || picture)}&id=${encodeURIComponent(dbUser.id)}`;
+      const redirectUrl = `/dashboard?token=${encodeURIComponent(sessionToken)}&email=${encodeURIComponent(cleanEmail)}&oauth_email=${encodeURIComponent(cleanEmail)}&oauth_name=${encodeURIComponent(dbUser.name || name)}&oauth_picture=${encodeURIComponent(dbUser.picture || picture)}&id=${encodeURIComponent(dbUser.id)}`;
       return res.redirect(302, redirectUrl);
     }
 
@@ -2680,14 +2987,13 @@ app.get('/api/auth/google/callback', async (req, res) => {
       <!DOCTYPE html>
       <html>
         <head>
-          <title>Auth Error (X-Ray)</title>
+          <title>Auth Error</title>
         </head>
         <body style="background-color: #0f172a; color: #f8fafc; font-family: monospace; padding: 40px; line-height: 1.6;">
           <div style="max-width: 800px; margin: 0 auto; background: #1e293b; padding: 30px; border-radius: 12px; border: 1px solid #ef4444; box-shadow: 0 10px 25px rgba(0,0,0,0.5);">
-            <h1 style="color: #ef4444; margin-top: 0;">TERJADI KESALAHAN BACKEND (X-RAY)</h1>
-            <p>Backend gagal memproses login Google Anda. Detail Error:</p>
-            <pre style="color: #f87171; background: #0f172a; padding: 16px; border-radius: 8px; white-space: pre-wrap; word-break: break-all;">${error?.message || String(error)}</pre>
-            <pre style="color: #94a3b8; background: #0f172a; padding: 16px; border-radius: 8px; font-size: 12px; white-space: pre-wrap; word-break: break-all;">${error?.stack || 'No stack trace available'}</pre>
+            <h1 style="color: #ef4444; margin-top: 0;">TERJADI KESALAHAN AUTENTIKASI</h1>
+            <p>Backend gagal memproses login Google Anda. Detail:</p>
+            <pre style="color: #f87171; background: #0f172a; padding: 16px; border-radius: 8px; white-space: pre-wrap; word-break: break-all;">${escapeHtmlServer(error?.message || "Kesalahan server")}</pre>
           </div>
         </body>
       </html>
@@ -2759,8 +3065,8 @@ app.post("/api/google-login", async (req, res) => {
       }
     }
 
-    const sessionToken = `session_${user.id}_${Date.now()}`;
-    res.setHeader('Set-Cookie', `sessionToken=${sessionToken}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400`);
+    const sessionToken = createSessionToken({ id: user.id, email: String(user.email || cleanEmail) });
+    setSessionCookie(req, res, sessionToken);
 
     res.json({ id: user.id, name: user.name, email: user.email, picture: user.picture, authProvider: user.authProvider, sessionToken });
   } catch (err: any) {

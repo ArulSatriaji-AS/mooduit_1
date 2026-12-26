@@ -21,6 +21,7 @@ import {
   safeFetchJson,
 } from "../utils/api";
 import { callGeminiHybrid } from "../utils/geminiClient";
+import { renderSafeMarkdown } from "../utils/safeMarkdown";
 import { getDeviceLocalDate } from "../utils/monthlyCycle";
 import {
   createWalletAPI,
@@ -198,7 +199,7 @@ interface AnimatedMessageTextProps {
   text: string;
   isAi: boolean;
   animate?: boolean;
-  renderMarkdown: (text: string, isAi?: boolean) => { __html: string };
+  renderMarkdown: (text: string, isAi?: boolean) => React.ReactNode;
   onTick?: () => void;
   onComplete?: () => void;
 }
@@ -257,8 +258,9 @@ const AnimatedMessageText: React.FC<AnimatedMessageTextProps> = ({
           ? "text-sm leading-relaxed text-[#0F172A] dark:text-slate-100 space-y-1.5 mb-0 break-words overflow-visible h-auto max-h-none"
           : "text-sm leading-relaxed text-white space-y-1.5 mb-0 break-words overflow-visible h-auto max-h-none"
       }
-      dangerouslySetInnerHTML={renderMarkdown(displayedText || (animate ? " " : text), isAi)}
-    />
+    >
+      {renderMarkdown(displayedText || (animate ? " " : text), isAi)}
+    </div>
   );
 };
 
@@ -799,52 +801,7 @@ export const FloatingAiAdvisor: React.FC<FloatingAiAdvisorProps> = ({
     window.speechSynthesis.speak(utterance);
   };
 
-  const renderMarkdown = (text: string, isAi = true) => {
-    if (!text) return { __html: "" };
-    const escaped = text
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;");
-
-    const strongClass = isAi
-      ? "font-semibold text-[#112F58] dark:text-white"
-      : "font-semibold text-white";
-
-    const formatInline = (lineContent: string) =>
-      lineContent
-        .replace(/\bRp\.?\s*\d[\d.,]*/gi, '<span class="tabular-nums font-semibold">$&</span>')
-        .replace(/\*\*(.*?)\*\*/g, `<strong class="${strongClass}">$1</strong>`)
-        .replace(/\*(.*?)\*/g, "<em>$1</em>");
-
-    const lines = escaped.split(/\r?\n/);
-    const htmlParts: string[] = [];
-    let bulletBuffer: string[] = [];
-
-    const flushBullets = () => {
-      if (bulletBuffer.length > 0) {
-        htmlParts.push(`<ul class="list-disc pl-4 space-y-1 mb-0">${bulletBuffer.join("")}</ul>`);
-        bulletBuffer = [];
-      }
-    };
-
-    for (const rawLine of lines) {
-      const trimmed = rawLine.trim();
-      if (!trimmed) {
-        flushBullets();
-        continue;
-      }
-      const bulletMatch = rawLine.match(/^\s*(?:[-*•])\s+(.+)$/);
-      if (bulletMatch) {
-        bulletBuffer.push(`<li>${formatInline(bulletMatch[1])}</li>`);
-      } else {
-        flushBullets();
-        htmlParts.push(`<p class="mb-0">${formatInline(trimmed)}</p>`);
-      }
-    }
-    flushBullets();
-
-    return { __html: htmlParts.join("") };
-  };
+  const renderMarkdown = (text: string, isAi = true) => renderSafeMarkdown(text, isAi);
 
   const syncAfterAiMutation = React.useCallback(async () => {
     if (onRefreshTransactions) {

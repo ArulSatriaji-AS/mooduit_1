@@ -60,6 +60,7 @@ import {
   SavedAccount,
   upsertSavedAccount,
 } from './utils/savedAccounts';
+import { clearInMemorySessionToken, setInMemorySessionToken } from './utils/authFetch';
 
 type Page = 'landing' | 'auth' | 'dashboard' | 'scanner' | 'history' | 'wishlist' | 'settings' | 'smart-budget' | 'analisa' | 'callback';
 
@@ -649,6 +650,9 @@ export default function App() {
   }, []);
 
   const handleAuth = (userData: any) => {
+    if (userData?.sessionToken) {
+      setInMemorySessionToken(userData.sessionToken);
+    }
     const wasGuest = isGuestMode || isGuestModeActive();
     const userEmail = userData.email;
     const savedLocalAvatar = userEmail ? localStorage.getItem(`avatar_${userEmail}`) : null;
@@ -836,6 +840,10 @@ export default function App() {
     if (currentUserEmail && currentUserAvatar) {
       savedAvatars[`avatar_${currentUserEmail}`] = currentUserAvatar;
     }
+
+    // Hapus sesi di server & memori client
+    clearInMemorySessionToken();
+    fetch('/api/logout', { method: 'POST', credentials: 'include' }).catch(() => {});
 
     // Hapus sesi secara eksplisit
     localStorage.removeItem('mooduit_user');

@@ -1,3 +1,5 @@
+import { authFetch } from './authFetch';
+
 export async function fetchUserStreak(user_email?: string): Promise<{
   current_streak: number;
   streakCount: number;
@@ -11,7 +13,7 @@ export async function fetchUserStreak(user_email?: string): Promise<{
   try {
     if (!user_email) return { current_streak: 0, streakCount: 0, last_active_date: '', lost_streak: 0, restore_count: 0, last_restore_month: '', streakActive: false, streakIncreasedToday: false };
     const todayLocal = new Date().toLocaleDateString('en-CA');
-    const response = await fetch(`/api/users/streak?email=${encodeURIComponent(user_email)}&clientLocalDate=${todayLocal}`, { credentials: 'include' });
+    const response = await authFetch(`/api/users/streak?email=${encodeURIComponent(user_email)}&clientLocalDate=${todayLocal}`, { credentials: 'include' });
     if (!response.ok) {
       return { current_streak: 0, streakCount: 0, last_active_date: '', lost_streak: 0, restore_count: 0, last_restore_month: '', streakActive: false, streakIncreasedToday: false };
     }
@@ -35,7 +37,7 @@ export async function restoreStreak(user_email: string): Promise<{ success: bool
   try {
     if (!user_email) return { success: false, error: "Email is required" };
     const todayLocal = new Date().toLocaleDateString('en-CA');
-    const response = await fetch('/api/streak/restore', {
+    const response = await authFetch('/api/streak/restore', {
       method: 'POST',
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
@@ -117,7 +119,7 @@ export async function safeFetchJson<T = any>(
   init?: RequestInit
 ): Promise<SafeFetchResult<T>> {
   try {
-    const res = await fetch(input, init);
+    const res = await authFetch(input, init);
     const rawText = await res.text();
     let parsed: any = null;
     if (rawText) {
@@ -266,7 +268,7 @@ export async function deleteTransactionDB(id: string | number, user_email?: stri
 export async function fetchBudgetPlan(user_email?: string): Promise<any | null> {
   try {
     if (!user_email) return null;
-    const response = await fetch(`/api/budgets?user_email=${encodeURIComponent(user_email)}`, { credentials: 'include' });
+    const response = await authFetch(`/api/budgets?user_email=${encodeURIComponent(user_email)}`, { credentials: 'include' });
     if (!response.ok) throw new Error('Failed to fetch budget');
     const budget = await response.json();
     if (!budget) return null;
@@ -318,7 +320,7 @@ export async function saveBudgetPlanDB(
       savings_pct: savingsPct,
       active_mode: activeMode,
     };
-    const response = await fetch('/api/budgets', {
+    const response = await authFetch('/api/budgets', {
       method: 'POST',
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
@@ -363,7 +365,7 @@ export async function saveBudgetPlanDB(
 export async function fetchGoals(user_email: string): Promise<any[]> {
   try {
     if (!user_email) return [];
-    const response = await fetch(`/api/goals?user_email=${encodeURIComponent(user_email)}`, { credentials: 'include' });
+    const response = await authFetch(`/api/goals?user_email=${encodeURIComponent(user_email)}`, { credentials: 'include' });
     if (!response.ok) throw new Error('Failed to fetch goals');
     const goals = await response.json();
     return goals.map((item: any) => ({
@@ -383,7 +385,7 @@ export async function fetchGoals(user_email: string): Promise<any[]> {
 export async function syncGoals(user_email: string, wishlist: any[]): Promise<boolean> {
   try {
     if (!user_email) return false;
-    const response = await fetch('/api/goals/sync', {
+    const response = await authFetch('/api/goals/sync', {
       method: 'POST',
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
@@ -404,7 +406,7 @@ export async function updateGoal(user_email: string, goal: any): Promise<boolean
     if (!user_email || !goal?.id) return false;
     const name = String(goal.name || goal.nama || "").trim();
     const price = Number(String(goal.price ?? goal.harga ?? "0").replace(/\D/g, ""));
-    const response = await fetch(`/api/goals/${encodeURIComponent(String(goal.id))}`, {
+    const response = await authFetch(`/api/goals/${encodeURIComponent(String(goal.id))}`, {
       method: "PUT",
       credentials: "include",
       headers: { "Content-Type": "application/json" },
@@ -423,7 +425,7 @@ export async function updateGoal(user_email: string, goal: any): Promise<boolean
 export async function deleteGoal(user_email: string, goalId: string): Promise<boolean> {
   try {
     if (!user_email || !goalId) return false;
-    const response = await fetch(`/api/goals/${encodeURIComponent(goalId)}`, {
+    const response = await authFetch(`/api/goals/${encodeURIComponent(goalId)}`, {
       method: "DELETE",
       credentials: "include",
       headers: { "Content-Type": "application/json" },
@@ -442,7 +444,7 @@ export async function deleteGoal(user_email: string, goalId: string): Promise<bo
 export async function fetchBudgetPlanCustom(user_email: string): Promise<any | null> {
   try {
     if (!user_email) return null;
-    const response = await fetch(`/api/budget-plans?user_email=${encodeURIComponent(user_email)}`, { credentials: 'include' });
+    const response = await authFetch(`/api/budget-plans?user_email=${encodeURIComponent(user_email)}`, { credentials: 'include' });
     if (!response.ok) throw new Error('Failed to fetch custom budget plan');
     return await response.json();
   } catch (err) {
@@ -457,7 +459,7 @@ export async function saveBudgetPlanCustom(user_email: string, data: any): Promi
     if (!user_email) return false;
     const cleanIncome = data.income ? String(data.income).replace(/\D/g, "") : "";
     const cleanExpenses = data.expenses ? String(data.expenses).replace(/\D/g, "") : "";
-    const response = await fetch('/api/budget-plans', {
+    const response = await authFetch('/api/budget-plans', {
       method: 'POST',
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
@@ -490,7 +492,7 @@ export async function requestAiBudgetSimulation(payload: {
   targetPrice?: number;
   language: 'id' | 'en';
 }) {
-  const response = await fetch('/api/ai/budget-simulation', {
+  const response = await authFetch('/api/ai/budget-simulation', {
     method: 'POST',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
@@ -505,7 +507,7 @@ export async function requestAiAnalysisInsights(payload: {
   summary: Record<string, any>;
   language: 'id' | 'en';
 }) {
-  const response = await fetch('/api/ai/analysis-insights', {
+  const response = await authFetch('/api/ai/analysis-insights', {
     method: 'POST',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
@@ -519,7 +521,7 @@ export async function requestAiAnalysisInsights(payload: {
 export async function fetchAiStreakMotivation(details?: { type?: string; amount?: number; category?: string; language?: string }): Promise<string> {
   try {
     const tempGeminiKey = localStorage.getItem("tempGeminiApiKey") || "";
-    const response = await fetch('/api/streak/motivation', {
+    const response = await authFetch('/api/streak/motivation', {
       method: 'POST',
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
@@ -544,7 +546,7 @@ export async function fetchAiStreakMotivation(details?: { type?: string; amount?
 export async function fetchAmbientAiAdvice(totalSaldo: number, language: string = 'id'): Promise<string> {
   try {
     const tempGeminiKey = localStorage.getItem("tempGeminiApiKey") || "";
-    const response = await fetch('/api/ambient/advice', {
+    const response = await authFetch('/api/ambient/advice', {
       method: 'POST',
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
