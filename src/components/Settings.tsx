@@ -1137,24 +1137,27 @@ export default function Settings({ onLogout, isLoggedIn = true, onRequestAuth, o
                 </div>
 
                 {isLoggedIn ? (
-                  <div className="grid grid-cols-2 gap-3 w-full">
+                  <div className="flex flex-col gap-3 w-full">
+                    <button
+                      type="button"
+                      onClick={handleLogout}
+                      style={{ borderRadius: '9999px' }}
+                      className="w-full mooduit-logout-btn text-sm sm:text-base"
+                    >
+                      <LogOut size={18} strokeWidth={2.2} className="w-[18px] h-[18px] shrink-0" />
+                      <span>{t("Keluar Akun", "Logout")}</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => {
                         setSavedAccounts(loadSavedAccounts());
                         setActiveView('switch-account');
                       }}
-                      className="w-full py-3 px-4 rounded-2xl bg-white dark:bg-slate-800 border border-[#CBD5E1] dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 text-[#112F58] dark:text-slate-100 font-bold text-sm sm:text-base inline-flex items-center justify-center gap-2 cursor-pointer transition-colors shadow-sm"
+                      style={{ borderRadius: '9999px', padding: '1rem' }}
+                      className="w-full rounded-full bg-white dark:bg-slate-800 border-2 border-[#CBD5E1] dark:border-slate-600 hover:bg-slate-100 hover:border-[#112F58]/40 dark:hover:bg-slate-700 dark:hover:border-slate-500 text-[#112F58] dark:text-slate-100 font-bold text-sm sm:text-base inline-flex items-center justify-center gap-2 cursor-pointer transition-all shadow-sm active:scale-[0.98]"
                     >
-                      <ArrowLeftRight size={18} />
+                      <ArrowLeftRight size={18} strokeWidth={2.2} className="w-[18px] h-[18px] shrink-0" />
                       <span>{t("Beralih Akun", "Switch Account")}</span>
-                    </button>
-                    <button 
-                      onClick={handleLogout}
-                      className="w-full mooduit-logout-btn text-sm sm:text-base"
-                    >
-                      <LogOut size={18} />
-                      {t("Keluar Akun", "Logout")}
                     </button>
                   </div>
                 ) : (
