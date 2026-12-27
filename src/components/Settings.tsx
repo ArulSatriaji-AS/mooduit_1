@@ -1164,6 +1164,7 @@ export default function Settings({ onLogout, isLoggedIn = true, onRequestAuth, o
                   <button
                     type="button"
                     onClick={() => onRequestAuth?.()}
+                    style={{ borderRadius: '18px' }}
                     className="w-full py-3 rounded-2xl bg-[#112F58] hover:bg-[#0c2240] text-white font-bold text-sm sm:text-base border-0 cursor-pointer shadow-sm"
                   >
                     {t("Masuk Akun untuk Sinkronisasi Cloud & AI", "Sign In for Cloud Sync & AI")}

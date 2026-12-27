@@ -198,23 +198,51 @@ export function useAutoNotifications({
         }
       }
 
-      // 2. Daily 14:00 anti-spam transaction reminder (hours >= 14, deduped via notif_sent_YYYY-MM-DD)
+      // 2. Daily 14:00 anti-spam transaction reminder (00:00:00 today through current time >= 14:00)
       if (!isTransactionsLoading && enabled && dailyEnabled && hour >= 14) {
         const sentKey = `notif_sent_${today}`;
-        if (!localStorage.getItem(sentKey)) {
+        const alreadySentToday =
+          localStorage.getItem('reminderSentDate') === today ||
+          Boolean(localStorage.getItem(sentKey));
+
+        if (!alreadySentToday) {
+          const startOfTodayMs = new Date(
+            now.getFullYear(),
+            now.getMonth(),
+            now.getDate(),
+            0,
+            0,
+            0,
+            0,
+          ).getTime();
+          const nowMs = now.getTime();
+
           const hasTxToday = transactions.some((tx) => {
-            const rawDate = String(tx?.tanggal || tx?.date || tx?.created_at || '');
-            return rawDate.slice(0, 10) === today;
+            const candidates = [tx?.tanggal, tx?.date, tx?.created_at, tx?.recorded_at];
+            return candidates.some((raw) => {
+              if (!raw) return false;
+              const str = String(raw).trim();
+              if (/^\d{4}-\d{2}-\d{2}$/.test(str)) {
+                return str === today;
+              }
+              const parsedMs = new Date(str).getTime();
+              if (Number.isFinite(parsedMs)) {
+                return parsedMs >= startOfTodayMs && parsedMs <= nowMs;
+              }
+              return str.slice(0, 10) === today;
+            });
           });
 
           if (hasTxToday) {
             try {
+              localStorage.setItem('reminderSentDate', today);
               localStorage.setItem(sentKey, 'skipped_has_tx');
             } catch {
               // ignore
             }
           } else {
             try {
+              localStorage.setItem('reminderSentDate', today);
               localStorage.setItem(sentKey, 'sent');
             } catch {
               // ignore
@@ -239,11 +267,16 @@ export function useAutoNotifications({
       }
     };
 
-    // Also schedule exact trigger right at next local midnight (00:00:01)
+    // Also schedule exact trigger right at next local midnight (00:00:01) and today's 14:00:00
     const now = new Date();
     const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 1);
     const msUntilMidnight = Math.max(1000, nextMidnight.getTime() - now.getTime());
     const midnightTimer = window.setTimeout(evaluateSchedules, msUntilMidnight);
+
+    const todayReminderTime = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 14, 0, 0, 0);
+    const msUntilReminder = todayReminderTime.getTime() - now.getTime();
+    const reminderTimer =
+      msUntilReminder > 0 ? window.setTimeout(evaluateSchedules, msUntilReminder) : null;
 
     const onPrefsOrDob = () => evaluateSchedules();
     document.addEventListener('visibilitychange', onVisibilityChange);
@@ -253,6 +286,7 @@ export function useAutoNotifications({
     return () => {
       window.clearInterval(intervalId);
       window.clearTimeout(midnightTimer);
+      if (reminderTimer !== null) window.clearTimeout(reminderTimer);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('autoNotifPrefsUpdated', onPrefsOrDob);
       window.removeEventListener('profileUpdated', onPrefsOrDob);

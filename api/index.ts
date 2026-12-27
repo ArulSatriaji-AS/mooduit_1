@@ -3,6 +3,19 @@ import express from "express";
 import path from "path";
 import { GoogleGenAI } from "@google/genai";
 import geminiHandler from "./gemini.js";
+import {
+  handleAuthRequest,
+  migrateUsersTableToEmailPK,
+  normalizeEmail,
+  hashPassword,
+  mergeAuthProviders,
+  legacyAuthProviderFromProviders,
+  upsertGoogleUser,
+  loginWithEmailPassword,
+  registerOrLinkWithPassword,
+  setPasswordForUser,
+  serializeUser,
+} from "./auth.js";
 import dotenv from "dotenv";
 import fs from "fs/promises";
 import { writeFileSync } from "fs";
@@ -66,9 +79,13 @@ async function initDB() {
   try {
     await db.execute(`
       CREATE TABLE IF NOT EXISTS users (
-        id TEXT PRIMARY KEY,
+        email TEXT PRIMARY KEY,
         name TEXT,
-        email TEXT UNIQUE,
+        password_hash TEXT NULL,
+        auth_providers TEXT NOT NULL DEFAULT 'password',
+        avatar_url TEXT NULL,
+        updated_at TEXT,
+        id TEXT,
         password TEXT,
         picture TEXT,
         authProvider TEXT,
@@ -76,11 +93,12 @@ async function initDB() {
         resetTokenExpiry INTEGER
       )
     `);
+    await migrateUsersTableToEmailPK(db);
 
     await db.execute(`
       CREATE TABLE IF NOT EXISTS transactions (
         id TEXT PRIMARY KEY,
-        user_email TEXT,
+        user_email TEXT NOT NULL REFERENCES users(email),
         amount REAL,
         type TEXT,
         category TEXT,
@@ -92,7 +110,7 @@ async function initDB() {
     await db.execute(`
       CREATE TABLE IF NOT EXISTS budgets (
         id TEXT PRIMARY KEY,
-        user_email TEXT,
+        user_email TEXT NOT NULL REFERENCES users(email),
         total_income REAL,
         limit_50 REAL,
         limit_30 REAL,
@@ -156,7 +174,7 @@ async function initDB() {
     await db.execute(`
       CREATE TABLE IF NOT EXISTS wallets (
         id TEXT PRIMARY KEY,
-        user_email TEXT NOT NULL,
+        user_email TEXT NOT NULL REFERENCES users(email),
         name TEXT NOT NULL,
         icon TEXT DEFAULT '💳',
         color_preset TEXT DEFAULT 'navy',
@@ -221,7 +239,7 @@ async function initDB() {
     await db.execute(`
       CREATE TABLE IF NOT EXISTS debts (
         id TEXT PRIMARY KEY,
-        user_email TEXT NOT NULL,
+        user_email TEXT NOT NULL REFERENCES users(email),
         name TEXT NOT NULL,
         total_amount REAL NOT NULL DEFAULT 0,
         remaining_amount REAL NOT NULL DEFAULT 0,
@@ -233,7 +251,7 @@ async function initDB() {
 
     await db.execute(`
       CREATE TABLE IF NOT EXISTS user_settings (
-        user_email TEXT PRIMARY KEY,
+        user_email TEXT NOT NULL PRIMARY KEY REFERENCES users(email),
         monthly_reset_enabled INTEGER DEFAULT 0,
         monthly_reset_day INTEGER DEFAULT 1,
         cycle_start_date TEXT DEFAULT '',
@@ -244,9 +262,20 @@ async function initDB() {
     `);
 
     await db.execute(`
+      CREATE TABLE IF NOT EXISTS savings_pockets (
+        id TEXT PRIMARY KEY,
+        user_email TEXT NOT NULL REFERENCES users(email),
+        name TEXT NOT NULL,
+        icon TEXT DEFAULT '🏦',
+        balance REAL DEFAULT 0,
+        created_at TEXT NOT NULL
+      )
+    `);
+
+    await db.execute(`
       CREATE TABLE IF NOT EXISTS pockets (
         id TEXT PRIMARY KEY,
-        user_email TEXT NOT NULL,
+        user_email TEXT NOT NULL REFERENCES users(email),
         name TEXT NOT NULL,
         icon TEXT DEFAULT '🏦',
         balance REAL DEFAULT 0,
@@ -647,6 +676,7 @@ const PUBLIC_API_PATHS = new Set([
 ]);
 
 const AUTH_RATE_LIMITED_PATHS = new Set([
+  "/api/auth",
   "/api/register",
   "/api/login",
   "/api/demo-login",
@@ -2552,68 +2582,47 @@ app.post("/api/budget-plans", async (req, res) => {
   }
 });
 
-// Authentication APIs
+// Unified Authentication Endpoint (action: 'google' | 'login' | 'register' | 'set-password' | 'logout')
+app.all("/api/auth", async (req, res) => {
+  if (req.method === "POST" || req.method === "OPTIONS") {
+    try {
+      await ensureDB();
+    } catch (e: any) {
+      return res.status(500).json({ error: e?.message || "Gagal menginisialisasi database." });
+    }
+  }
+  return handleAuthRequest(req, res, {
+    getDb,
+    createSessionToken,
+    verifySessionToken,
+    extractSessionToken,
+    setSessionCookie,
+    clearSessionCookie,
+  });
+});
+
+// Authentication APIs (delegated to shared email-PK + password_hash + auth_providers helpers)
 app.post("/api/register", async (req, res) => {
   try {
     const db = getDb();
     const { name, email, password, dob } = req.body;
-
-    if (!name || !email || !password) {
-      return res.status(400).json({ error: "Kolom wajib diisi" });
-    }
-
-    const cleanEmail = String(email).trim();
-    const existingUserRes = await db.execute({
-      sql: "SELECT * FROM users WHERE LOWER(email) = LOWER(?)",
-      args: [cleanEmail]
-    });
-
-    if (existingUserRes.rows.length > 0) {
-      const existingUser = existingUserRes.rows[0];
-      // Account Linking: If user exists without a password (e.g. Google OAuth user setting password)
-      if (!existingUser.password || String(existingUser.password).trim() === '') {
-        const updatedName = (existingUser.name && existingUser.name !== "Sobat Cuan") ? existingUser.name : name;
-        const updatedDob = dob || existingUser.dob || "";
-        await db.execute({
-          sql: "UPDATE users SET password = ?, name = ?, dob = ?, authProvider = 'hybrid' WHERE LOWER(email) = LOWER(?)",
-          args: [password, updatedName, updatedDob, cleanEmail]
-        });
-        const linkedToken = createSessionToken({ id: existingUser.id, email: String(existingUser.email || cleanEmail) });
-        setSessionCookie(req, res, linkedToken);
-        return res.status(200).json({
-          id: existingUser.id,
-          name: updatedName,
-          email: existingUser.email,
-          picture: existingUser.picture,
-          dob: updatedDob,
-          authProvider: 'hybrid',
-          sessionToken: linkedToken,
-          message: "Akun Google Anda berhasil dihubungkan dengan kata sandi!"
-        });
-      }
-      return res.status(400).json({ error: "Email sudah terdaftar!" });
-    }
-
-    const id = String(Date.now());
-    const userDob = String(dob || req.body?.birth_date || "").trim();
-    await db.execute({
-      sql: "INSERT INTO users (id, name, email, password, dob, authProvider) VALUES (?, ?, ?, ?, ?, 'local')",
-      args: [id, name, cleanEmail, password, userDob]
-    });
-
-    const sessionToken = createSessionToken({ id, email: cleanEmail });
-    setSessionCookie(req, res, sessionToken);
-
-    res.status(201).json({
-      id,
+    const result = await registerOrLinkWithPassword(db, {
+      email,
+      password,
       name,
-      email: cleanEmail,
-      dob: userDob,
-      birth_date: userDob,
-      last_birthday_year: null,
-      authProvider: 'local',
-      sessionToken
+      dob: dob || req.body?.birth_date,
     });
+    if (!result.user) {
+      return res.status(result.status).json(result.body);
+    }
+    const sessionToken = createSessionToken({ id: result.user.id, email: result.user.email });
+    setSessionCookie(req, res, sessionToken);
+    return res.status(result.status).json(
+      serializeUser(result.user, {
+        sessionToken,
+        ...(result.message ? { message: result.message } : {}),
+      }),
+    );
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
@@ -2623,50 +2632,13 @@ app.post("/api/login", async (req, res) => {
   try {
     const db = getDb();
     const { email, password } = req.body;
-
-    if (!email || !password) {
-      return res.status(400).json({ error: "Email dan kata sandi wajib diisi" });
+    const result = await loginWithEmailPassword(db, { email, password });
+    if (!result.user) {
+      return res.status(result.status).json(result.body);
     }
-
-    const cleanEmail = String(email).trim();
-    const result = await db.execute({
-      sql: "SELECT * FROM users WHERE LOWER(email) = LOWER(?)",
-      args: [cleanEmail]
-    });
-
-    if (result.rows.length === 0) {
-      return res.status(404).json({ error: "Email tidak terdaftar!" });
-    }
-
-    const user = result.rows[0];
-
-    if (!user.password || String(user.password).trim() === '') {
-      return res.status(400).json({ error: "Akun ini terdaftar via Google. Silakan masuk menggunakan tombol Google!" });
-    }
-
-    if (String(user.password).trim() !== String(password).trim()) {
-      return res.status(401).json({ error: "Kata sandi salah!" });
-    }
-
-    const sessionToken = createSessionToken({ id: user.id, email: String(user.email || cleanEmail) });
+    const sessionToken = createSessionToken({ id: result.user.id, email: result.user.email });
     setSessionCookie(req, res, sessionToken);
-
-    res.json({
-      id: user.id,
-      name: user.name,
-      email: user.email,
-      picture: user.picture,
-      dob: user.dob || "",
-      birth_date: user.dob || "",
-      last_birthday_year: user.last_birthday_year ? Number(user.last_birthday_year) : null,
-      monthly_reset_enabled: Boolean(Number(user.monthly_reset_enabled || 0)),
-      monthly_reset_day: Number(user.monthly_reset_day || 1),
-      cycle_start_date: user.cycle_start_date || "",
-      cycle_reset_at: user.cycle_reset_at || "",
-      last_reset_period: user.last_reset_period || "",
-      authProvider: user.authProvider || 'local',
-      sessionToken
-    });
+    return res.status(200).json(serializeUser(result.user, { sessionToken }));
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
@@ -2917,59 +2889,12 @@ app.get('/api/auth/google/callback', async (req, res) => {
 
     // Jika email berhasil diperoleh, gabungkan / tautkan akun di database
     if (email) {
-      const cleanEmail = String(email).trim();
-      const result = await db.execute({
-        sql: "SELECT * FROM users WHERE LOWER(email) = LOWER(?)",
-        args: [cleanEmail]
+      const cleanEmail = normalizeEmail(email);
+      const dbUser = await upsertGoogleUser(db, {
+        email: cleanEmail,
+        name,
+        picture,
       });
-
-      let dbUser: any = null;
-
-      if (result.rows.length === 0) {
-        const id = String(Date.now());
-        const userPicture = picture || "";
-        const userName = name || "Sobat Cuan";
-        await db.execute({
-          sql: "INSERT INTO users (id, name, email, picture, authProvider) VALUES (?, ?, ?, ?, 'google')",
-          args: [id, userName, cleanEmail, userPicture]
-        });
-        dbUser = { id, name: userName, email: cleanEmail, picture: userPicture, authProvider: 'google' };
-      } else {
-        // MERGE / LINK ACCOUNT: Email already exists in users table!
-        dbUser = result.rows[0];
-        let needsUpdate = false;
-        let newProvider = dbUser.authProvider || 'google';
-        if (dbUser.authProvider === 'local') {
-          newProvider = 'hybrid';
-          needsUpdate = true;
-        }
-
-        let updatedName = dbUser.name;
-        if (!updatedName || updatedName === "Sobat Cuan") {
-          if (name && name !== "Sobat Cuan") {
-            updatedName = name;
-            needsUpdate = true;
-          }
-        }
-
-        let updatedPic = dbUser.picture;
-        if (!updatedPic || updatedPic.trim() === "") {
-          if (picture && picture.trim() !== "") {
-            updatedPic = picture;
-            needsUpdate = true;
-          }
-        }
-
-        if (needsUpdate) {
-          await db.execute({
-            sql: "UPDATE users SET name = ?, picture = ?, authProvider = ? WHERE LOWER(email) = LOWER(?)",
-            args: [updatedName || "Sobat Cuan", updatedPic || "", newProvider, cleanEmail]
-          });
-          dbUser.name = updatedName || name || "Sobat Cuan";
-          dbUser.picture = updatedPic || picture || "";
-          dbUser.authProvider = newProvider;
-        }
-      }
 
       // Generate a signed session token
       const sessionToken = createSessionToken({ id: dbUser.id, email: cleanEmail });
@@ -3010,65 +2935,17 @@ app.post("/api/google-login", async (req, res) => {
       return res.status(400).json({ error: "Email is required" });
     }
 
-    const cleanEmail = String(email).trim();
-    const result = await db.execute({
-      sql: "SELECT * FROM users WHERE LOWER(email) = LOWER(?)",
-      args: [cleanEmail]
+    const cleanEmail = normalizeEmail(email);
+    const user = await upsertGoogleUser(db, {
+      email: cleanEmail,
+      name,
+      picture: picture || req.body?.avatar_url,
     });
 
-    let user;
-    if (result.rows.length === 0) {
-      const id = String(Date.now());
-      const userPicture = picture || "";
-      const userName = name || "Sobat Cuan";
-      await db.execute({
-        sql: "INSERT INTO users (id, name, email, picture, authProvider) VALUES (?, ?, ?, ?, 'google')",
-        args: [id, userName, cleanEmail, userPicture]
-      });
-      user = { id, name: userName, email: cleanEmail, picture: userPicture, authProvider: 'google' };
-    } else {
-      // MERGE / LINK ACCOUNT: Existing account found by email!
-      user = result.rows[0];
-      let needsUpdate = false;
-      let newProvider = user.authProvider || 'google';
-      if (user.authProvider === 'local') {
-        newProvider = 'hybrid';
-        needsUpdate = true;
-      }
-
-      // Preserve existing custom name unless empty
-      let updatedName = user.name;
-      if (!updatedName || updatedName === "Sobat Cuan") {
-        if (name && name !== "Sobat Cuan") {
-          updatedName = name;
-          needsUpdate = true;
-        }
-      }
-
-      // Preserve existing custom picture unless empty
-      let updatedPic = user.picture;
-      if (!updatedPic || updatedPic.trim() === "") {
-        if (picture && picture.trim() !== "") {
-          updatedPic = picture;
-          needsUpdate = true;
-        }
-      }
-
-      if (needsUpdate) {
-        await db.execute({
-          sql: "UPDATE users SET name = ?, picture = ?, authProvider = ? WHERE LOWER(email) = LOWER(?)",
-          args: [updatedName || "Sobat Cuan", updatedPic || "", newProvider, cleanEmail]
-        });
-        user.name = updatedName || name || "Sobat Cuan";
-        user.picture = updatedPic || picture || "";
-        user.authProvider = newProvider;
-      }
-    }
-
-    const sessionToken = createSessionToken({ id: user.id, email: String(user.email || cleanEmail) });
+    const sessionToken = createSessionToken({ id: user.id, email: user.email });
     setSessionCookie(req, res, sessionToken);
 
-    res.json({ id: user.id, name: user.name, email: user.email, picture: user.picture, authProvider: user.authProvider, sessionToken });
+    res.json(serializeUser(user, { sessionToken }));
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
@@ -3101,28 +2978,17 @@ app.get(["/api/users/profile", "/api/user-profile", "/api/me", "/api/auth/me"], 
 
     const user = result.rows[0];
 
-    res.json({
-      id: user.id,
-      name: user.name,
-      email: user.email,
-      picture: user.picture,
-      dob: user.dob || "",
-      birth_date: user.dob || "",
-      last_birthday_year: user.last_birthday_year ? Number(user.last_birthday_year) : null,
-      monthly_reset_enabled: Boolean(Number(user.monthly_reset_enabled || 0)),
-      monthly_reset_day: Number(user.monthly_reset_day || 1),
-      cycle_start_date: user.cycle_start_date || "",
-      cycle_reset_at: user.cycle_reset_at || "",
-      last_reset_period: user.last_reset_period || "",
-      authProvider: user.authProvider,
-      current_streak: streakInfo.current_streak,
-      streakCount: streakInfo.streakCount,
-      last_active_date: streakInfo.last_active_date,
-      lost_streak: streakInfo.lost_streak,
-      restore_count: streakInfo.restore_count,
-      last_restore_month: streakInfo.last_restore_month,
-      streakActive: streakInfo.streakActive
-    });
+    res.json(
+      serializeUser(user, {
+        current_streak: streakInfo.current_streak,
+        streakCount: streakInfo.streakCount,
+        last_active_date: streakInfo.last_active_date,
+        lost_streak: streakInfo.lost_streak,
+        restore_count: streakInfo.restore_count,
+        last_restore_month: streakInfo.last_restore_month,
+        streakActive: streakInfo.streakActive,
+      }),
+    );
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
@@ -3202,77 +3068,19 @@ app.post("/api/change-password", async (req, res) => {
   try {
     const db = getDb();
     const { email, userId, oldPassword, newPassword } = req.body;
+    const targetEmail = normalizeEmail(email || (req as any).authUser?.email);
 
-    // Email or userId, along with newPassword are required
-    if ((!email && !userId) || !newPassword) {
+    if (!targetEmail || !newPassword) {
       return res.status(400).json({ error: "Missing required fields" });
     }
 
-    let user = null;
-    
-    // Cari user berdasarkan email terlebih dahulu (atau LOWER(email))
-    if (email) {
-      const result = await db.execute({
-        sql: "SELECT * FROM users WHERE email = ? OR LOWER(email) = LOWER(?)",
-        args: [String(email).trim(), String(email).trim()]
-      });
-      if (result.rows.length > 0) {
-        user = result.rows[0];
-      }
-    }
-
-    // Fallback ke userId jika belum ditemukan
-    if (!user && userId) {
-      const result = await db.execute({
-        sql: "SELECT * FROM users WHERE id = ?",
-        args: [userId]
-      });
-      if (result.rows.length > 0) {
-        user = result.rows[0];
-      }
-    }
-
-    if (!user) {
-      // Jika user TIDAK DITEMUKAN (kasus OAuth yang belum masuk DB):
-      // Lakukan query INSERT INTO users untuk langsung mendaftarkan user tersebut
-      if (email) {
-        const id = userId || String(Date.now());
-        const userName = email.split('@')[0] || "Sobat Cuan";
-        await db.execute({
-          sql: "INSERT INTO users (id, name, email, password, authProvider) VALUES (?, ?, ?, ?, 'google')",
-          args: [id, userName, String(email).trim(), newPassword]
-        });
-        return res.status(200).json({ success: true, message: "Sandi berhasil disimpan" });
-      } else {
-        return res.status(404).json({ error: "User tidak ditemukan dan email tidak valid" });
-      }
-    }
-
-    const isOldPasswordEmpty = !oldPassword || String(oldPassword).trim() === "";
-    const isOAuthUser = !user.password || String(user.password).trim() === "" || user.authProvider === 'google';
-
-    // Bypass Validasi Password Lama jika oldPassword kosong dan user adalah OAuth user
-    if (isOldPasswordEmpty && isOAuthUser) {
-      console.log(`Bypassing old password validation for OAuth user: ${user.email}`);
-    } else {
-      // Jika pengguna memiliki kata sandi lama di database, validasi tetap berjalan
-      if (user.password && String(user.password).trim() !== "") {
-        if (!oldPassword) {
-          return res.status(400).json({ error: "Kata sandi lama wajib diisi!" });
-        }
-        if (user.password !== oldPassword) {
-          return res.status(401).json({ error: "Kata sandi lama salah!" });
-        }
-      }
-    }
-
-    // Jalankan perintah UPDATE ke database Turso berdasarkan email
-    await db.execute({
-      sql: "UPDATE users SET password = ? WHERE email = ?",
-      args: [newPassword, user.email]
+    const result = await setPasswordForUser(db, {
+      email: targetEmail,
+      userId,
+      oldPassword,
+      newPassword,
     });
-
-    res.status(200).json({ success: true, message: "Sandi berhasil disimpan" });
+    return res.status(result.status).json(result.body);
   } catch (err: any) {
     console.error("DEBUG: Error in change-password route:", err);
     res.status(500).json({ error: err.message });
@@ -3401,9 +3209,12 @@ app.post("/api/reset-password", async (req, res) => {
 
     const user = result.rows[0];
 
+    const nextHash = hashPassword(String(newPassword));
+    const nextProviders = mergeAuthProviders(user.auth_providers || user.authProvider, "password", true);
+    const nextLegacyProvider = legacyAuthProviderFromProviders(nextProviders);
     await db.execute({
-      sql: "UPDATE users SET password = ?, resetToken = NULL, resetTokenExpiry = NULL WHERE id = ?",
-      args: [newPassword, user.id]
+      sql: "UPDATE users SET password_hash = ?, password = NULL, auth_providers = ?, authProvider = ?, updated_at = ?, resetToken = NULL, resetTokenExpiry = NULL WHERE LOWER(email) = ?",
+      args: [nextHash, nextProviders, nextLegacyProvider, new Date().toISOString(), normalizeEmail(user.email)],
     });
 
     res.json({ success: true, message: "Kata sandi Anda berhasil diperbarui! Silakan masuk kembali." });

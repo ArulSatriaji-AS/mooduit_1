@@ -1,9 +1,14 @@
 const AUTH_RESPONSE_PATHS = new Set([
+  '/api/auth',
   '/api/login',
   '/api/register',
   '/api/demo-login',
   '/api/google-login',
 ]);
+
+export function normalizeEmail(raw: unknown): string {
+  return String(raw || '').trim().toLowerCase();
+}
 
 let inMemorySessionToken: string | null = null;
 let installed = false;

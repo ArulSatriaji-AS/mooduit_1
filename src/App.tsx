@@ -60,7 +60,7 @@ import {
   SavedAccount,
   upsertSavedAccount,
 } from './utils/savedAccounts';
-import { clearInMemorySessionToken, setInMemorySessionToken } from './utils/authFetch';
+import { clearInMemorySessionToken, setInMemorySessionToken, normalizeEmail } from './utils/authFetch';
 
 type Page = 'landing' | 'auth' | 'dashboard' | 'scanner' | 'history' | 'wishlist' | 'settings' | 'smart-budget' | 'analisa' | 'callback';
 
@@ -93,6 +93,41 @@ export default function App() {
     loadLocalMonthlyResetSettings(localStorage.getItem('userEmail') || undefined)
   );
 
+  const performSilentSessionExpiry = useCallback(() => {
+    const savedTheme = localStorage.getItem('theme');
+    const savedLanguage = localStorage.getItem('language');
+    const savedAccountsRaw = localStorage.getItem(SAVED_ACCOUNTS_KEY);
+    const savedAvatars: Record<string, string> = {};
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith('avatar_')) {
+        const val = localStorage.getItem(key);
+        if (val) savedAvatars[key] = val;
+      }
+    }
+
+    clearInMemorySessionToken();
+    fetch('/api/logout', { method: 'POST', credentials: 'include' }).catch(() => {});
+
+    localStorage.removeItem('mooduit_session');
+    localStorage.removeItem('mooduit_user');
+    localStorage.removeItem('lastActiveAt');
+    localStorage.removeItem('lastLoginAt');
+    localStorage.clear();
+
+    if (savedTheme) localStorage.setItem('theme', savedTheme);
+    if (savedLanguage) localStorage.setItem('language', savedLanguage);
+    if (savedAccountsRaw) localStorage.setItem(SAVED_ACCOUNTS_KEY, savedAccountsRaw);
+    Object.keys(savedAvatars).forEach((k) => {
+      try { localStorage.setItem(k, savedAvatars[k]); } catch {}
+    });
+
+    setGuestModeActive(false);
+    setIsGuestMode(false);
+    setUser(null);
+    setCurrentPage('landing');
+  }, []);
+
   useEffect(() => {
     const TWENTY_FOUR_HOURS = 24 * 60 * 60 * 1000;
     // 1. Periksa sesi tersimpan menggunakan key 'mooduit_session' dengan Session Expiry 24 Jam (Rolling)
@@ -103,20 +138,17 @@ export default function App() {
       try {
         const savedSession = JSON.parse(savedSessionString);
         const currentTime = Date.now();
+        const storedLastActive = Number(localStorage.getItem('lastActiveAt') || savedSession.lastActiveAt || 0);
+        const storedLastLogin = Number(localStorage.getItem('lastLoginAt') || savedSession.lastLoginAt || 0);
+        const referenceTs = Math.max(storedLastActive, storedLastLogin);
+        const isExpired =
+          (referenceTs > 0 && currentTime - referenceTs >= TWENTY_FOUR_HOURS) ||
+          (typeof savedSession.expiresAt === 'number' && currentTime > savedSession.expiresAt);
 
-        // Cek apakah waktu 24 jam sudah terlewati (tidak aktif > 24 jam)
-        if (currentTime > savedSession.expiresAt) {
-          // Sesi habis: Hapus memori dan paksa ke halaman Login
-          localStorage.removeItem('mooduit_session');
-          localStorage.removeItem('mooduit_user');
-          const savedTheme = localStorage.getItem('theme');
-          const savedLanguage = localStorage.getItem('language');
-          localStorage.clear();
-          if (savedTheme) localStorage.setItem('theme', savedTheme);
-          if (savedLanguage) localStorage.setItem('language', savedLanguage);
-          setUser(null);
-          setCurrentPage('landing');
-          toast.error("Sesi keamanan 24 jam Anda telah berakhir. Silakan login kembali.");
+        // Cek apakah waktu 24 jam sudah terlewati (tidak aktif >= 24 jam)
+        if (isExpired) {
+          // Sesi habis: bersihkan secara diam-diam & arahkan langsung ke Landing Page tanpa alert/toast
+          performSilentSessionExpiry();
         } else {
           // Sesi masih valid: Masuk otomatis ke Beranda DAN PERPANJANG durasi sesi 24 jam lagi dari sekarang (Rolling Session)
           authenticatedUser = savedSession.user;
@@ -130,10 +162,16 @@ export default function App() {
           setUser(authenticatedUser);
 
           savedSession.user = authenticatedUser;
-          savedSession.expiresAt = Date.now() + TWENTY_FOUR_HOURS;
+          savedSession.lastActiveAt = currentTime;
+          savedSession.lastLoginAt = storedLastLogin || currentTime;
+          savedSession.expiresAt = currentTime + TWENTY_FOUR_HOURS;
           const safeSet = (k: string, v: string) => {
             try { localStorage.setItem(k, v); } catch (e) { console.warn(`Storage quota exceeded for ${k}`); }
           };
+          safeSet('lastActiveAt', String(currentTime));
+          if (!storedLastLogin) {
+            safeSet('lastLoginAt', String(currentTime));
+          }
           safeSet('mooduit_session', JSON.stringify(savedSession));
           safeSet('mooduit_user', JSON.stringify(authenticatedUser));
           
@@ -516,6 +554,70 @@ export default function App() {
     });
   }, [user?.email, user?.name, user?.picture, user?.avatar, user?.dob, isGuestMode]);
 
+  useEffect(() => {
+    if (!isLoggedIn) return;
+    const TWENTY_FOUR_HOURS = 24 * 60 * 60 * 1000;
+    let lastWriteAt = 0;
+
+    const getLastActivityTs = () => {
+      const la = Number(localStorage.getItem('lastActiveAt') || 0);
+      const ll = Number(localStorage.getItem('lastLoginAt') || 0);
+      return Math.max(la, ll);
+    };
+
+    const touchActivity = (force = false) => {
+      const now = Date.now();
+      const prevTs = getLastActivityTs();
+      if (prevTs > 0 && now - prevTs >= TWENTY_FOUR_HOURS) {
+        performSilentSessionExpiry();
+        return;
+      }
+      if (!force && now - lastWriteAt < 30_000) return;
+      lastWriteAt = now;
+      try {
+        localStorage.setItem('lastActiveAt', String(now));
+        const raw = localStorage.getItem('mooduit_session');
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          parsed.lastActiveAt = now;
+          parsed.expiresAt = now + TWENTY_FOUR_HOURS;
+          localStorage.setItem('mooduit_session', JSON.stringify(parsed));
+        }
+      } catch {}
+    };
+
+    const checkExpiryOnly = () => {
+      const now = Date.now();
+      const prevTs = getLastActivityTs();
+      if (prevTs > 0 && now - prevTs >= TWENTY_FOUR_HOURS) {
+        performSilentSessionExpiry();
+      }
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        const prevTs = getLastActivityTs();
+        if (prevTs > 0 && Date.now() - prevTs >= TWENTY_FOUR_HOURS) {
+          performSilentSessionExpiry();
+        } else {
+          touchActivity(true);
+        }
+      }
+    };
+
+    const onUserInteraction = () => touchActivity(false);
+    const events: Array<keyof WindowEventMap> = ['pointerdown', 'keydown', 'touchstart', 'scroll'];
+    events.forEach((ev) => window.addEventListener(ev, onUserInteraction, { passive: true }));
+    document.addEventListener('visibilitychange', onVisibility);
+    const expiryInterval = window.setInterval(checkExpiryOnly, 60_000);
+
+    return () => {
+      events.forEach((ev) => window.removeEventListener(ev, onUserInteraction));
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.clearInterval(expiryInterval);
+    };
+  }, [isLoggedIn, performSilentSessionExpiry]);
+
   useAutoNotifications({
     userEmail: user?.email,
     userName: user?.name,
@@ -654,15 +756,17 @@ export default function App() {
       setInMemorySessionToken(userData.sessionToken);
     }
     const wasGuest = isGuestMode || isGuestModeActive();
-    const userEmail = userData.email;
+    const userEmail = normalizeEmail(userData.email);
     const savedLocalAvatar = userEmail ? localStorage.getItem(`avatar_${userEmail}`) : null;
     const DEFAULT_AVATAR = 'https://api.dicebear.com/7.x/avataaars/svg?seed=Arul';
-    const finalAvatar = userData.picture || userData.avatar || savedLocalAvatar || localStorage.getItem('userAvatar') || DEFAULT_AVATAR;
+    const finalAvatar = userData.avatar_url || userData.picture || userData.avatar || savedLocalAvatar || localStorage.getItem('userAvatar') || DEFAULT_AVATAR;
 
     const normalizedUser = {
       ...userData,
+      email: userEmail || userData.email,
       picture: finalAvatar,
-      avatar: finalAvatar
+      avatar: finalAvatar,
+      avatar_url: finalAvatar,
     };
 
     setIsAuthModalOpen(false);
@@ -675,10 +779,15 @@ export default function App() {
       try { localStorage.setItem(k, v); } catch (e) { console.warn(`Storage quota exceeded for ${k}`); }
     };
 
+    const now = Date.now();
     const sessionData = {
       user: normalizedUser,
-      expiresAt: Date.now() + (24 * 60 * 60 * 1000) // 24 Jam (Rolling)
+      lastLoginAt: now,
+      lastActiveAt: now,
+      expiresAt: now + (24 * 60 * 60 * 1000) // 24 Jam (Rolling)
     };
+    safeSet('lastLoginAt', String(now));
+    safeSet('lastActiveAt', String(now));
     safeSet('mooduit_session', JSON.stringify(sessionData));
     safeSet('mooduit_user', JSON.stringify(normalizedUser));
     safeSet('authProvider', normalizedUser.authProvider || 'local');
