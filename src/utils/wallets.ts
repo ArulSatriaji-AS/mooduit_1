@@ -453,28 +453,53 @@ export function saveLocalWalletsData(user_email: string | undefined, payload: Wa
   }
 }
 
-export async function fetchWalletsData(user_email?: string): Promise<WalletsPayload> {
-  if (!user_email) {
-    return { wallets: [], transfers: [], pockets: [], pocketMovements: [] };
+export interface WalletsFetchResult {
+  ok: boolean;
+  status: number;
+  error: string | null;
+  data: WalletsPayload;
+  fromCache: boolean;
+}
+
+export async function fetchWalletsDataResult(user_email?: string): Promise<WalletsFetchResult> {
+  const cleanEmail = String(user_email || '').trim().toLowerCase();
+  if (!cleanEmail) {
+    return {
+      ok: true,
+      status: 200,
+      error: null,
+      data: { wallets: [], transfers: [], pockets: [], pocketMovements: [] },
+      fromCache: false,
+    };
   }
-  const res = await safeFetchJson<any>(`/api/wallets?user_email=${encodeURIComponent(user_email)}`, {
+  const res = await safeFetchJson<any>(`/api/wallets?user_email=${encodeURIComponent(cleanEmail)}`, {
     credentials: 'include',
-    headers: { 'user-email': user_email },
+    headers: { 'user-email': cleanEmail },
   });
-  if (!res.ok || !res.data) {
-    console.warn('Wallets fetch fallback to local cache:', res.error);
-    return loadLocalWalletsData(user_email);
+  if (!res.ok || !res.data || !Array.isArray(res.data.wallets)) {
+    const errorMsg = res.error || 'Gagal memuat data dompet aktif dari server.';
+    console.error('[Wallets] Request ditolak/gagal:', { status: res.status, error: errorMsg });
+    return {
+      ok: false,
+      status: res.status,
+      error: errorMsg,
+      data: loadLocalWalletsData(cleanEmail),
+      fromCache: true,
+    };
   }
   const payload: WalletsPayload = {
-    wallets: Array.isArray(res.data.wallets)
-      ? res.data.wallets.map((w: Wallet) => ({ ...w, name: formatWalletName(w?.name) }))
-      : [],
+    wallets: res.data.wallets.map((w: Wallet) => ({ ...w, name: formatWalletName(w?.name) })),
     transfers: Array.isArray(res.data.transfers) ? res.data.transfers : [],
     pockets: Array.isArray(res.data.pockets) ? res.data.pockets : [],
     pocketMovements: Array.isArray(res.data.pocketMovements) ? res.data.pocketMovements : [],
   };
-  saveLocalWalletsData(user_email, payload);
-  return payload;
+  saveLocalWalletsData(cleanEmail, payload);
+  return { ok: true, status: res.status, error: null, data: payload, fromCache: false };
+}
+
+export async function fetchWalletsData(user_email?: string): Promise<WalletsPayload> {
+  const result = await fetchWalletsDataResult(user_email);
+  return result.data;
 }
 
 export async function createWalletAPI(payload: {
@@ -487,17 +512,22 @@ export async function createWalletAPI(payload: {
 }): Promise<{ success: boolean; wallet?: Wallet; initTransaction?: any; localOnly?: boolean; error?: string }> {
   const todayLocal = payload.clientLocalDate || new Date().toLocaleDateString('en-CA');
   const formattedName = formatWalletName(payload.name.trim());
-  const normalizedPayload = { ...payload, name: formattedName };
+  const cleanEmail = String(payload.user_email || '').trim().toLowerCase();
+  const normalizedPayload = { ...payload, user_email: cleanEmail, name: formattedName };
   const res = await safeFetchJson<any>('/api/wallets', {
     method: 'POST',
     credentials: 'include',
-    headers: { 'Content-Type': 'application/json', 'user-email': payload.user_email },
+    headers: { 'Content-Type': 'application/json', 'user-email': cleanEmail },
     body: JSON.stringify({ ...normalizedPayload, clientLocalDate: todayLocal }),
   });
   if (!res.ok) {
+    console.error('[Wallets] Gagal membuat dompet di server:', { status: res.status, error: res.error });
+    if (res.status === 401 || res.status === 403) {
+      return { success: false, error: res.error || 'Sesi autentikasi tidak valid atau akses ditolak.' };
+    }
     const localWallet: Wallet = {
       id: `wallet_local_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-      user_email: payload.user_email,
+      user_email: cleanEmail,
       name: formattedName,
       icon: payload.icon,
       color_preset: payload.color_preset,
@@ -560,15 +590,20 @@ export async function updateWalletAPI(
   }
 ): Promise<{ success: boolean; wallet?: Wallet; localOnly?: boolean; error?: string }> {
   const formattedName = formatWalletName(payload.name.trim());
-  const normalizedPayload = { ...payload, name: formattedName };
+  const cleanEmail = String(payload.user_email || '').trim().toLowerCase();
+  const normalizedPayload = { ...payload, user_email: cleanEmail, name: formattedName };
   const res = await safeFetchJson<any>(`/api/wallets/${encodeURIComponent(id)}`, {
     method: 'PUT',
     credentials: 'include',
-    headers: { 'Content-Type': 'application/json', 'user-email': payload.user_email },
+    headers: { 'Content-Type': 'application/json', 'user-email': cleanEmail },
     body: JSON.stringify(normalizedPayload),
   });
   if (!res.ok) {
-    const cached = loadLocalWalletsData(payload.user_email);
+    console.error('[Wallets] Gagal memperbarui dompet di server:', { status: res.status, error: res.error });
+    if (res.status === 401 || res.status === 403) {
+      return { success: false, error: res.error || 'Sesi autentikasi tidak valid atau akses ditolak.' };
+    }
+    const cached = loadLocalWalletsData(cleanEmail);
     const existing = cached.wallets.find((w) => String(w.id) === String(id));
     if (existing) {
       const updatedLocal: Wallet = {
@@ -611,18 +646,25 @@ export async function updateWalletAPI(
 }
 
 export async function deleteWalletAPI(id: string, user_email: string): Promise<{ success: boolean; localOnly?: boolean; error?: string }> {
-  const res = await safeFetchJson<any>(`/api/wallets/${encodeURIComponent(id)}?user_email=${encodeURIComponent(user_email)}`, {
+  const cleanEmail = String(user_email || '').trim().toLowerCase();
+  const res = await safeFetchJson<any>(`/api/wallets/${encodeURIComponent(id)}?user_email=${encodeURIComponent(cleanEmail)}`, {
     method: 'DELETE',
     credentials: 'include',
-    headers: { 'user-email': user_email },
+    headers: { 'user-email': cleanEmail },
   });
-  const cached = loadLocalWalletsData(user_email);
-  saveLocalWalletsData(user_email, { ...cached, wallets: cached.wallets.filter((w) => String(w.id) !== String(id)) });
-  dispatchWalletsUpdated();
   if (!res.ok) {
-    console.warn('Wallet deleted locally (Turso API unavailable):', res.error);
+    console.error('[Wallets] Gagal menghapus dompet di server:', { status: res.status, error: res.error });
+    if (res.status === 401 || res.status === 403) {
+      return { success: false, error: res.error || 'Sesi autentikasi tidak valid atau akses ditolak.' };
+    }
+    const cached = loadLocalWalletsData(cleanEmail);
+    saveLocalWalletsData(cleanEmail, { ...cached, wallets: cached.wallets.filter((w) => String(w.id) !== String(id)) });
+    dispatchWalletsUpdated();
     return { success: true, localOnly: true };
   }
+  const cached = loadLocalWalletsData(cleanEmail);
+  saveLocalWalletsData(cleanEmail, { ...cached, wallets: cached.wallets.filter((w) => String(w.id) !== String(id)) });
+  dispatchWalletsUpdated();
   return { success: true };
 }
 

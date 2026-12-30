@@ -17,6 +17,7 @@ import SmartBudget from './components/SmartBudget';
 import Layout from './components/Layout';
 import {
   fetchAllTransactions,
+  fetchAllTransactionsResult,
   loadLocalTransactions,
   insertTransaction,
   syncGoals,
@@ -25,6 +26,7 @@ import {
 import {
   WalletsPayload,
   fetchWalletsData,
+  fetchWalletsDataResult,
   loadLocalWalletsData,
   createWalletAPI,
   createPocketAPI,
@@ -60,7 +62,7 @@ import {
   SavedAccount,
   upsertSavedAccount,
 } from './utils/savedAccounts';
-import { clearInMemorySessionToken, setInMemorySessionToken, normalizeEmail } from './utils/authFetch';
+import { authFetch, clearInMemorySessionToken, setInMemorySessionToken, normalizeEmail } from './utils/authFetch';
 
 type Page = 'landing' | 'auth' | 'dashboard' | 'scanner' | 'history' | 'wishlist' | 'settings' | 'smart-budget' | 'analisa' | 'callback';
 
@@ -266,7 +268,7 @@ export default function App() {
       localStorage.setItem('mooduit_current_page', 'dashboard');
 
       // Sync with backend /api/google-login to retrieve linked unified user profile
-      fetch('/api/google-login', {
+      authFetch('/api/google-login', {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
@@ -281,6 +283,10 @@ export default function App() {
         const finalName = backendUser.name || oauthName || oauthEmail.split('@')[0];
         const savedLocalAvatar = oauthEmail ? localStorage.getItem(`avatar_${oauthEmail}`) : null;
         const finalAvatar = backendUser.picture || oauthPicture || savedLocalAvatar || localStorage.getItem('userAvatar') || 'https://api.dicebear.com/7.x/avataaars/svg?seed=Arul';
+        const effectiveSessionToken = backendUser.sessionToken || token || null;
+        if (effectiveSessionToken) {
+          setInMemorySessionToken(effectiveSessionToken);
+        }
 
         const unifiedUser = {
           id: backendUser.id,
@@ -289,7 +295,8 @@ export default function App() {
           picture: finalAvatar,
           avatar: finalAvatar,
           dob: backendUser.dob || '',
-          token: token || null,
+          token: effectiveSessionToken,
+          sessionToken: effectiveSessionToken,
           authProvider: backendUser.authProvider || 'google'
         };
 
@@ -302,7 +309,7 @@ export default function App() {
         safeSet('userEmail', oauthEmail);
         safeSet('authProvider', backendUser.authProvider || 'google');
         if (backendUser.dob) safeSet('userDob', String(backendUser.dob));
-        if (token) safeSet('userToken', token);
+        if (effectiveSessionToken) safeSet('userToken', effectiveSessionToken);
         if (finalAvatar) {
           safeSet('userAvatar', finalAvatar);
           safeSet(`avatar_${oauthEmail}`, finalAvatar);
@@ -416,8 +423,31 @@ export default function App() {
       return;
     }
     try {
-      const data = await fetchAllTransactions(user.email);
-      const cleaned = data.filter(t => {
+      const result = await fetchAllTransactionsResult(user.email);
+      if (!result.ok) {
+        const isEn = localStorage.getItem('language') === 'en';
+        const isAuthErr = result.status === 401 || result.status === 403;
+        toast.error(
+          isAuthErr
+            ? (isEn
+                ? 'Session expired or denied while loading Transactions. Please sign in again.'
+                : 'Sesi tidak valid atau akses ditolak saat memuat Riwayat Transaksi. Silakan masuk kembali.')
+            : (isEn
+                ? `Failed to load Transactions: ${result.error}`
+                : `Gagal memuat Riwayat Transaksi: ${result.error}`),
+          { id: 'tx-fetch-error' }
+        );
+        if (result.transactions.length > 0) {
+          const cleanedCached = result.transactions.filter(t => {
+            if (!t || typeof t !== 'object') return false;
+            const isDummyId = [1, 2, 3, 4, 5].includes(Number(t.id));
+            return !isDummyId;
+          });
+          setTransactions(prev => (prev.length > 0 ? prev : cleanedCached));
+        }
+        return;
+      }
+      const cleaned = result.transactions.filter(t => {
         if (!t || typeof t !== 'object') return false;
         const isDummyId = [1, 2, 3, 4, 5].includes(Number(t.id));
         return !isDummyId;
@@ -438,8 +468,38 @@ export default function App() {
       }
       return;
     }
-    const data = await fetchWalletsData(user.email);
-    setWalletsData(data);
+    const result = await fetchWalletsDataResult(user.email);
+    if (!result.ok) {
+      const isEn = localStorage.getItem('language') === 'en';
+      const isAuthErr = result.status === 401 || result.status === 403;
+      toast.error(
+        isAuthErr
+          ? (isEn
+              ? 'Session expired or denied while loading Active Wallets. Please sign in again.'
+              : 'Sesi tidak valid atau akses ditolak saat memuat Dompet Aktif. Silakan masuk kembali.')
+          : (isEn
+              ? `Failed to load Active Wallets: ${result.error}`
+              : `Gagal memuat Dompet Aktif: ${result.error}`),
+        { id: 'wallets-fetch-error' }
+      );
+      const cachedHasData =
+        result.data.wallets.length > 0 ||
+        result.data.pockets.length > 0 ||
+        result.data.transfers.length > 0 ||
+        result.data.pocketMovements.length > 0;
+      if (cachedHasData) {
+        setWalletsData(prev => {
+          const prevHasData =
+            prev.wallets.length > 0 ||
+            prev.pockets.length > 0 ||
+            prev.transfers.length > 0 ||
+            prev.pocketMovements.length > 0;
+          return prevHasData ? prev : result.data;
+        });
+      }
+      return;
+    }
+    setWalletsData(result.data);
   }, [user?.email, isGuestMode]);
 
   useEffect(() => {
@@ -790,6 +850,9 @@ export default function App() {
     safeSet('lastActiveAt', String(now));
     safeSet('mooduit_session', JSON.stringify(sessionData));
     safeSet('mooduit_user', JSON.stringify(normalizedUser));
+    if (normalizedUser.id) {
+      safeSet('userId', String(normalizedUser.id));
+    }
     safeSet('authProvider', normalizedUser.authProvider || 'local');
     safeSet('userName', normalizedUser.name);
     safeSet('userEmail', normalizedUser.email);
@@ -906,7 +969,7 @@ export default function App() {
     if (isDemoLoading) return;
     setIsDemoLoading(true);
     try {
-      const res = await fetch('/api/demo-login', {
+      const res = await authFetch('/api/demo-login', {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },

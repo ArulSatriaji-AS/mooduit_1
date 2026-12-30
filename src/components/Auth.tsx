@@ -4,6 +4,7 @@ import { toast } from 'react-hot-toast';
 import { Mail, Lock, User, Eye, EyeOff, X, CheckCircle, ArrowLeft, ShieldAlert, Calendar, Loader2, Sparkles } from 'lucide-react';
 import Logo from './Logo';
 import { useThemeLanguage } from '../context/ThemeLanguageContext';
+import { authFetch, setInMemorySessionToken } from '../utils/authFetch';
 import './Auth.css';
 
 // Declare Google Identity Services global object
@@ -70,7 +71,7 @@ export default function Auth({ onAuth, onClose, initialMode = 'login', onDemoLog
       if (event.data?.type === 'GOOGLE_AUTH_SUCCESS') {
         const userInfo = event.data.userInfo;
         try {
-          const syncRes = await fetch('/api/google-login', {
+          const syncRes = await authFetch('/api/google-login', {
             method: 'POST',
             credentials: 'include',
             headers: {
@@ -116,6 +117,9 @@ export default function Auth({ onAuth, onClose, initialMode = 'login', onDemoLog
             safeSet(`avatar_${backendUser.email}`, finalAvatar);
           }
 
+          if (backendUser.sessionToken) {
+            setInMemorySessionToken(backendUser.sessionToken);
+          }
           const userData = {
             id: backendUser.id,
             name: backendUser.name,
@@ -123,6 +127,7 @@ export default function Auth({ onAuth, onClose, initialMode = 'login', onDemoLog
             picture: finalAvatar,
             avatar: finalAvatar,
             authProvider: backendUser.authProvider || 'google',
+            sessionToken: backendUser.sessionToken || undefined,
           };
           safeSet('mooduit_user', JSON.stringify(userData));
 
@@ -296,7 +301,7 @@ export default function Auth({ onAuth, onClose, initialMode = 'login', onDemoLog
 
     setIsSubmitting(true);
     try {
-      const res = await fetch('/api/login', {
+      const res = await authFetch('/api/login', {
         method: 'POST',
         credentials: 'include',
         headers: {
@@ -347,13 +352,17 @@ export default function Auth({ onAuth, onClose, initialMode = 'login', onDemoLog
         safeSet(`avatar_${data.email}`, finalAvatar);
       }
 
+      if (data.sessionToken) {
+        setInMemorySessionToken(data.sessionToken);
+      }
       const loginUserData = {
         id: data.id,
         name: data.name,
         email: data.email,
         picture: finalAvatar,
         avatar: finalAvatar,
-        authProvider: data.authProvider || 'local'
+        authProvider: data.authProvider || 'local',
+        sessionToken: data.sessionToken || undefined,
       };
       safeSet('mooduit_user', JSON.stringify(loginUserData));
 

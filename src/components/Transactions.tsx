@@ -14,7 +14,7 @@ import {
 import { useThemeLanguage } from '../context/ThemeLanguageContext';
 import { updateTransactionDB, deleteTransactionDB, fetchAllTransactions } from '../utils/api';
 import { getDeviceLocalDate } from '../utils/monthlyCycle';
-import { Wallet, fetchWalletsData, dispatchWalletsUpdated, formatWalletName, isWalletInitTransaction } from '../utils/wallets';
+import { Wallet, fetchWalletsDataResult, dispatchWalletsUpdated, formatWalletName, isWalletInitTransaction } from '../utils/wallets';
 import { DebtItem, fetchDebtsAPI, loadLocalDebts } from '../utils/debts';
 import { isGuestModeActive, loadGuestDebts } from '../utils/guestStorage';
 import { CategoryIcon, EXPENSE_CATEGORIES, INCOME_CATEGORIES } from './CategoryIcon';
@@ -66,8 +66,14 @@ export default function Transactions({ transactions: propsTransactions, setTrans
     const loadW = async () => {
       const email = localStorage.getItem('userEmail') || '';
       if (!email) return;
-      const d = await fetchWalletsData(email);
-      setLocalWallets(d.wallets);
+      const result = await fetchWalletsDataResult(email);
+      if (!result.ok) {
+        if (result.data.wallets.length > 0) {
+          setLocalWallets((prev) => (prev.length > 0 ? prev : result.data.wallets));
+        }
+        return;
+      }
+      setLocalWallets(result.data.wallets);
     };
     if (!propWallets) loadW();
     window.addEventListener('walletsUpdated', loadW);

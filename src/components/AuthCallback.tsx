@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { authFetch, setInMemorySessionToken } from '../utils/authFetch';
 
 interface AuthCallbackProps {
   onSuccess?: () => void;
@@ -32,7 +33,7 @@ export const AuthCallback: React.FC<AuthCallbackProps> = ({ onSuccess }) => {
 
         // Case 1: Params already extracted and passed back in query string
         if (oauthEmail || token) {
-          if (token) localStorage.setItem('mooduit_session', token);
+          if (token) setInMemorySessionToken(token);
           if (oauthEmail) {
             localStorage.setItem('userEmail', oauthEmail);
             localStorage.setItem('mooduit_user', JSON.stringify({ email: oauthEmail, name: oauthName, picture: oauthPicture, id: userId }));
@@ -48,7 +49,7 @@ export const AuthCallback: React.FC<AuthCallbackProps> = ({ onSuccess }) => {
 
         // Case 2: Authorization code present, perform backend exchange
         if (code) {
-          const res = await fetch(`/api/auth/google/callback?code=${encodeURIComponent(code)}`, {
+          const res = await authFetch(`/api/auth/google/callback?code=${encodeURIComponent(code)}`, {
             credentials: 'include'
           });
           
@@ -62,7 +63,7 @@ export const AuthCallback: React.FC<AuthCallbackProps> = ({ onSuccess }) => {
             const newPic = redirectParams.get('oauth_picture');
             const newId = redirectParams.get('id');
 
-            if (newToken) localStorage.setItem('mooduit_session', newToken);
+            if (newToken) setInMemorySessionToken(newToken);
             if (newEmail) {
               localStorage.setItem('userEmail', newEmail);
               localStorage.setItem('mooduit_user', JSON.stringify({ email: newEmail, name: newName, picture: newPic, id: newId }));
@@ -105,7 +106,7 @@ export const AuthCallback: React.FC<AuthCallbackProps> = ({ onSuccess }) => {
           });
           if (profileRes.ok) {
             const profile = await profileRes.json();
-            const loginRes = await fetch('/api/google-login', {
+            const loginRes = await authFetch('/api/google-login', {
               method: 'POST',
               credentials: 'include',
               headers: { 'Content-Type': 'application/json' },
@@ -113,7 +114,9 @@ export const AuthCallback: React.FC<AuthCallbackProps> = ({ onSuccess }) => {
             });
             const loginData = await loginRes.json();
 
-            localStorage.setItem('mooduit_session', 'google_' + Date.now());
+            if (loginData?.sessionToken) {
+              setInMemorySessionToken(loginData.sessionToken);
+            }
             localStorage.setItem('userEmail', profile.email);
             localStorage.setItem('userName', loginData.user?.name || profile.name || 'Sobat Cuan');
             if (profile.picture) localStorage.setItem('userAvatar', profile.picture);

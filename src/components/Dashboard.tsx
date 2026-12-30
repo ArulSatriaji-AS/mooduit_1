@@ -84,6 +84,7 @@ import {
   computeUnassignedNetBalance,
   formatWalletName,
   fetchWalletsData,
+  fetchWalletsDataResult,
   createWalletAPI,
   updateWalletAPI,
   deleteWalletAPI,
@@ -529,8 +530,23 @@ export default function Dashboard({
     }
     setIsWalletsLoading(true);
     try {
-      const data = await fetchWalletsData(email);
-      setLocalWalletsData(data);
+      const result = await fetchWalletsDataResult(email);
+      if (!result.ok) {
+        toast.error(
+          result.status === 401 || result.status === 403
+            ? t("Sesi tidak valid atau akses ditolak saat memuat Dompet Aktif. Silakan masuk kembali.", "Session expired or denied while loading Active Wallets. Please sign in again.")
+            : t(`Gagal memuat Dompet Aktif: ${result.error}`, `Failed to load Active Wallets: ${result.error}`),
+          { id: "wallets-fetch-error" }
+        );
+        const cachedHasData = result.data.wallets.length > 0 || result.data.pockets.length > 0;
+        if (cachedHasData) {
+          setLocalWalletsData((prev) =>
+            prev.wallets.length > 0 || prev.pockets.length > 0 ? prev : result.data
+          );
+        }
+        return;
+      }
+      setLocalWalletsData(result.data);
       localStorage.setItem("pockets_initialized", "true");
     } finally {
       setIsWalletsLoading(false);

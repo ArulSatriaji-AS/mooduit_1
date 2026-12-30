@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { Camera, Image as ImageIcon, Check, X, Loader2, Save, AlertCircle, RefreshCw, Sparkles, Lock, Keyboard } from 'lucide-react';
 import { insertTransaction } from '../utils/api';
 import { getDeviceLocalDate } from '../utils/monthlyCycle';
-import { Wallet, fetchWalletsData, matchWalletBySource, dispatchWalletsUpdated, formatWalletName } from '../utils/wallets';
+import { Wallet, fetchWalletsDataResult, matchWalletBySource, dispatchWalletsUpdated, formatWalletName } from '../utils/wallets';
 import { callGeminiHybrid } from '../utils/geminiClient';
 import { toast } from 'react-hot-toast';
 import { EXPENSE_CATEGORIES } from './CategoryIcon';
@@ -28,8 +28,14 @@ export default function Scanner({ onNavigate, transactions, setTransactions, wal
     const loadW = async () => {
       const email = localStorage.getItem('userEmail') || '';
       if (!email) return;
-      const d = await fetchWalletsData(email);
-      setLocalWallets(d.wallets);
+      const result = await fetchWalletsDataResult(email);
+      if (!result.ok) {
+        if (result.data.wallets.length > 0) {
+          setLocalWallets((prev) => (prev.length > 0 ? prev : result.data.wallets));
+        }
+        return;
+      }
+      setLocalWallets(result.data.wallets);
     };
     if (!propWallets) loadW();
     window.addEventListener('walletsUpdated', loadW);

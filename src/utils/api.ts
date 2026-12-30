@@ -189,40 +189,67 @@ export function saveLocalTransactions(user_email: string | undefined, list: any[
   }
 }
 
-export async function fetchAllTransactions(user_email?: string): Promise<any[]> {
-  if (!user_email) return [];
-  const res = await safeFetchJson<any[]>(`/api/transactions?user_email=${encodeURIComponent(user_email)}`, {
+export interface TransactionsFetchResult {
+  ok: boolean;
+  status: number;
+  error: string | null;
+  transactions: any[];
+  fromCache: boolean;
+}
+
+export async function fetchAllTransactionsResult(user_email?: string): Promise<TransactionsFetchResult> {
+  const cleanEmail = String(user_email || '').trim().toLowerCase();
+  if (!cleanEmail) {
+    return { ok: true, status: 200, error: null, transactions: [], fromCache: false };
+  }
+  const res = await safeFetchJson<any[]>(`/api/transactions?user_email=${encodeURIComponent(cleanEmail)}`, {
     credentials: 'include',
-    headers: { 'user-email': user_email },
+    headers: { 'user-email': cleanEmail },
   });
   if (!res.ok || !Array.isArray(res.data)) {
-    console.warn("Transactions fetch fallback to local cache:", res.error);
-    return loadLocalTransactions(user_email);
+    const errorMsg = res.error || 'Gagal memuat riwayat transaksi dari server.';
+    console.error('[Transactions] Request ditolak/gagal:', { status: res.status, error: errorMsg });
+    return {
+      ok: false,
+      status: res.status,
+      error: errorMsg,
+      transactions: loadLocalTransactions(cleanEmail),
+      fromCache: true,
+    };
   }
   const mapped = res.data.map(mapDBToFrontend);
-  saveLocalTransactions(user_email, mapped);
-  return mapped;
+  saveLocalTransactions(cleanEmail, mapped);
+  return { ok: true, status: res.status, error: null, transactions: mapped, fromCache: false };
+}
+
+export async function fetchAllTransactions(user_email?: string): Promise<any[]> {
+  const result = await fetchAllTransactionsResult(user_email);
+  return result.transactions;
 }
 
 export async function insertTransaction(tx: any, user_email?: string): Promise<any> {
-  if (!user_email) return tx;
+  const cleanEmail = String(user_email || '').trim().toLowerCase();
+  if (!cleanEmail) return tx;
   const dbPayload = {
     ...mapFrontendToDB(tx),
-    user_email,
+    user_email: cleanEmail,
     clientLocalDate: new Date().toLocaleDateString('en-CA')
   };
   const res = await safeFetchJson<any>('/api/transactions', {
     method: 'POST',
     credentials: 'include',
-    headers: { 'Content-Type': 'application/json', 'user-email': user_email },
+    headers: { 'Content-Type': 'application/json', 'user-email': cleanEmail },
     body: JSON.stringify(dbPayload)
   });
   const savedTx = res.ok && res.data ? mapDBToFrontend(res.data) : { ...tx, id: tx.id || `local_${Date.now()}` };
   if (!res.ok) {
-    console.warn("Error inserting transaction to DB (kept locally):", res.error);
+    console.error('[Transactions] Gagal menyimpan transaksi ke DB:', { status: res.status, error: res.error });
+    if (res.status === 401 || res.status === 403) {
+      return savedTx;
+    }
   }
-  const current = loadLocalTransactions(user_email).filter((item) => String(item.id) !== String(savedTx.id));
-  saveLocalTransactions(user_email, [savedTx, ...current]);
+  const current = loadLocalTransactions(cleanEmail).filter((item) => String(item.id) !== String(savedTx.id));
+  saveLocalTransactions(cleanEmail, [savedTx, ...current]);
   if (res.ok && res.data?.createdWallet && typeof window !== 'undefined') {
     window.dispatchEvent(new Event('walletsUpdated'));
   }
@@ -230,38 +257,43 @@ export async function insertTransaction(tx: any, user_email?: string): Promise<a
 }
 
 export async function updateTransactionDB(id: string | number, tx: any, user_email?: string): Promise<any> {
-  if (!user_email) return tx;
-  const dbPayload = { ...mapFrontendToDB(tx), user_email };
-  const res = await safeFetchJson<any>(`/api/transactions/${id}`, {
+  const cleanEmail = String(user_email || '').trim().toLowerCase();
+  if (!cleanEmail) return tx;
+  const dbPayload = { ...mapFrontendToDB(tx), user_email: cleanEmail };
+  const res = await safeFetchJson<any>(`/api/transactions/${encodeURIComponent(String(id))}`, {
     method: 'PUT',
     credentials: 'include',
-    headers: { 'Content-Type': 'application/json', 'user-email': user_email },
+    headers: { 'Content-Type': 'application/json', 'user-email': cleanEmail },
     body: JSON.stringify(dbPayload)
   });
   const updatedTx = res.ok && res.data ? mapDBToFrontend(res.data) : { ...tx, id };
   if (!res.ok) {
-    console.warn("Error updating transaction in DB (kept locally):", res.error);
+    console.error('[Transactions] Gagal memperbarui transaksi di DB:', { status: res.status, error: res.error });
+    if (res.status === 401 || res.status === 403) {
+      return updatedTx;
+    }
   }
-  const current = loadLocalTransactions(user_email).map((item) =>
+  const current = loadLocalTransactions(cleanEmail).map((item) =>
     String(item.id) === String(id) ? updatedTx : item
   );
-  saveLocalTransactions(user_email, current);
+  saveLocalTransactions(cleanEmail, current);
   return updatedTx;
 }
 
 export async function deleteTransactionDB(id: string | number, user_email?: string): Promise<boolean> {
-  if (!user_email) return false;
-  const res = await safeFetchJson<any>(`/api/transactions/${id}?user_email=${encodeURIComponent(user_email)}`, {
+  const cleanEmail = String(user_email || '').trim().toLowerCase();
+  if (!cleanEmail) return false;
+  const res = await safeFetchJson<any>(`/api/transactions/${encodeURIComponent(String(id))}?user_email=${encodeURIComponent(cleanEmail)}`, {
     method: 'DELETE',
     credentials: 'include',
-    headers: { 'user-email': user_email },
+    headers: { 'user-email': cleanEmail },
   });
   if (!res.ok) {
-    console.warn("Error deleting transaction in DB:", res.error);
+    console.error('[Transactions] Gagal menghapus transaksi di DB:', { status: res.status, error: res.error });
     return false;
   }
-  const current = loadLocalTransactions(user_email).filter((item) => String(item.id) !== String(id));
-  saveLocalTransactions(user_email, current);
+  const current = loadLocalTransactions(cleanEmail).filter((item) => String(item.id) !== String(id));
+  saveLocalTransactions(cleanEmail, current);
   return !!res.data?.success;
 }
 

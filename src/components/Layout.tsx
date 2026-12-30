@@ -6,7 +6,7 @@ import Logo from './Logo';
 import { useThemeLanguage } from '../context/ThemeLanguageContext';
 import { insertTransaction } from '../utils/api';
 import { getDeviceLocalDate } from '../utils/monthlyCycle';
-import { Wallet, fetchWalletsData, dispatchWalletsUpdated, formatWalletName } from '../utils/wallets';
+import { Wallet, fetchWalletsDataResult, dispatchWalletsUpdated, formatWalletName } from '../utils/wallets';
 import { ensureGuestDefaultCashWalletIfNone, loadGuestWalletsData } from '../utils/guestStorage';
 import { CategoryIcon, EXPENSE_CATEGORIES, INCOME_CATEGORIES } from './CategoryIcon';
 
@@ -69,8 +69,14 @@ export default function Layout({ children, activePage, onNavigate, pendingData, 
         setLocalWallets([]);
         return;
       }
-      const data = await fetchWalletsData(email);
-      setLocalWallets(data.wallets);
+      const result = await fetchWalletsDataResult(email);
+      if (!result.ok) {
+        if (result.data.wallets.length > 0) {
+          setLocalWallets((prev) => (prev.length > 0 ? prev : result.data.wallets));
+        }
+        return;
+      }
+      setLocalWallets(result.data.wallets);
     };
     if (!propWallets) {
       loadWallets();

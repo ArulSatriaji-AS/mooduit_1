@@ -722,7 +722,7 @@ app.use((req: any, res: any, next: any) => {
     res.setHeader("Access-Control-Allow-Credentials", "true");
   }
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, user-email");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, user-email, x-user-id");
   if (req.method === "OPTIONS") {
     return res.sendStatus(200);
   }
@@ -774,13 +774,15 @@ app.use((req: any, res: any, next: any) => {
   }
   req.authUser = authUser;
 
-  // Enforce account ownership when client specifies email/user_email
+  // Enforce account ownership when client specifies email/user_email or email-shaped x-user-id
+  const xUserIdHeader = typeof req.headers?.["x-user-id"] === "string" ? req.headers["x-user-id"].trim() : "";
   const requestedEmails = [
     req.query?.user_email,
     req.query?.email,
     req.body?.user_email,
     req.body?.email,
     req.headers?.["user-email"],
+    xUserIdHeader.includes("@") ? xUserIdHeader : "",
   ]
     .filter((v) => typeof v === "string" && v.trim() !== "")
     .map((v) => String(v).trim().toLowerCase());
@@ -842,16 +844,28 @@ app.post('/api/logout', (req, res) => {
 
 // Synchronous Routes Definition - Crucial for Vercel Serverless Function Mapping
 
+function resolveAuthenticatedEmail(req: any): string | null {
+  const sessionEmail = req?.authUser?.email ? normalizeEmail(req.authUser.email) : "";
+  if (sessionEmail) return sessionEmail;
+  const fallbackToken = extractSessionToken(req);
+  const verified = verifySessionToken(fallbackToken);
+  if (verified?.email) {
+    req.authUser = verified;
+    return normalizeEmail(verified.email);
+  }
+  return null;
+}
+
 app.get("/api/transactions", async (req, res) => {
   try {
     const db = getDb();
-    const user_email = req.query.user_email || req.headers["user-email"];
+    const user_email = resolveAuthenticatedEmail(req);
     if (!user_email) {
-      return res.status(400).json({ error: "Email pengguna wajib disertakan" });
+      return res.status(401).json({ error: "Sesi autentikasi tidak valid atau telah berakhir. Silakan login kembali." });
     }
     const result = await db.execute({
       sql: "SELECT * FROM transactions WHERE LOWER(user_email) = LOWER(?) ORDER BY created_at DESC, recorded_at DESC, id DESC",
-      args: [String(user_email)]
+      args: [user_email]
     });
     res.json(result.rows);
   } catch (err: any) {
@@ -1230,10 +1244,10 @@ app.post(["/api/streak/restore", "/api/users/streak/restore"], async (req: any, 
 app.post("/api/transactions", async (req, res) => {
   try {
     const db = getDb();
-    const { amount, type, category, description, created_at, id, user_email, wallet_id } = req.body;
-    const email = user_email || req.headers["user-email"];
+    const { amount, type, category, description, created_at, id, wallet_id } = req.body;
+    const email = resolveAuthenticatedEmail(req);
     if (!email) {
-      return res.status(400).json({ error: "Email pengguna wajib disertakan" });
+      return res.status(401).json({ error: "Sesi autentikasi tidak valid atau telah berakhir. Silakan login kembali." });
     }
     const serverTodayParts = getDatePartsInTimeZone(new Date(), process.env.BIRTHDAY_TIMEZONE || "Asia/Makassar");
     const serverTodayStr = `${serverTodayParts.year}-${serverTodayParts.month}-${serverTodayParts.day}`;
@@ -1292,15 +1306,15 @@ app.put("/api/transactions/:id", async (req, res) => {
   try {
     const db = getDb();
     const { id } = req.params;
-    const { amount, type, category, description, created_at, user_email, wallet_id } = req.body;
-    const email = user_email || req.headers["user-email"];
+    const { amount, type, category, description, created_at, wallet_id } = req.body;
+    const email = resolveAuthenticatedEmail(req);
     if (!email) {
-      return res.status(400).json({ error: "Email pengguna wajib disertakan" });
+      return res.status(401).json({ error: "Sesi autentikasi tidak valid atau telah berakhir. Silakan login kembali." });
     }
     
     const result = await db.execute({
-      sql: "SELECT * FROM transactions WHERE id = ? AND user_email = ?",
-      args: [id, String(email)]
+      sql: "SELECT * FROM transactions WHERE id = ? AND LOWER(user_email) = LOWER(?)",
+      args: [id, email]
     });
     if (result.rows.length === 0) {
       return res.status(404).json({ error: "Transaction not found or unauthorized" });
@@ -1310,7 +1324,7 @@ app.put("/api/transactions/:id", async (req, res) => {
     const nextWalletId = wallet_id !== undefined ? (wallet_id ? String(wallet_id).trim() : null) : (existing.wallet_id ? String(existing.wallet_id) : null);
     const updated = {
       id,
-      user_email: String(email),
+      user_email: email,
       amount: amount !== undefined ? Number(amount) : Number(existing.amount),
       type: type !== undefined ? (type === 'income' ? 'income' : 'expense') : String(existing.type),
       category: category !== undefined ? category : String(existing.category),
@@ -1320,8 +1334,8 @@ app.put("/api/transactions/:id", async (req, res) => {
     };
     
     await db.execute({
-      sql: "UPDATE transactions SET amount = ?, type = ?, category = ?, description = ?, created_at = ?, wallet_id = ? WHERE id = ? AND user_email = ?",
-      args: [updated.amount, updated.type, updated.category, updated.description, updated.created_at, updated.wallet_id, id, String(email)]
+      sql: "UPDATE transactions SET amount = ?, type = ?, category = ?, description = ?, created_at = ?, wallet_id = ? WHERE id = ? AND LOWER(user_email) = LOWER(?)",
+      args: [updated.amount, updated.type, updated.category, updated.description, updated.created_at, updated.wallet_id, id, email]
     });
 
     res.json(updated);
@@ -1334,14 +1348,14 @@ app.delete("/api/transactions/:id", async (req, res) => {
   try {
     const db = getDb();
     const { id } = req.params;
-    const user_email = req.query.user_email || req.headers["user-email"];
+    const user_email = resolveAuthenticatedEmail(req);
     if (!user_email) {
-      return res.status(400).json({ error: "Email pengguna wajib disertakan" });
+      return res.status(401).json({ error: "Sesi autentikasi tidak valid atau telah berakhir. Silakan login kembali." });
     }
     
     await db.execute({
-      sql: "DELETE FROM transactions WHERE id = ? AND user_email = ?",
-      args: [id, String(user_email)]
+      sql: "DELETE FROM transactions WHERE id = ? AND LOWER(user_email) = LOWER(?)",
+      args: [id, user_email]
     });
     res.json({ success: true });
   } catch (err: any) {
@@ -1608,9 +1622,9 @@ async function getUserWalletsAndPockets(db: any, rawEmail: string) {
 app.get("/api/wallets", async (req, res) => {
   try {
     const db = getDb();
-    const email = String(req.query.user_email || req.headers["user-email"] || "").trim();
+    const email = resolveAuthenticatedEmail(req);
     if (!email) {
-      return res.status(400).json({ error: "Email pengguna wajib disertakan" });
+      return res.status(401).json({ error: "Sesi autentikasi tidak valid atau telah berakhir. Silakan login kembali." });
     }
     const data = await getUserWalletsAndPockets(db, email);
     return res.json(data);
@@ -1622,9 +1636,9 @@ app.get("/api/wallets", async (req, res) => {
 app.post("/api/wallets", async (req, res) => {
   try {
     const db = getDb();
-    const { user_email, name, icon, color_preset, initial_balance } = req.body || {};
-    const email = String(user_email || req.headers["user-email"] || "").trim();
-    if (!email) return res.status(400).json({ error: "Email pengguna wajib disertakan" });
+    const { name, icon, color_preset, initial_balance } = req.body || {};
+    const email = resolveAuthenticatedEmail(req);
+    if (!email) return res.status(401).json({ error: "Sesi autentikasi tidak valid atau telah berakhir. Silakan login kembali." });
     const cleanName = String(name || "")
       .trim()
       .slice(0, 40)
@@ -1678,9 +1692,9 @@ app.put("/api/wallets/:id", async (req, res) => {
   try {
     const db = getDb();
     const { id } = req.params;
-    const { user_email, name, icon, color_preset, initial_balance } = req.body || {};
-    const email = String(user_email || req.headers["user-email"] || "").trim();
-    if (!email) return res.status(400).json({ error: "Email pengguna wajib disertakan" });
+    const { name, icon, color_preset, initial_balance } = req.body || {};
+    const email = resolveAuthenticatedEmail(req);
+    if (!email) return res.status(401).json({ error: "Sesi autentikasi tidak valid atau telah berakhir. Silakan login kembali." });
 
     const existing = await db.execute({
       sql: "SELECT * FROM wallets WHERE id = ? AND LOWER(user_email) = LOWER(?)",
@@ -1715,8 +1729,8 @@ app.delete("/api/wallets/:id", async (req, res) => {
   try {
     const db = getDb();
     const { id } = req.params;
-    const email = String(req.query.user_email || req.headers["user-email"] || "").trim();
-    if (!email) return res.status(400).json({ error: "Email pengguna wajib disertakan" });
+    const email = resolveAuthenticatedEmail(req);
+    if (!email) return res.status(401).json({ error: "Sesi autentikasi tidak valid atau telah berakhir. Silakan login kembali." });
 
     await db.execute({
       sql: "UPDATE transactions SET wallet_id = NULL WHERE wallet_id = ? AND LOWER(user_email) = LOWER(?)",
@@ -1756,8 +1770,8 @@ app.post("/api/wallets/transfer", async (req, res) => {
       note,
       clientLocalDate,
     } = req.body || {};
-    const email = String(user_email || req.headers["user-email"] || "").trim();
-    if (!email) return res.status(400).json({ error: "Email pengguna wajib disertakan" });
+    const email = resolveAuthenticatedEmail(req);
+    if (!email) return res.status(401).json({ error: "Sesi autentikasi tidak valid atau telah berakhir. Silakan login kembali." });
 
     const srcType: "wallet" | "pocket" = from_type === "pocket" ? "pocket" : "wallet";
     const dstType: "wallet" | "pocket" = to_type === "pocket" ? "pocket" : "wallet";
@@ -1918,8 +1932,8 @@ app.delete("/api/wallets/transfer/:id", async (req, res) => {
   try {
     const db = getDb();
     const { id } = req.params;
-    const email = String(req.query.user_email || req.headers["user-email"] || "").trim();
-    if (!email) return res.status(400).json({ error: "Email pengguna wajib disertakan" });
+    const email = resolveAuthenticatedEmail(req);
+    if (!email) return res.status(401).json({ error: "Sesi autentikasi tidak valid atau telah berakhir. Silakan login kembali." });
     await db.execute({
       sql: "DELETE FROM wallet_transfers WHERE id = ? AND LOWER(user_email) = LOWER(?)",
       args: [id, email],
@@ -2127,8 +2141,8 @@ app.delete("/api/pockets/movements/:id", async (req, res) => {
 app.get("/api/debts", async (req, res) => {
   try {
     const db = getDb();
-    const email = String(req.query.user_email || req.headers["user-email"] || "").trim();
-    if (!email) return res.status(400).json({ error: "Email pengguna wajib disertakan" });
+    const email = resolveAuthenticatedEmail(req);
+    if (!email) return res.status(401).json({ error: "Sesi autentikasi tidak valid atau telah berakhir. Silakan login kembali." });
     const dRes = await db.execute({
       sql: "SELECT * FROM debts WHERE LOWER(user_email) = LOWER(?) ORDER BY created_at DESC",
       args: [email],
@@ -2152,9 +2166,9 @@ app.get("/api/debts", async (req, res) => {
 app.post("/api/debts", async (req, res) => {
   try {
     const db = getDb();
-    const { user_email, name, total_amount, remaining_amount, note, due_date } = req.body || {};
-    const email = String(user_email || req.headers["user-email"] || "").trim();
-    if (!email) return res.status(400).json({ error: "Email pengguna wajib disertakan" });
+    const { name, total_amount, remaining_amount, note, due_date } = req.body || {};
+    const email = resolveAuthenticatedEmail(req);
+    if (!email) return res.status(401).json({ error: "Sesi autentikasi tidak valid atau telah berakhir. Silakan login kembali." });
     const cleanName = String(name || "").trim().slice(0, 80);
     if (!cleanName) return res.status(400).json({ error: "Nama pemberi/keperluan utang wajib diisi" });
     const totalAmt = Math.max(0, Math.round(Number(total_amount) || 0));
@@ -2182,9 +2196,9 @@ app.put("/api/debts/:id", async (req, res) => {
   try {
     const db = getDb();
     const { id } = req.params;
-    const { user_email, name, total_amount, remaining_amount, note, due_date } = req.body || {};
-    const email = String(user_email || req.headers["user-email"] || "").trim();
-    if (!email) return res.status(400).json({ error: "Email pengguna wajib disertakan" });
+    const { name, total_amount, remaining_amount, note, due_date } = req.body || {};
+    const email = resolveAuthenticatedEmail(req);
+    if (!email) return res.status(401).json({ error: "Sesi autentikasi tidak valid atau telah berakhir. Silakan login kembali." });
     const existingRes = await db.execute({
       sql: "SELECT * FROM debts WHERE id = ? AND LOWER(user_email) = LOWER(?)",
       args: [id, email],
@@ -2214,8 +2228,8 @@ app.delete("/api/debts/:id", async (req, res) => {
   try {
     const db = getDb();
     const { id } = req.params;
-    const email = String(req.query.user_email || req.headers["user-email"] || "").trim();
-    if (!email) return res.status(400).json({ error: "Email pengguna wajib disertakan" });
+    const email = resolveAuthenticatedEmail(req);
+    if (!email) return res.status(401).json({ error: "Sesi autentikasi tidak valid atau telah berakhir. Silakan login kembali." });
     await db.execute({
       sql: "DELETE FROM debts WHERE id = ? AND LOWER(user_email) = LOWER(?)",
       args: [id, email],
@@ -2230,9 +2244,9 @@ app.post("/api/debts/:id/pay", async (req, res) => {
   try {
     const db = getDb();
     const { id } = req.params;
-    const { user_email, amount, wallet_id, note, clientLocalDate } = req.body || {};
-    const email = String(user_email || req.headers["user-email"] || "").trim();
-    if (!email) return res.status(400).json({ error: "Email pengguna wajib disertakan" });
+    const { amount, wallet_id, note, clientLocalDate } = req.body || {};
+    const email = resolveAuthenticatedEmail(req);
+    if (!email) return res.status(401).json({ error: "Sesi autentikasi tidak valid atau telah berakhir. Silakan login kembali." });
 
     const dRes = await db.execute({
       sql: "SELECT * FROM debts WHERE id = ? AND LOWER(user_email) = LOWER(?)",
