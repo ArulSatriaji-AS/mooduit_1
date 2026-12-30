@@ -94,6 +94,79 @@ export function getAuthHeaders(extra?: HeadersInit): Headers {
   return headers;
 }
 
+const SKIP_REFRESH_PATHS = new Set([
+  '/api/auth',
+  '/api/auth/session',
+  '/api/auth/refresh',
+  '/api/login',
+  '/api/register',
+  '/api/demo-login',
+  '/api/google-login',
+  '/api/logout',
+  '/api/ping',
+]);
+
+export function decodeTokenEmailHint(token: string | null | undefined): string | null {
+  if (!token || typeof token !== 'string') return null;
+  const parts = token.trim().split('.');
+  if (parts.length !== 2 || !parts[0]) return null;
+  try {
+    const b64 = parts[0].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
+    const jsonStr = typeof atob === 'function' ? atob(padded) : '';
+    if (!jsonStr) return null;
+    const payload = JSON.parse(jsonStr);
+    if (typeof payload?.exp === 'number' && Date.now() > payload.exp) {
+      return null;
+    }
+    return payload?.email ? normalizeEmail(payload.email) : null;
+  } catch {
+    return null;
+  }
+}
+
+let activeRefreshPromise: Promise<string | null> | null = null;
+
+export async function refreshSessionToken(): Promise<string | null> {
+  if (typeof window === 'undefined') return null;
+  if (activeRefreshPromise) return activeRefreshPromise;
+
+  activeRefreshPromise = (async () => {
+    try {
+      const headers = new Headers();
+      const existing = getInMemorySessionToken();
+      if (existing) {
+        headers.set('Authorization', `Bearer ${existing}`);
+      }
+      const res = await nativeFetch('/api/auth/session', {
+        method: 'GET',
+        credentials: 'include',
+        headers,
+      });
+      if (!res.ok) return null;
+      const data = await res.json().catch(() => null);
+      if (data && typeof data.sessionToken === 'string' && data.sessionToken.trim()) {
+        const cleanToken = data.sessionToken.trim();
+        setInMemorySessionToken(cleanToken);
+        try {
+          if (data.id) window.localStorage.setItem('userId', String(data.id));
+          if (data.email) window.localStorage.setItem('userEmail', normalizeEmail(data.email));
+        } catch {
+          // ignore storage access errors
+        }
+        return cleanToken;
+      }
+      return null;
+    } catch {
+      return null;
+    } finally {
+      activeRefreshPromise = null;
+    }
+  })();
+
+  return activeRefreshPromise;
+}
+
 function getApiPathname(input: RequestInfo | URL): string | null {
   try {
     const rawUrl =
@@ -123,15 +196,37 @@ export async function authFetch(input: RequestInfo | URL, init?: RequestInit): P
     return nativeFetch(input, init);
   }
 
-  const nextInit: RequestInit = { ...init };
-  if (!nextInit.credentials) {
-    nextInit.credentials = 'include';
-  }
-  nextInit.headers = getAuthHeaders(
-    nextInit.headers ?? (input instanceof Request ? input.headers : undefined),
-  );
+  const canRefresh = !SKIP_REFRESH_PATHS.has(pathname);
+  const storedEmail =
+    typeof window !== 'undefined' ? normalizeEmail(window.localStorage.getItem('userEmail')) : '';
 
-  const response = await nativeFetch(input, nextInit);
+  if (canRefresh && storedEmail) {
+    const currentToken = getInMemorySessionToken();
+    const tokenEmail = decodeTokenEmailHint(currentToken);
+    if (!currentToken || (tokenEmail && tokenEmail !== storedEmail)) {
+      await refreshSessionToken();
+    }
+  }
+
+  const buildInit = (): RequestInit => {
+    const nextInit: RequestInit = { ...init };
+    if (!nextInit.credentials) {
+      nextInit.credentials = 'include';
+    }
+    nextInit.headers = getAuthHeaders(
+      nextInit.headers ?? (input instanceof Request ? input.headers : undefined),
+    );
+    return nextInit;
+  };
+
+  let response = await nativeFetch(input, buildInit());
+
+  if (canRefresh && response.status === 401) {
+    const refreshed = await refreshSessionToken();
+    if (refreshed) {
+      response = await nativeFetch(input, buildInit());
+    }
+  }
 
   if (pathname === '/api/logout' && response.ok) {
     clearInMemorySessionToken();

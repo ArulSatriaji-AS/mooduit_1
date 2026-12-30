@@ -6,8 +6,37 @@ export const GOOGLE_NO_PASSWORD_MESSAGE =
 
 const SCRYPT_KEY_LENGTH = 64;
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
-const FALLBACK_SESSION_SECRET =
-  (process.env.SESSION_SECRET || '').trim() || crypto.randomBytes(32).toString('hex');
+let cachedFallbackSecret: string | null = null;
+
+export function getSessionSecret(): string {
+  const explicit = (process.env.SESSION_SECRET || '').trim();
+  if (explicit) return explicit;
+  if (cachedFallbackSecret) return cachedFallbackSecret;
+
+  // Derive a stable server-only HMAC secret from configured backend secrets so
+  // restarts and serverless cold starts do not invalidate active user sessions.
+  const seedMaterial = [
+    process.env.TURSO_AUTH_TOKEN || '',
+    process.env.GOOGLE_CLIENT_SECRET || '',
+    process.env.GEMINI_API_KEY || '',
+    process.env.RESEND_API_KEY || '',
+    process.env.SMTP_PASSWORD || '',
+    process.env.TURSO_DATABASE_URL || '',
+  ]
+    .map((v) => v.trim())
+    .filter(Boolean)
+    .join('|');
+
+  if (seedMaterial) {
+    cachedFallbackSecret = crypto
+      .createHmac('sha256', 'mooduit-stable-session-key-v1')
+      .update(seedMaterial)
+      .digest('hex');
+  } else {
+    cachedFallbackSecret = crypto.randomBytes(32).toString('hex');
+  }
+  return cachedFallbackSecret;
+}
 
 export function normalizeEmail(raw: unknown): string {
   return String(raw || '').trim().toLowerCase();
@@ -601,7 +630,7 @@ function createStandaloneToken(user: { id: any; email: string }): string {
     exp: now + SESSION_TTL_MS,
   };
   const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
-  const sig = crypto.createHmac('sha256', FALLBACK_SESSION_SECRET).update(encoded).digest('base64url');
+  const sig = crypto.createHmac('sha256', getSessionSecret()).update(encoded).digest('base64url');
   return `${encoded}.${sig}`;
 }
 
@@ -610,7 +639,7 @@ function verifyStandaloneToken(token: string | null | undefined): { id: string; 
   const parts = token.trim().split('.');
   if (parts.length !== 2) return null;
   const [encoded, sig] = parts;
-  const expected = crypto.createHmac('sha256', FALLBACK_SESSION_SECRET).update(encoded).digest('base64url');
+  const expected = crypto.createHmac('sha256', getSessionSecret()).update(encoded).digest('base64url');
   const a = Buffer.from(sig, 'utf8');
   const b = Buffer.from(expected, 'utf8');
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;

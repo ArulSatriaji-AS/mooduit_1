@@ -15,6 +15,7 @@ import {
   registerOrLinkWithPassword,
   setPasswordForUser,
   serializeUser,
+  getSessionSecret,
 } from "./auth.js";
 import dotenv from "dotenv";
 import fs from "fs/promises";
@@ -503,8 +504,6 @@ const PORT = 3000;
 
 app.use(express.json({ limit: '12mb' }));
 
-const SESSION_SECRET =
-  (process.env.SESSION_SECRET || "").trim() || crypto.randomBytes(32).toString("hex");
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 
 function createSessionToken(user: { id: any; email: string }): string {
@@ -517,7 +516,7 @@ function createSessionToken(user: { id: any; email: string }): string {
   };
   const encodedPayload = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
   const signature = crypto
-    .createHmac("sha256", SESSION_SECRET)
+    .createHmac("sha256", getSessionSecret())
     .update(encodedPayload)
     .digest("base64url");
   return `${encodedPayload}.${signature}`;
@@ -531,7 +530,7 @@ function verifySessionToken(token: string | null | undefined): { id: string; ema
   if (!encodedPayload || !providedSig) return null;
 
   const expectedSig = crypto
-    .createHmac("sha256", SESSION_SECRET)
+    .createHmac("sha256", getSessionSecret())
     .update(encodedPayload)
     .digest("base64url");
 
@@ -666,6 +665,8 @@ const PUBLIC_API_PATHS = new Set([
   "/api/demo-login",
   "/api/google-login",
   "/api/auth/google/callback",
+  "/api/auth/session",
+  "/api/auth/refresh",
   "/api/forgot-password",
   "/api/reset-password",
   "/api/feedback",
@@ -774,8 +775,10 @@ app.use((req: any, res: any, next: any) => {
   }
   req.authUser = authUser;
 
-  // Enforce account ownership when client specifies email/user_email or email-shaped x-user-id
+  // Enforce account ownership when client specifies email/user_email or email-shaped x-user-id/userId
   const xUserIdHeader = typeof req.headers?.["x-user-id"] === "string" ? req.headers["x-user-id"].trim() : "";
+  const queryUserId = typeof req.query?.userId === "string" ? req.query.userId.trim() : "";
+  const bodyUserId = typeof req.body?.userId === "string" ? req.body.userId.trim() : "";
   const requestedEmails = [
     req.query?.user_email,
     req.query?.email,
@@ -783,6 +786,8 @@ app.use((req: any, res: any, next: any) => {
     req.body?.email,
     req.headers?.["user-email"],
     xUserIdHeader.includes("@") ? xUserIdHeader : "",
+    queryUserId.includes("@") ? queryUserId : "",
+    bodyUserId.includes("@") ? bodyUserId : "",
   ]
     .filter((v) => typeof v === "string" && v.trim() !== "")
     .map((v) => String(v).trim().toLowerCase());
@@ -842,7 +847,64 @@ app.post('/api/logout', (req, res) => {
   return res.status(200).json({ success: true });
 });
 
+app.all(["/api/auth/session", "/api/auth/refresh"], async (req: any, res: any) => {
+  if (req.method !== "GET" && req.method !== "POST") {
+    return res.status(405).json({ error: "Method not allowed" });
+  }
+  try {
+    const token = extractSessionToken(req);
+    const authUser = verifySessionToken(token);
+    if (!authUser) {
+      return res.status(401).json({
+        error: "Sesi autentikasi tidak valid atau telah berakhir. Silakan login kembali.",
+      });
+    }
+    const db = getDb();
+    const userRes = await db.execute({
+      sql: "SELECT * FROM users WHERE LOWER(email) = LOWER(?) LIMIT 1",
+      args: [authUser.email],
+    });
+    if (!userRes.rows || userRes.rows.length === 0) {
+      return res.status(401).json({
+        error: "Akun sesi tidak ditemukan. Silakan login kembali.",
+      });
+    }
+    const userRow: any = userRes.rows[0];
+    const freshToken = createSessionToken({ id: userRow.id || authUser.id, email: userRow.email || authUser.email });
+    setSessionCookie(req, res, freshToken);
+    return res.status(200).json(serializeUser(userRow, { sessionToken: freshToken }));
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Gagal memperbarui sesi autentikasi." });
+  }
+});
+
 // Synchronous Routes Definition - Crucial for Vercel Serverless Function Mapping
+
+async function validateUserIdAgainstDb(req: any, email: string): Promise<boolean> {
+  const candidates = [
+    typeof req.headers?.["x-user-id"] === "string" ? req.headers["x-user-id"].trim() : "",
+    typeof req.query?.userId === "string" ? req.query.userId.trim() : "",
+    typeof req.body?.userId === "string" ? req.body.userId.trim() : "",
+  ].filter(Boolean);
+  if (candidates.length === 0) return true;
+  const authId = String(req?.authUser?.id || "").trim();
+  const nonEmailCandidates = candidates.filter((c) => !c.includes("@"));
+  if (nonEmailCandidates.every((c) => c === authId || c.toLowerCase() === email)) {
+    return true;
+  }
+  try {
+    const db = getDb();
+    const rowRes = await db.execute({
+      sql: "SELECT id, email FROM users WHERE LOWER(email) = LOWER(?) LIMIT 1",
+      args: [email],
+    });
+    if (!rowRes.rows || rowRes.rows.length === 0) return false;
+    const dbId = String((rowRes.rows[0] as any).id || "").trim();
+    return nonEmailCandidates.every((c) => c === dbId || c.toLowerCase() === email);
+  } catch {
+    return false;
+  }
+}
 
 function resolveAuthenticatedEmail(req: any): string | null {
   const sessionEmail = req?.authUser?.email ? normalizeEmail(req.authUser.email) : "";
@@ -855,6 +917,22 @@ function resolveAuthenticatedEmail(req: any): string | null {
   }
   return null;
 }
+
+app.use(["/api/transactions", "/api/wallets", "/api/debts"], async (req: any, res: any, next: any) => {
+  const email = resolveAuthenticatedEmail(req);
+  if (!email) {
+    return res.status(401).json({
+      error: "Sesi autentikasi tidak valid atau telah berakhir. Silakan login kembali.",
+    });
+  }
+  const idValid = await validateUserIdAgainstDb(req, email);
+  if (!idValid) {
+    return res.status(403).json({
+      error: "Akses ditolak: parameter userId/x-user-id tidak sesuai dengan akun sesi aktif.",
+    });
+  }
+  return next();
+});
 
 app.get("/api/transactions", async (req, res) => {
   try {

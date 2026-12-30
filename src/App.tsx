@@ -62,7 +62,14 @@ import {
   SavedAccount,
   upsertSavedAccount,
 } from './utils/savedAccounts';
-import { authFetch, clearInMemorySessionToken, setInMemorySessionToken, normalizeEmail } from './utils/authFetch';
+import {
+  authFetch,
+  clearInMemorySessionToken,
+  setInMemorySessionToken,
+  getInMemorySessionToken,
+  decodeTokenEmailHint,
+  normalizeEmail,
+} from './utils/authFetch';
 
 type Page = 'landing' | 'auth' | 'dashboard' | 'scanner' | 'history' | 'wishlist' | 'settings' | 'smart-budget' | 'analisa' | 'callback';
 
@@ -881,6 +888,21 @@ export default function App() {
   };
 
   const handleSwitchAccount = (account: SavedAccount) => {
+    const targetEmail = normalizeEmail(account.email);
+    const activeTokenEmail = decodeTokenEmailHint(getInMemorySessionToken());
+    if (activeTokenEmail && targetEmail && activeTokenEmail !== targetEmail) {
+      clearInMemorySessionToken();
+      openAuthModal('login', 'default');
+      const isEn = localStorage.getItem('language') === 'en';
+      toast(
+        isEn
+          ? `Please sign in to switch to ${account.email}.`
+          : `Silakan masuk untuk beralih ke akun ${account.email}.`,
+        { id: 'switch-account-auth' }
+      );
+      return;
+    }
+
     const savedAvatar = account.avatarUrl || localStorage.getItem(`avatar_${account.email}`) || 'https://api.dicebear.com/7.x/avataaars/svg?seed=Arul';
     const nextUser = {
       id: account.id,
