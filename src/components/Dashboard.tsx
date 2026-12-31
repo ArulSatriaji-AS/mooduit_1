@@ -1932,15 +1932,19 @@ export default function Dashboard({
 
   const openPayDebtModal = (debt: DebtItem) => {
     setPayDebtModal({ open: true, debt });
-    setPayDebtAmount(debt.remaining_amount > 0 ? debt.remaining_amount.toLocaleString("id-ID") : "");
+    setPayDebtAmount("");
     setPayDebtWalletId(activeWallets[0]?.id || "");
   };
 
   const handlePayDebt = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!payDebtModal.debt) return;
-    const amt = Number(payDebtAmount.replace(/\D/g, "")) || 0;
-    if (amt <= 0) return toast.error(t("Masukkan nominal cicilan yang valid.", "Enter a valid payment amount."));
+    const remaining = Math.max(0, Number(payDebtModal.debt.remaining_amount) || 0);
+    const rawDigits = payDebtAmount.replace(/\D/g, "");
+    const enteredAmt = rawDigits ? Number(rawDigits) || 0 : 0;
+    const amt = rawDigits === "" ? remaining : Math.min(enteredAmt, remaining > 0 ? remaining : enteredAmt);
+    if (amt <= 0) return toast.error(t("Masukkan nominal pembayaran yang valid.", "Enter a valid payment amount."));
+    const isFullPayment = remaining > 0 && amt >= remaining;
 
     if (!isLoggedIn) {
       const nextList = loadGuestDebts().map((d: DebtItem) => {
@@ -1955,10 +1959,15 @@ export default function Dashboard({
       saveGuestDebts(nextList);
       setDebts(nextList);
       toast.success(
-        t(
-          `Cicilan Rp ${amt.toLocaleString("id-ID")} berhasil dicatat!`,
-          `Payment of Rp ${amt.toLocaleString("id-ID")} recorded!`,
-        ),
+        isFullPayment
+          ? t(
+              `Utang lunas! Pembayaran Rp ${amt.toLocaleString("id-ID")} berhasil dicatat.`,
+              `Debt paid off! Payment of Rp ${amt.toLocaleString("id-ID")} recorded.`,
+            )
+          : t(
+              `Pembayaran Rp ${amt.toLocaleString("id-ID")} berhasil dicatat!`,
+              `Payment of Rp ${amt.toLocaleString("id-ID")} recorded!`,
+            ),
       );
       setPayDebtModal({ open: false, debt: null });
       return;
@@ -1978,7 +1987,7 @@ export default function Dashboard({
         clientLocalDate: localDate,
       });
       if (!res.success) {
-        toast.error(res.error || t("Gagal mencicil utang.", "Failed to pay debt."));
+        toast.error(res.error || t("Gagal membayar utang.", "Failed to pay debt."));
         return;
       }
       await loadDebtsLocal();
@@ -1986,10 +1995,15 @@ export default function Dashboard({
       if (onRefreshWallets) await onRefreshWallets();
       else await loadWalletsLocal();
       toast.success(
-        t(
-          `Cicilan Rp ${amt.toLocaleString("id-ID")} berhasil dicatat!`,
-          `Payment of Rp ${amt.toLocaleString("id-ID")} recorded!`,
-        ),
+        isFullPayment
+          ? t(
+              `Utang lunas! Pembayaran Rp ${amt.toLocaleString("id-ID")} berhasil dicatat.`,
+              `Debt paid off! Payment of Rp ${amt.toLocaleString("id-ID")} recorded.`,
+            )
+          : t(
+              `Pembayaran Rp ${amt.toLocaleString("id-ID")} berhasil dicatat!`,
+              `Payment of Rp ${amt.toLocaleString("id-ID")} recorded!`,
+            ),
       );
       setPayDebtModal({ open: false, debt: null });
     } finally {
@@ -5015,7 +5029,7 @@ export default function Dashboard({
                         }}
                         className="px-3.5 py-1.5 rounded-xl bg-[#112F58] hover:bg-[#0c2240] dark:bg-[#B9AB8C] dark:hover:bg-[#a69878] text-white dark:text-[#0A192F] font-bold text-xs border-0 cursor-pointer transition-colors"
                       >
-                        {t("Cicil", "Pay")}
+                        {t("Bayar", "Pay")}
                       </button>
                     </div>
                   )}
@@ -6420,7 +6434,7 @@ export default function Dashboard({
             >
               <div className="flex items-center justify-between">
                 <h3 className="text-lg font-extrabold text-[#0A192F] dark:text-white mb-0">
-                  {editingDebt ? t("Edit Catatan Utang", "Edit Debt") : t("Tambah Utang", "Add Debt")}
+                  {editingDebt ? t("Edit Utang", "Edit Debt") : t("Tambah Utang", "Add Debt")}
                 </h3>
                 <button
                   type="button"
@@ -6528,7 +6542,7 @@ export default function Dashboard({
                   disabled={isSavingDebt}
                   className="flex-1 py-3 rounded-xl bg-[#112F58] hover:bg-[#0c2240] text-white font-bold text-sm border-0 cursor-pointer disabled:opacity-60"
                 >
-                  {isSavingDebt ? t("Menyimpan...", "Saving...") : t("Simpan Utang", "Save Debt")}
+                  {isSavingDebt ? t("Menyimpan...", "Saving...") : t("Simpan", "Save")}
                 </button>
               </div>
             </motion.form>
@@ -6536,7 +6550,7 @@ export default function Dashboard({
         )}
       </AnimatePresence>
 
-      {/* Modal Cicil Utang */}
+      {/* Modal Bayar Utang */}
       <AnimatePresence>
         {payDebtModal.open && payDebtModal.debt && (
           <div className="fixed inset-0 z-[2200] flex items-center justify-center p-4 bg-[#0A192F]/60 backdrop-blur-sm">
@@ -6545,11 +6559,11 @@ export default function Dashboard({
               initial={{ opacity: 0, scale: 0.94 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.94 }}
-              className="w-full max-w-md bg-white dark:bg-slate-900 border border-[#CBD5E1] dark:border-slate-700 rounded-3xl p-5 shadow-2xl space-y-4"
+              className="w-full max-w-md bg-white dark:bg-slate-900 border border-[#CBD5E1] dark:border-slate-700 rounded-2xl p-5 shadow-2xl space-y-4"
             >
               <div className="flex items-center justify-between">
                 <h3 className="text-lg font-extrabold text-[#0A192F] dark:text-white mb-0">
-                  {t("Cicil Utang:", "Pay Debt:")} {payDebtModal.debt.name}
+                  {t("Bayar Utang:", "Pay Debt:")} {payDebtModal.debt.name}
                 </h3>
                 <button
                   type="button"
@@ -6571,19 +6585,18 @@ export default function Dashboard({
 
               <div>
                 <label className="block text-xs font-bold uppercase text-[#334155] dark:text-[#CBD5E1] mb-1">
-                  {t("Nominal Cicilan (Rp)", "Payment Amount (Rp)")}
+                  {t("Nominal Pembayaran (Opsional)", "Payment Amount (Optional)")}
                 </label>
                 <input
                   type="text"
                   inputMode="numeric"
-                  required
                   value={payDebtAmount}
                   onChange={(e) => {
                     const raw = e.target.value.replace(/\D/g, "");
                     setPayDebtAmount(raw ? Number(raw).toLocaleString("id-ID") : "");
                   }}
-                  placeholder="0"
-                  className="w-full rounded-xl p-3 bg-slate-50 dark:bg-[#0F172A] border border-[#CBD5E1] dark:border-slate-600 text-[#0A192F] dark:text-white font-bold text-sm"
+                  placeholder={t("Kosongkan untuk langsung lunas", "Leave blank to pay in full")}
+                  className="w-full rounded-2xl p-3 bg-slate-50 dark:bg-[#0F172A] border border-[#CBD5E1] dark:border-slate-600 text-[#0A192F] dark:text-white font-bold text-sm"
                 />
               </div>
 
@@ -6595,7 +6608,7 @@ export default function Dashboard({
                   <select
                     value={payDebtWalletId}
                     onChange={(e) => setPayDebtWalletId(e.target.value)}
-                    className="w-full rounded-xl p-3 bg-slate-50 dark:bg-[#0F172A] border border-[#CBD5E1] dark:border-slate-600 text-[#0A192F] dark:text-white font-semibold text-sm"
+                    className="w-full rounded-2xl p-3 bg-slate-50 dark:bg-[#0F172A] border border-[#CBD5E1] dark:border-slate-600 text-[#0A192F] dark:text-white font-semibold text-sm"
                   >
                     <option value="">{t("Kas Umum (Tanpa Dompet)", "General Cash (No Wallet)")}</option>
                     {activeWallets.map((w) => (
@@ -6610,9 +6623,10 @@ export default function Dashboard({
               <button
                 type="submit"
                 disabled={isPayingDebt}
-                className="w-full py-3 rounded-xl bg-[#112F58] hover:bg-[#0c2240] text-white font-bold text-sm border-0 cursor-pointer disabled:opacity-60"
+                className="w-full py-3 rounded-2xl bg-[#112F58] hover:bg-[#0c2240] text-white font-bold text-sm border-0 cursor-pointer disabled:opacity-60"
+                style={{ borderRadius: "16px" }}
               >
-                {isPayingDebt ? t("Memproses...", "Processing...") : t("Konfirmasi Cicilan", "Confirm Payment")}
+                {isPayingDebt ? t("Memproses...", "Processing...") : t("Bayar & Simpan", "Pay & Save")}
               </button>
             </motion.form>
           </div>
